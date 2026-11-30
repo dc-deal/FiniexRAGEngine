@@ -7,19 +7,21 @@ when Sunday has no slot. It reads:
   (`story_matcher.py`), and chosen by rule (`briefing_selector.py`);
 - every breaking episode that opened in the window, for the check section;
 - the newest week-ahead issue of the last seven days — its dated items, and for each the stories of the window
-  that followed it (a story at or above the match threshold). Its preview is printed only in the first issue after
-  it arrived; its items reappear on their day, and what came of them once a story followed.
+  that followed it (a story at or above the match threshold), with the newsletter and the day that reported it.
+  Its preview is printed only in the first issue after it arrived, and in that issue nothing is looked for as a
+  follow-up: the same day's newsletters preview its items, and a preview is not an outcome. Later issues show the
+  day's items and what came of the past ones.
 
 Then one paid call writes the prose, the renderer builds the mail, and the sender delivers it. The rendered issue
-is kept under `<output_dir>/<briefing_id>/` whether or not it went out, and the issue date of the last send is
-recorded there: a restart inside the slot, or a second run the same day, does not send it twice.
+and its selection (why each story is in it) are kept under `<output_dir>/<briefing_id>/` whether or not it went
+out, and the issue date of the last send is recorded there: a restart inside the slot, or a second run the same day, does not send it twice.
 
 The run never raises into the scheduler on a writing or sending failure — the result says what happened, and a
 census line is logged either way.
 """
 import json
 import logging
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Iterator, List, Optional, Sequence, Tuple
@@ -31,8 +33,10 @@ from finiexragengine.core.digest.briefing_selector import (
     collect_episodes,
     mark_confirmed,
     previous_slot,
+    select_more,
     select_tech,
     select_top,
+    short_date,
 )
 from finiexragengine.core.digest.briefing_writer import BriefingWriter
 from finiexragengine.core.digest.mail_sender import MailSender, resolve_account
@@ -56,6 +60,7 @@ from finiexragengine.types.digest_types import (
     BriefingIssue,
     BriefingRunResult,
     BriefingSelection,
+    FollowUp,
     WeekAheadItem,
     WrittenBriefing,
 )
@@ -126,50 +131,69 @@ class BriefingJob:
         config = self._config
         timer = timer or StageTimer()
         since, until = previous_slot(config, now), now
+        logger.info('[BRIEFING] %s · window %s → %s · matching the newsletter stories', config.briefing_id,
+                    since.isoformat(timespec='minutes'), until.isoformat(timespec='minutes'))
         matcher = StoryMatcher(self._database_url, self._store, self._mail)
         matches = timer.time('match', lambda: matcher.match(
             [config.mail_source], self._feeds, since, until, threshold=config.match_threshold,
             top_k=config.match_top_k, hours=config.match_hours))
-        top, beat, caught = select_top(matches, config)
+        # The stories' own embeddings: two tellings of one story are merged when they are alike.
+        embeddings = {item.article.article_id: item.embedding for item in latest_versions(
+            self._store.articles_between([config.mail_source], since, until))}
+        top, beat, caught = select_top(matches, config, embeddings)
+        logger.info('[BRIEFING] %s · %d stories matched · reading the episodes', config.briefing_id, len(matches))
         episodes = timer.time('episodes', lambda: collect_episodes(
             self._envelopes(self._database_url, since, until), config.pipelines, since, until))
         mark_confirmed(episodes, matches)
         unconfirmed = [episode for episode in episodes if not episode.confirmed]
-        week_ahead, fresh = timer.time('week_ahead', lambda: self._week_ahead(since, until))
-        return BriefingSelection(
-            since=since, until=until, stories=len(matches), top=top, tech=select_tech(matches, config),
-            week_ahead=week_ahead, week_ahead_fresh=fresh, episodes=episodes,
-            unconfirmed=unconfirmed[-config.check_episodes:] if config.check_episodes else [],
+        selection = BriefingSelection(
+            since=since, until=until, stories=len(matches), top=top,
+            more=select_more(matches, config, embeddings), tech=select_tech(matches, config),
+            episodes=episodes, unconfirmed=unconfirmed[-config.check_episodes:] if config.check_episodes else [],
             beat_top=beat, beat_caught=caught)
+        timer.time('week_ahead', lambda: self._week_ahead(selection))
+        return selection
 
-    def _week_ahead(self, since: datetime, until: datetime) -> Tuple[List[WeekAheadItem], bool]:
-        """The newest week-ahead issue's items, each with the window's stories that followed it, and whether
-        that issue arrived inside the window (then its preview is printed)."""
+    def _week_ahead(self, selection: BriefingSelection) -> None:
+        """The newest week-ahead issue's items into the selection, with its newsletter and sending time. While the
+        issue is fresh (it arrived inside the window) no follow-up is looked for: the same day's newsletters preview
+        its items, and a preview is not an outcome. Later, each item gets the window's stories that followed it,
+        each labelled with its newsletter and day."""
         config = self._config
+        since, until = selection.since, selection.until
+        names = {entry.sender.lower(): entry.name for entry in config.senders}
         senders = [entry.sender for entry in config.senders if entry.section == 'week_ahead']
         if not senders or not config.week_ahead_items or not config.mail_source:
-            return [], False
+            return
         newest = self._mail.newest_mail(senders, until - _WEEK_AHEAD_LOOKBACK, until)
         if newest is None:
-            return [], False
-        source_id, message_id, sent_at = newest
+            return
+        source_id, message_id, sent_at, sender = newest
+        selection.week_ahead_source = names.get(sender.lower(), sender)
+        selection.week_ahead_sent = sent_at
+        selection.week_ahead_fresh = since <= sent_at < until
         stored = self._store.articles_between([source_id], sent_at - _SAME_MAIL_SLACK, sent_at + _SAME_MAIL_SLACK)
         items = [item for item in latest_versions(stored) if mail_message_id(item.article.url) == message_id]
         items.sort(key=lambda item: int(item.article.url.rpartition('#')[2] or 0))
-        result: List[WeekAheadItem] = []
+        index = {} if selection.week_ahead_fresh else self._mail.message_index(since, until)
         for item in items[:config.week_ahead_items]:
-            hits = self._store.query(item.embedding, _FOLLOW_UP_TOP_K, since=since, until=until,
-                                     only_source_ids=[config.mail_source])
-            follow_ups: List[str] = []
-            for hit in hits:
-                if (1.0 - hit.distance) < config.match_threshold or mail_message_id(hit.article.url) == message_id:
-                    continue
-                line = f'{hit.article.title}: {hit.article.summary[:_FOLLOW_UP_CHARS]}'
-                if line not in follow_ups:
-                    follow_ups.append(line)
-            result.append(WeekAheadItem(headline=item.article.title, facts=item.article.summary,
-                                        follow_ups=follow_ups))
-        return result, since <= sent_at < until
+            follow_ups: List[FollowUp] = []
+            if not selection.week_ahead_fresh:
+                hits = self._store.query(item.embedding, _FOLLOW_UP_TOP_K, since=since, until=until,
+                                         only_source_ids=[config.mail_source])
+                for hit in hits:
+                    hit_message = mail_message_id(hit.article.url)
+                    if (1.0 - hit.distance) < config.match_threshold or hit_message == message_id:
+                        continue
+                    hit_sender = index.get(hit_message or '', ('', ''))[0]
+                    text = f'{hit.article.title}: {hit.article.summary[:_FOLLOW_UP_CHARS]}'
+                    if any(existing.text == text for existing in follow_ups):
+                        continue
+                    follow_ups.append(FollowUp(
+                        text=text, source=f'{names.get(hit_sender.lower(), hit_sender or "?")} · '
+                                          f'{short_date(hit.article.published_at, config)}'))
+            selection.week_ahead.append(WeekAheadItem(headline=item.article.title, facts=item.article.summary,
+                                                      follow_ups=follow_ups))
 
     # ── the run ──────────────────────────────────────────────────────────────
 
@@ -186,7 +210,10 @@ class BriefingJob:
 
         timer = StageTimer()
         selection = self.select(now, timer)
-        result = replace(result, stories=selection.stories, top=len(selection.top), tech=len(selection.tech),
+        logger.info('[BRIEFING] %s · %d top · %d tech · week ahead %d · writing', config.briefing_id,
+                    len(selection.top), len(selection.tech), len(selection.week_ahead))
+        result = replace(result, stories=selection.stories, top=len(selection.top), more=len(selection.more),
+                         tech=len(selection.tech),
                          week_ahead=len(selection.week_ahead), week_ahead_fresh=selection.week_ahead_fresh,
                          episodes=len(selection.episodes), unconfirmed=len(selection.unconfirmed),
                          beat_top=selection.beat_top, beat_caught=selection.beat_caught)
@@ -216,7 +243,7 @@ class BriefingJob:
         if issue is None:
             return self._logged(result, timer)
         result.words = issue.words
-        result.preview = str(self._keep(issue, local))
+        result.preview = str(self._keep(issue, selection, local))
         if words_error:
             result.error = f'refused: {words_error}'
             return self._logged(result, timer)
@@ -229,17 +256,22 @@ class BriefingJob:
         elif not to:
             result.error = 'no recipients'
         else:
+            logger.info('[BRIEFING] %s · sending to %d recipient(s)', config.briefing_id, len(to))
             sent = timer.time('send', lambda: self._sender.send(to, issue.subject, issue.text, issue.html))
             result.sent, result.refused, result.error = sent.accepted, sent.refused, sent.error
             if sent.ok and record:
                 self._state.record(result.slot, now)
         return self._logged(result, timer)
 
-    def _keep(self, issue: BriefingIssue, local: datetime) -> Path:
-        """The rendered issue as a file — the record of what went out, and the preview of what would."""
+    def _keep(self, issue: BriefingIssue, selection: BriefingSelection, local: datetime) -> Path:
+        """The rendered issue as a file — the record of what went out, and the preview of what would — and beside
+        it the selection it was written from: every story with its source, tag and link, the episodes, the
+        week-ahead items with their follow-ups. What a reader asks about an issue later is answered from there."""
         self._directory.mkdir(parents=True, exist_ok=True)
         path = self._directory / f'issue_{local:%Y-%m-%d_%H%M}.html'
         path.write_text(issue.html, encoding='utf-8')
+        path.with_suffix('.json').write_text(
+            json.dumps(asdict(selection), indent=1, ensure_ascii=False, default=str), encoding='utf-8')
         return path
 
     def _logged(self, result: BriefingRunResult, timer: Optional[StageTimer] = None) -> BriefingRunResult:
@@ -255,13 +287,14 @@ class BriefingJob:
 
 def format_census(result: BriefingRunResult) -> str:
     """One line, rendered whether or not anything went out:
-    `daily 2026-12-01 · 38 stories · 5 top (4 on beat, 2 flagged) · 2 tech · week ahead 9 (fresh) · 6 episodes,
+    `daily 2026-12-01 · 38 stories · 5 top (4 on beat, 2 flagged) · 5 more · 2 tech · week ahead 9 (fresh) · 6 episodes,
     3 unconfirmed · 372 words · $0.0121 · match 41.2s · episodes 3.0s · week_ahead 0.4s · write 21.5s · sent 1`"""
     head = f'{result.briefing_id} {result.slot}'
     if result.skipped and not result.stories:
         return f'{head} · skipped: {result.skipped}'
     parts = [head, f'{result.stories} stories',
-             f'{result.top} top ({result.beat_top} on beat, {result.beat_caught} flagged)', f'{result.tech} tech',
+             f'{result.top} top ({result.beat_top} on beat, {result.beat_caught} flagged)', f'{result.more} more',
+             f'{result.tech} tech',
              f'week ahead {result.week_ahead}' + (' (fresh)' if result.week_ahead_fresh else ''),
              f'{result.episodes} episodes, {result.unconfirmed} unconfirmed']
     if result.words:

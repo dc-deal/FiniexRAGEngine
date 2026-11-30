@@ -14,7 +14,7 @@ Weekday = Literal['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']
 SenderSection = Literal['top', 'tech', 'week_ahead']
 
 DEFAULT_LABELS: Dict[str, str] = {
-    'top': 'Top stories', 'week_ahead': 'The week ahead', 'today': 'Today',
+    'top': 'Top stories', 'more': 'Also worth a look', 'week_ahead': 'The week ahead', 'today': 'Today',
     'outcomes': 'What came of it', 'tech': 'Tech & AI', 'check': 'Engine check',
     'recognised': 'Engine: flagged', 'cited': 'Engine: cited', 'not_recognised': 'Engine: not flagged',
     'hours_before': 'h before the newsletter', 'after': 'after the newsletter', 'also_at': 'also at',
@@ -26,6 +26,8 @@ DEFAULT_LABELS: Dict[str, str] = {
     'weekday_names': 'Monday Tuesday Wednesday Thursday Friday Saturday Sunday',
     'months': 'January February March April May June July August September October November December',
     'date': '{weekday}, {day} {month}',
+    'short_date': '{weekday} {day}/{month}',            # month as a number: 'Mon 30/11'
+    'from_issue': 'from {source} of {date}',
     'decimal': '.', 'quote_open': '“', 'quote_close': '”',
 }
 
@@ -62,12 +64,13 @@ class BriefingConfig(BaseModel):
     match_top_k: int = Field(default=3, ge=1, le=20)
     match_hours: int = Field(default=24, ge=1, le=168)
     top_stories: int = Field(default=5, ge=1, le=20)
+    more_stories: int = Field(default=5, ge=0, le=20)          # the next ones down the ranking, one line each
     tech_stories: int = Field(default=2, ge=0, le=10)
     week_ahead_items: int = Field(default=8, ge=0, le=30)
     check_episodes: int = Field(default=5, ge=0, le=20)
     model: str = 'gpt-5-mini'
     prompt_name: str = 'briefing'
-    prompt_version: int = Field(default=1, ge=1)
+    prompt_version: int = Field(default=2, ge=1)
     max_words: int = Field(default=400, ge=50, le=2000)
     # Where each run leaves its issue and its state: `<output_dir>/<briefing_id>/` — the rendered HTML of every
     # issue and the date of the last one sent, so a restart inside the slot never sends twice.

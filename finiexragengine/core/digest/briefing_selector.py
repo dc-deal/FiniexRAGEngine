@@ -5,21 +5,25 @@ every choice is testable without a database:
 
 - **the window**: from the previous scheduled slot to now, in the briefing's own time zone — Monday's issue covers
   the weekend when Sunday has no slot;
-- **the top stories**: the stories most feeds carried, a sender's priority added, one story per set of shared
-  articles; each with the engine's tag — flagged in an episode, cited, not flagged, or nothing at all when the story
-  is not the engine's business — and a link to a free article that carried it;
+- **the top stories**: the stories most feeds carried, a sender's priority added. Two newsletter stories are one
+  story when they share a matched feed article or are themselves alike at the match threshold — its tellings are
+  merged, not dropped: the feeds of all of them, the engine's first reaction to any of them, and on the engine's
+  beat when any telling is. Each with the engine's tag — flagged in an episode, cited, not flagged, or nothing at
+  all when the story is not the engine's business — and a link to a free article that carried it;
 - **the episodes**: every breaking episode that opened in the window, with the article that set it off and the
   row's sentiment, urgency and evidence count; an episode is confirmed when a newsletter story's matched article
   was cited inside it.
 """
+import math
+from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
-from finiexragengine.core.digest.story_matcher import episode_start
+from finiexragengine.core.digest.story_matcher import episode_start, first_reaction
 from finiexragengine.types.config_types.briefing_types import BriefingConfig, BriefingSenderConfig
-from finiexragengine.types.digest_types import BriefingEpisode, BriefingItem, StoryMatch
+from finiexragengine.types.digest_types import BriefingEpisode, BriefingItem, StoryMatch, StoryNeighbour
 
 _WEEKDAYS = ('mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun')
 
@@ -47,6 +51,13 @@ def local_time(moment: datetime, config: BriefingConfig) -> str:
     return f'{names[local.weekday()]} {local:%H:%M}'
 
 
+def short_date(moment: datetime, config: BriefingConfig) -> str:
+    """'Mo 30.11.' — the briefing's short date label, in its zone."""
+    local = moment.astimezone(ZoneInfo(config.timezone))
+    return config.labels['short_date'].format(weekday=config.labels['weekdays'].split()[local.weekday()],
+                                              day=local.day, month=local.month)
+
+
 def engine_tag(match: StoryMatch, on_beat: bool, config: BriefingConfig) -> str:
     """The engine's reaction as one line, or '' for a story that is not its business and drew none."""
     catch = match.app
@@ -70,8 +81,10 @@ def free_link(match: StoryMatch, config: BriefingConfig) -> Optional[str]:
     return None
 
 
-def item(match: StoryMatch, sender: BriefingSenderConfig, config: BriefingConfig) -> BriefingItem:
-    on_beat = sender.on_engine_beat or match.topic in config.engine_topics
+def item(match: StoryMatch, sender: BriefingSenderConfig, config: BriefingConfig,
+         on_beat: Optional[bool] = None) -> BriefingItem:
+    if on_beat is None:
+        on_beat = sender.on_engine_beat or match.topic in config.engine_topics
     link = free_link(match, config)
     return BriefingItem(headline=match.headline, facts=match.facts, source_name=sender.name,
                         tag=engine_tag(match, on_beat, config), link=link, link_site=site(link) if link else '')
@@ -81,34 +94,100 @@ def _senders(config: BriefingConfig) -> Dict[str, BriefingSenderConfig]:
     return {entry.sender.lower(): entry for entry in config.senders}
 
 
-def select_top(matches: Sequence[StoryMatch], config: BriefingConfig) -> Tuple[List[BriefingItem], int, int]:
+def cosine(a: Sequence[float], b: Sequence[float]) -> float:
+    dot = sum(x * y for x, y in zip(a, b))
+    norm = math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b))
+    return dot / norm if norm else 0.0
+
+
+def group_tellings(matches: Sequence[StoryMatch], embeddings: Dict[str, Sequence[float]],
+                   threshold: float) -> List[List[StoryMatch]]:
+    """Newsletter stories that tell one story, grouped: two are one when they share a matched feed article, or when
+    their own embeddings are alike at the threshold (a telling the feeds did not carry shares no article with
+    anything). Groups keep the input order of their first telling."""
+    parent = list(range(len(matches)))
+
+    def root(index: int) -> int:
+        while parent[index] != index:
+            parent[index] = parent[parent[index]]
+            index = parent[index]
+        return index
+
+    ids = [{neighbour.article_id for neighbour in match.matched} for match in matches]
+    for i in range(len(matches)):
+        for j in range(i + 1, len(matches)):
+            if root(i) == root(j):
+                continue
+            first, second = embeddings.get(matches[i].article_id), embeddings.get(matches[j].article_id)
+            if ids[i] & ids[j] or (first is not None and second is not None
+                                   and cosine(first, second) >= threshold):
+                parent[root(j)] = root(i)
+    groups: Dict[int, List[StoryMatch]] = {}
+    for index, match in enumerate(matches):
+        groups.setdefault(root(index), []).append(match)
+    return list(groups.values())
+
+
+def _merged(tellings: Sequence[StoryMatch], senders: Dict[str, BriefingSenderConfig],
+            config: BriefingConfig) -> Tuple[StoryMatch, BriefingSenderConfig, bool]:
+    """One story out of its tellings: told in the words of the highest-priority newsletter (the earliest on a tie),
+    carried by the feeds of all of them, dated from the first newsletter that had it, reacted to when any telling's
+    articles were cited, and on the engine's beat when any telling is."""
+    teller = min(tellings, key=lambda m: (-senders[m.sender.lower()].priority, m.sent_at))
+    union: Dict[str, StoryNeighbour] = {}
+    for telling in tellings:
+        for neighbour in telling.matched:
+            held = union.get(neighbour.article_id)
+            if held is None or neighbour.similarity > held.similarity:
+                union[neighbour.article_id] = neighbour
+    matched = list(union.values())
+    story = replace(teller, matched=matched, app=first_reaction(matched),
+                    sent_at=min(telling.sent_at for telling in tellings))
+    on_beat = any(senders[t.sender.lower()].on_engine_beat or t.topic in config.engine_topics for t in tellings)
+    return story, senders[teller.sender.lower()], on_beat
+
+
+def _ranked(matches: Sequence[StoryMatch], config: BriefingConfig,
+            embeddings: Optional[Dict[str, Sequence[float]]]) -> List[Tuple[StoryMatch, BriefingSenderConfig, bool]]:
+    """Every top-section story, its tellings merged, ranked by the feed articles that carried it plus its
+    newsletter's priority, the earlier story first on a tie; a story whose headline repeats one ranked higher is
+    left out."""
+    senders = _senders(config)
+    candidates = [m for m in matches if m.headline and senders.get(m.sender.lower()) is not None
+                  and senders[m.sender.lower()].section == 'top']
+    stories = [_merged(group, senders, config)
+               for group in group_tellings(candidates, embeddings or {}, config.match_threshold)]
+    stories.sort(key=lambda entry: (-(len(entry[0].matched) + entry[1].priority), entry[0].sent_at))
+    ranked: List[Tuple[StoryMatch, BriefingSenderConfig, bool]] = []
+    headlines: Set[str] = set()
+    for story, sender, on_beat in stories:
+        if story.headline.lower() not in headlines:
+            ranked.append((story, sender, on_beat))
+            headlines.add(story.headline.lower())
+    return ranked
+
+
+def select_top(matches: Sequence[StoryMatch], config: BriefingConfig,
+               embeddings: Optional[Dict[str, Sequence[float]]] = None) -> Tuple[List[BriefingItem], int, int]:
     """The top stories, and how many of them are on the engine's beat and how many of those it flagged.
 
-    Ranked by the feed articles that carried the story plus its sender's priority, then the earlier mail first.
-    A story that shares a matched article with one already chosen is the same story told twice — skipped.
+    The tellings of one story are merged first (`group_tellings`, `_merged`), then ranked (`_ranked`).
     """
-    senders = _senders(config)
-    ranked = sorted((m for m in matches if m.headline and senders.get(m.sender.lower(), None) is not None
-                     and senders[m.sender.lower()].section == 'top'),
-                    key=lambda m: (-(len(m.matched) + senders[m.sender.lower()].priority), m.sent_at))
     chosen: List[BriefingItem] = []
-    used: Set[str] = set()
-    headlines: Set[str] = set()
     beat, caught = 0, 0
-    for match in ranked:
-        ids = {neighbour.article_id for neighbour in match.matched}
-        if ids & used or match.headline.lower() in headlines:
-            continue
-        sender = senders[match.sender.lower()]
-        on_beat = sender.on_engine_beat or match.topic in config.engine_topics
+    for story, sender, on_beat in _ranked(matches, config, embeddings)[:config.top_stories]:
         beat += on_beat
-        caught += on_beat and match.app is not None
-        chosen.append(item(match, sender, config))
-        used |= ids
-        headlines.add(match.headline.lower())
-        if len(chosen) >= config.top_stories:
-            break
+        caught += on_beat and story.app is not None
+        chosen.append(item(story, sender, config, on_beat))
     return chosen, beat, caught
+
+
+def select_more(matches: Sequence[StoryMatch], config: BriefingConfig,
+                embeddings: Optional[Dict[str, Sequence[float]]] = None) -> List[BriefingItem]:
+    """The stories ranked right below the top ones — a second cut of the same ranking, one line each in the issue,
+    with its source, the engine's tag and a free link like a top story."""
+    ranked = _ranked(matches, config, embeddings)[config.top_stories:config.top_stories + config.more_stories]
+    return [item(story, sender, config, on_beat) for story, sender, on_beat in ranked]
 
 
 def select_tech(matches: Sequence[StoryMatch], config: BriefingConfig) -> List[BriefingItem]:

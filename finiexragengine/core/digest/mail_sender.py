@@ -11,7 +11,7 @@ string an operator pasted with credentials in it — the same rule the Telegram 
 import smtplib
 from dataclasses import dataclass, field
 from email.message import EmailMessage
-from email.utils import formatdate, make_msgid
+from email.utils import formatdate, make_msgid, parseaddr
 from typing import Callable, Dict, List, Optional, Sequence
 
 from finiexragengine.types.config_types.app_config_types import MailboxConfig, OutboundMailConfig
@@ -76,7 +76,8 @@ def build_message(sender: str, recipients: Sequence[str], subject: str, text: st
     message['To'] = ', '.join(recipients)
     message['Subject'] = subject
     message['Date'] = formatdate(localtime=False)
-    message['Message-ID'] = make_msgid(domain=sender.rpartition('@')[2] or None)
+    # The domain of the address itself: a From with a display name ('Name <a@b>') must not lend its '>'.
+    message['Message-ID'] = make_msgid(domain=parseaddr(sender)[1].rpartition('@')[2] or None)
     message.set_content(text)
     if html is not None:
         message.add_alternative(html, subtype='html')

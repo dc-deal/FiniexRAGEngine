@@ -12,7 +12,7 @@ from datetime import datetime
 from typing import List
 from zoneinfo import ZoneInfo
 
-from finiexragengine.core.digest.briefing_selector import episode_line, site
+from finiexragengine.core.digest.briefing_selector import episode_line, short_date, site
 from finiexragengine.types.config_types.briefing_types import BriefingConfig
 from finiexragengine.types.digest_types import (
     BriefingIssue,
@@ -38,8 +38,9 @@ def issue_date(config: BriefingConfig, moment: datetime) -> str:
 def prose_words(text: BriefingText) -> int:
     """The words the model wrote — what the instruction's budget is about. Source lines, tags and links come on
     top and are not the model's to shorten."""
-    parts: List[str] = [text.intro, *text.week_ahead, *text.today, *text.outcomes]
+    parts: List[str] = [text.intro, *text.more, *text.week_ahead, *text.today]
     parts += [f'{item.title} {item.text}' for item in [*text.top, *text.tech]]
+    parts += [f'{outcome.date} {outcome.item} {outcome.result}' for outcome in text.outcomes]
     return sum(len(_WORD.findall(part)) for part in parts)
 
 
@@ -71,10 +72,30 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
             f'<p style="margin:0 0 14px;color:#777;font-size:12px">{meta(c)}</p>'
             for w, c in zip(written, chosen))
 
-    def lines(heading: str, entries: List[str]) -> str:
+    # The week-ahead sections name the issue they come from: '... from Wire Week of Mon 30/11'.
+    origin = ''
+    if selection.week_ahead_source and selection.week_ahead_sent is not None:
+        origin = labels['from_issue'].format(source=selection.week_ahead_source,
+                                             date=short_date(selection.week_ahead_sent, config))
+    outcome_lines = [f'{o.date} · {o.item} → {o.result}' + (f' ({o.source})' if o.source else '')
+                     for o in text.outcomes]
+
+    def heading(label: str) -> str:
+        return f'{label} · {origin}' if origin else label
+
+    def more_items() -> str:
+        if not text.more:
+            return ''
+        return (f'<h3>{escape(labels["more"])}</h3><ul>' + ''.join(
+            f'<li style="margin:0 0 6px">{escape(line)}<br>'
+            f'<span style="color:#777;font-size:12px">{meta(c)}</span></li>'
+            for line, c in zip(text.more, selection.more)) + '</ul>')
+
+    def lines(title: str, entries: List[str]) -> str:
         if not entries:
             return ''
-        return f'<h3>{escape(heading)}</h3><ul>' + ''.join(f'<li>{escape(e)}</li>' for e in entries) + '</ul>'
+        return (f'<h3>{escape(heading(title))}</h3><ul>' + ''.join(f'<li>{escape(e)}</li>' for e in entries)
+                + '</ul>')
 
     check_line = labels['check_line'].format(caught=selection.beat_caught, beat=selection.beat_top,
                                              episodes=len(selection.episodes))
@@ -91,9 +112,10 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
             f'<h2 style="border-bottom:3px solid {_ACCENT};padding-bottom:6px">{escape(subject)}</h2>'
             f'<p><i>{escape(text.intro)}</i></p>'
             f'<h3>{escape(labels["top"])}</h3>{items(text.top, selection.top)}'
+            + more_items()
             + lines(labels['week_ahead'], text.week_ahead)
             + lines(labels['today'], text.today)
-            + lines(labels['outcomes'], text.outcomes)
+            + lines(labels['outcomes'], outcome_lines)
             + (f'<h3>{escape(labels["tech"])}</h3>{items(text.tech, selection.tech)}' if text.tech else '')
             + f'<h3>{escape(labels["check"])}</h3><p style="font-size:13px">{escape(check_line)}</p>'
             + (f'<p style="font-size:13px">{escape(labels["unconfirmed"])}</p>'
@@ -104,10 +126,15 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
     for w, c in zip(text.top, selection.top):
         plain += [f'- {w.title}: {w.text}', '  ' + ' · '.join(
             part for part in (c.source_name, c.tag, f'{labels["also_at"]} {c.link}' if c.link else '') if part)]
-    for heading, entries in ((labels['week_ahead'], text.week_ahead), (labels['today'], text.today),
-                             (labels['outcomes'], text.outcomes)):
+    if text.more:
+        plain += ['', labels['more'].upper()]
+        for line, c in zip(text.more, selection.more):
+            plain += [f'- {line}', '  ' + ' · '.join(
+                part for part in (c.source_name, c.tag, f'{labels["also_at"]} {c.link}' if c.link else '') if part)]
+    for title, entries in ((labels['week_ahead'], text.week_ahead), (labels['today'], text.today),
+                           (labels['outcomes'], outcome_lines)):
         if entries:
-            plain += ['', heading.upper()] + [f'- {entry}' for entry in entries]
+            plain += ['', heading(title.upper())] + [f'- {entry}' for entry in entries]
     if text.tech:
         plain += ['', labels['tech'].upper()]
         for w, c in zip(text.tech, selection.tech):

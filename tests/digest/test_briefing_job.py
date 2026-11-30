@@ -25,6 +25,7 @@ from finiexragengine.types.config_types.app_config_types import VectorStoreConfi
 from finiexragengine.types.config_types.briefing_types import BriefingConfig, BriefingSenderConfig
 from finiexragengine.types.digest_types import (
     BriefingItem,
+    FollowUp,
     BriefingSelection,
     BriefingText,
     WrittenBriefing,
@@ -61,8 +62,8 @@ class _Writer:
         if isinstance(answer, Exception):
             raise answer
         words = ' '.join(['word'] * (int(answer) - 2))
-        text = BriefingText(intro='', top=[WrittenItem(title='a b', text=words)] * len(selection.top), tech=[],
-                            week_ahead=[], today=[], outcomes=[])
+        text = BriefingText(intro='', top=[WrittenItem(title='a b', text=words)] * len(selection.top),
+                            more=['one line'] * len(selection.more), tech=[], week_ahead=[], today=[], outcomes=[])
         return WrittenBriefing(text=text, prompt_tokens=1, completion_tokens=1, usd=0.01)
 
 
@@ -180,7 +181,11 @@ def test_the_selection_reads_stories_episodes_and_the_week_ahead_from_the_journa
         _article('feed', 'https://www.feed.test/rates', story_at - timedelta(hours=9), 'feed_a'),
         _article('wk0', story_url('inbox', '<w1@wire.test>', 0), week_at, 'inbox', 'Rate decision Wednesday'),
         _article('wk1', story_url('inbox', '<w1@wire.test>', 1), week_at, 'inbox', 'Jobs report Friday'),
-    ], [_vec(1.0), _vec(0.97, 0.03), _vec(0.9, 0.1), _vec(0.0, 0.0, 1.0)])
+        # The same Sunday, a newsletter previews the rate decision — inside a window that holds the week-ahead
+        # issue too, a preview that must not be read as an outcome.
+        _article('preview', story_url('inbox', '<p1@paper.test>', 0), week_at + timedelta(hours=2), 'inbox',
+                 'Rate decision ahead'),
+    ], [_vec(1.0), _vec(0.97, 0.03), _vec(0.9, 0.1), _vec(0.0, 0.0, 1.0), _vec(0.9, 0.1)])
     with psycopg.connect(clean_db) as conn:
         _mail(conn, 'k1', '<m1@paper.test>', 'daily@paper.test', story_at,
               [{'headline': 'Rates held', 'facts': 'The bank held rates.', 'topic': 'central_banks_rates'}])
@@ -210,6 +215,15 @@ def test_the_selection_reads_stories_episodes_and_the_week_ahead_from_the_journa
     assert selection.unconfirmed == []
     # The week-ahead issue in its own order; the rate item followed by the window's story, the jobs item not.
     assert [item.headline for item in selection.week_ahead] == ['Rate decision Wednesday', 'Jobs report Friday']
-    assert selection.week_ahead[0].follow_ups == ['Rates held: The bank held rates.']
+    # Followed by the window's story, labelled with its newsletter and day; the jobs item not followed.
+    assert selection.week_ahead[0].follow_ups == [FollowUp(text='Rates held: The bank held rates.',
+                                                           source='Paper · Tue 1/12')]
     assert selection.week_ahead[1].follow_ups == []
-    assert selection.week_ahead_fresh is False                                # it arrived before the window
+    assert (selection.week_ahead_fresh, selection.week_ahead_source, selection.week_ahead_sent) == (
+        False, 'Week', week_at)                                               # it arrived before the window
+
+    # Monday's issue: the window (Saturday's slot → Monday) holds the week-ahead issue itself — fresh, so its
+    # preview is printed and no follow-up is looked for, though Sunday's preview story is as alike as can be.
+    monday = job.select(datetime(2026, 11, 30, 5, 0, 10, tzinfo=UTC))
+    assert monday.week_ahead_fresh is True and len(monday.week_ahead) == 2
+    assert all(item.follow_ups == [] for item in monday.week_ahead)

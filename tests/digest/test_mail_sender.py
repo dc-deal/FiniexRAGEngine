@@ -87,3 +87,9 @@ def test_a_failure_is_named_by_class_and_code_never_by_its_text():
 def test_no_recipients_sends_nothing():
     result = MailSender(_ACCOUNT, smtp_factory=_FakeSmtp).send([], 'S', 'text')
     assert (result.error, _FakeSmtp.calls) == ('no recipients', [])
+
+
+def test_a_sender_with_a_display_name_gives_the_message_id_its_bare_domain():
+    message = build_message('Daily Letter <bot@mail.example.test>', ['reader@example.test'], 'subject', 'text')
+    assert message['From'] == 'Daily Letter <bot@mail.example.test>'
+    assert message['Message-ID'].endswith('@mail.example.test>') and '>>' not in message['Message-ID']

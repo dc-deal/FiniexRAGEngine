@@ -22,6 +22,7 @@ from finiexragengine.types.digest_types import BriefingItem, BriefingSelection, 
 # extract that ran long from carrying a whole newsletter into every issue.
 _FACTS_CHARS = 600
 _WEEK_AHEAD_CHARS = 300
+_MORE_CHARS = 300                 # one line each: the headline carries it, the facts only anchor the figures
 
 
 def writer_input(selection: BriefingSelection) -> Dict[str, Any]:
@@ -30,10 +31,13 @@ def writer_input(selection: BriefingSelection) -> Dict[str, Any]:
     def story(item: BriefingItem) -> Dict[str, str]:
         return {'headline': item.headline, 'facts': item.facts[:_FACTS_CHARS]}
     return {'top': [story(item) for item in selection.top],
+            'more': [{'headline': item.headline, 'facts': item.facts[:_MORE_CHARS]} for item in selection.more],
             'tech': [story(item) for item in selection.tech],
             'week_ahead_fresh': selection.week_ahead_fresh,
             'week_ahead': [{'item': entry.headline, 'facts': entry.facts[:_WEEK_AHEAD_CHARS],
-                            'follow_ups': entry.follow_ups} for entry in selection.week_ahead]}
+                            'follow_ups': [{'source': follow.source, 'text': follow.text}
+                                           for follow in entry.follow_ups]}
+                           for entry in selection.week_ahead]}
 
 
 class BriefingWriter:
@@ -64,9 +68,11 @@ class BriefingWriter:
             raise LLMError(f'briefing: answer does not match the schema ({exc.error_count()} errors)') from exc
         # The renderer pairs written items with chosen ones by position; a short answer would pin a text to the
         # wrong story's source, tag and link.
-        if len(text.top) != len(selection.top) or len(text.tech) != len(selection.tech):
-            raise LLMError(f'briefing: answer has {len(text.top)} top and {len(text.tech)} tech items for '
-                           f'{len(selection.top)} and {len(selection.tech)} chosen')
+        if (len(text.top), len(text.more), len(text.tech)) != (len(selection.top), len(selection.more),
+                                                               len(selection.tech)):
+            raise LLMError(f'briefing: answer has {len(text.top)} top, {len(text.more)} more and {len(text.tech)} '
+                           f'tech items for {len(selection.top)}, {len(selection.more)} and {len(selection.tech)} '
+                           'chosen')
         usage = completion.usage
         usd = (round(usage.prompt_tokens / 1000 * self._price.input_per_1k
                      + usage.completion_tokens / 1000 * self._price.output_per_1k, 6)

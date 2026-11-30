@@ -123,11 +123,18 @@ class BriefingItem:
 
 
 @dataclass
+class FollowUp:
+    """A story of the window that followed a week-ahead item: its text, and who said it when."""
+    text: str
+    source: str                      # '<newsletter> · <short date>', for the outcome line's attribution
+
+
+@dataclass
 class WeekAheadItem:
     """One dated item of the newest week-ahead newsletter, and the stories of the window that followed it."""
     headline: str
     facts: str
-    follow_ups: List[str] = field(default_factory=list)
+    follow_ups: List[FollowUp] = field(default_factory=list)
 
 
 @dataclass
@@ -137,9 +144,12 @@ class BriefingSelection:
     until: datetime
     stories: int = 0
     top: List[BriefingItem] = field(default_factory=list)
+    more: List[BriefingItem] = field(default_factory=list)      # the next ones down the ranking
     tech: List[BriefingItem] = field(default_factory=list)
     week_ahead: List[WeekAheadItem] = field(default_factory=list)
     week_ahead_fresh: bool = False
+    week_ahead_source: str = ''      # the week-ahead newsletter's name
+    week_ahead_sent: Optional[datetime] = None
     episodes: List[BriefingEpisode] = field(default_factory=list)
     unconfirmed: List[BriefingEpisode] = field(default_factory=list)
     beat_top: int = 0
@@ -154,16 +164,28 @@ class WrittenItem(BaseModel):
     text: str
 
 
+class WrittenOutcome(BaseModel):
+    """What came of one week-ahead item: its date as the item gives it, the item, the result, and the follow-up's
+    source label copied from the data — so a reader can trace every line to the issue and the report behind it."""
+    model_config = ConfigDict(extra='forbid')
+
+    date: str
+    item: str
+    result: str
+    source: str
+
+
 class BriefingText(BaseModel):
     """The writing call's answer: the prose of one issue, item for item in the selection's order."""
     model_config = ConfigDict(extra='forbid')
 
     intro: str
     top: List[WrittenItem]
+    more: List[str]
     tech: List[WrittenItem]
     week_ahead: List[str]
     today: List[str]
-    outcomes: List[str]
+    outcomes: List[WrittenOutcome]
 
 
 @dataclass(frozen=True)
@@ -191,6 +213,7 @@ class BriefingRunResult:
     slot: str
     stories: int = 0
     top: int = 0
+    more: int = 0
     tech: int = 0
     week_ahead: int = 0
     week_ahead_fresh: bool = False

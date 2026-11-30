@@ -11,6 +11,7 @@ A send to the configured recipients records the issue date, so the scheduled iss
 `--force` sends regardless. A test send with `--to` records nothing, and its address is never stored.
 """
 import argparse
+import logging
 import os
 from datetime import datetime, timezone
 
@@ -21,6 +22,10 @@ from finiexragengine.utils.console_encoding import use_utf8_output
 
 def main() -> None:
     use_utf8_output()
+    # The run's stage lines ('[BRIEFING] … matching …', '… writing', '… sending') show where a run of a minute
+    # or two stands; everything else stays at warnings, as in every CLI.
+    logging.basicConfig(level=logging.WARNING, format='%(asctime)s %(message)s', datefmt='%H:%M:%S')
+    logging.getLogger('finiexragengine.core.digest').setLevel(logging.INFO)
     parser = argparse.ArgumentParser(description='Compose one briefing issue: preview it, or send it')
     parser.add_argument('--briefing', required=True, help='the briefing id (briefings/<id>.json)')
     parser.add_argument('--send', action='store_true', help='send the issue (default: preview only)')

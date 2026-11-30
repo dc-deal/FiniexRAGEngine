@@ -464,8 +464,9 @@ Every briefing run logs one census line — `grep '\[BRIEFING\]'` in the engine 
 (`docs/architecture/briefing.md`):
 
 ```
-[BRIEFING] daily 2026-12-01 · 38 stories · 5 top (4 on beat, 2 flagged) · 2 tech · week ahead 9 · 6 episodes,
-3 unconfirmed · 372 words · $0.0121 · match 41.2s · episodes 3.0s · week_ahead 0.4s · write 21.5s · sent 1
+[BRIEFING] daily 2026-12-01 · 38 stories · 5 top (4 on beat, 2 flagged) · 5 more · 2 tech · week ahead 9 ·
+6 episodes, 3 unconfirmed · 412 words · $0.0121 · match 41.2s · episodes 3.0s · week_ahead 0.4s · write 21.5s ·
+sent 1
 ```
 
 The end of the line is the outcome:
@@ -476,8 +477,8 @@ The end of the line is the outcome:
 - `NOT SENT: …`: the writing call failed, the prose ran past `refuse_over_words` twice, SMTP refused (named by
   class and code only), or no outbound account is configured on this machine.
 
-The rendered issue is kept under `<output_dir>/<briefing_id>/issue_<date>_<time>.html` either way, and the
-last sent issue date sits in `state.json` beside it. At startup the engine logs `briefing <id> scheduled — next
+The rendered issue is kept under `<output_dir>/<briefing_id>/issue_<date>_<time>.html` either way, its
+selection beside it as `.json` (why each story is in it), and the last sent issue date in `state.json`. At startup the engine logs `briefing <id> scheduled — next
 issue …`, or why it was not scheduled. `python -m finiexragengine.cli.briefing_cli --briefing <id>` renders
 the issue the next run would send (one paid call); its spend is in `cost_log` under section `briefing`.
 

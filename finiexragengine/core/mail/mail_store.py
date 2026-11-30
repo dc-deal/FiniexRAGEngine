@@ -263,15 +263,15 @@ class MailStore:
         return topics
 
     def newest_mail(self, senders: Sequence[str], since: datetime,
-                    until: datetime) -> Optional[Tuple[str, str, datetime]]:
-        """(source id, Message-ID without brackets, sending time) of the newest accepted mail from one of
+                    until: datetime) -> Optional[Tuple[str, str, datetime, str]]:
+        """(source id, Message-ID without brackets, sending time, sender) of the newest accepted mail from one of
         `senders` sent in `[since, until)`, or None — the briefing's way to the current week-ahead issue."""
         if not senders:
             return None
-        row = self._one("SELECT source_id, message_id, sent_at FROM mail_raw WHERE verdict = 'accepted' "
+        row = self._one("SELECT source_id, message_id, sent_at, sender FROM mail_raw WHERE verdict = 'accepted' "
                         'AND sender = ANY(%s) AND sent_at >= %s AND sent_at < %s ORDER BY sent_at DESC LIMIT 1',
                         ([sender.lower() for sender in senders], since, until))
-        return (row[0], row[1].strip().strip('<>'), row[2]) if row else None
+        return (row[0], row[1].strip().strip('<>'), row[2], row[3]) if row else None
 
     def tables_exist(self) -> bool:
         # The schema this connection resolves to, not every schema: a test schema beside the real one in

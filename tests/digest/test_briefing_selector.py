@@ -12,6 +12,7 @@ from finiexragengine.core.digest.briefing_selector import (
     free_link,
     mark_confirmed,
     previous_slot,
+    select_more,
     select_tech,
     select_top,
 )
@@ -100,28 +101,63 @@ def test_the_link_is_the_closest_free_web_article_never_a_paywalled_source_or_a_
 
 # ── the top stories ──────────────────────────────────────────────────────────
 
-def test_top_stories_rank_by_coverage_plus_priority_and_a_story_told_twice_counts_once():
+def test_top_stories_rank_by_coverage_plus_priority_and_the_tellings_of_one_story_merge():
     config = _config()
-    paper = _match('Paper story', 'daily@paper.test', [_neighbour('a')])                      # 1 + 2
-    wire = _match('Wire story', 'wire@wire.test', [_neighbour('b'), _neighbour('c')])         # 2 + 0
+    paper = _match('Paper story', 'daily@paper.test', [_neighbour('a')])
+    wire = _match('Wire story', 'wire@wire.test', [_neighbour('b'), _neighbour('c')])                 # 2 + 0
     same = _match('Wire retells paper', 'wire@wire.test', [_neighbour('a'), _neighbour('d'),
-                                                           _neighbour('e')])                  # 3, shares 'a'
+                                                           _neighbour('e')])                          # shares 'a'
     tech = _match('AI story', 'ai@ai.test', [_neighbour('f')] * 5)
     week = _match('Week item', 'week@wire.test', [_neighbour('g')] * 5)
     unknown = _match('Stranger', 'someone@else.test', [_neighbour('h')] * 9)
     top, beat, caught = select_top([wire, same, paper, tech, week, unknown], config)
-    # 'same' ranks first (3 + 0 = 3, ties broken by mail time), then 'paper' shares its article and is skipped.
-    assert [item.headline for item in top] == ['Wire retells paper', 'Wire story']
-    assert [item.source_name for item in top] == ['Wire', 'Wire']
+    # 'same' and 'paper' are one story: told in the priority paper's words, carried by all three of its feed
+    # articles (3 + 2), so it leads; the stranger, the tech and the week-ahead letters never compete.
+    assert [item.headline for item in top] == ['Paper story', 'Wire story']
+    assert [item.source_name for item in top] == ['Paper', 'Wire']
     assert (beat, caught) == (0, 0)
     assert [item.headline for item in select_tech([tech, wire], config)] == ['AI story']
+
+
+def test_a_telling_the_feeds_did_not_carry_merges_by_its_own_likeness_and_brings_its_beat():
+    """The first test issue printed one inflation story twice — the second telling had no feed article to
+    share. Alike at the threshold, the tellings are one story; one telling on the beat puts the story on it, and
+    the engine's citation of any telling's article is its reaction."""
+    config = _config(top_stories=3)
+    catch = AppCatch(pipeline_id='stream_a', symbol='AAAUSD', at=_SENT - timedelta(hours=3))
+    off_topic = _match('Chief to testify', 'wire@wire.test', [_neighbour('a', catches=[catch])], topic='markets')
+    on_topic = _match('Chief to testify on chip smuggling', 'wire@wire.test', [], topic='central_banks_rates',
+                      sent_at=_SENT + timedelta(hours=5))
+    other = _match('Something else', 'wire@wire.test', [_neighbour('b')])
+    embeddings = {'Chief to testify': [1.0, 0.0], 'Chief to testify on chip smuggling': [0.9, 0.1],
+                  'Something else': [0.0, 1.0]}
+    top, beat, caught = select_top([off_topic, on_topic, other], config, embeddings)
+    assert [item.headline for item in top] == ['Chief to testify', 'Something else']
+    assert (beat, caught) == (1, 1) and top[0].tag.startswith('Engine: cited')
+    # Without the embeddings the two tellings stay apart: the reaction stays with the telling whose article was
+    # cited (a reaction is shown on or off the beat), and the beat with the telling that has it.
+    apart, beat_apart, _ = select_top([off_topic, on_topic, other], config)
+    assert [item.tag.split(' Tue')[0] for item in apart] == ['Engine: cited', '', 'Engine: not flagged']
+    assert beat_apart == 1
+
+
+def test_the_stories_below_the_top_are_the_next_cut_of_the_same_ranking():
+    config = _config(top_stories=1, more_stories=2)
+    stories = [_match(f'Story {n}', 'wire@wire.test', [_neighbour(f'{n}-{k}') for k in range(n)])
+               for n in (1, 4, 2, 3)]
+    top, _beat, _caught = select_top(stories, config)
+    more = select_more(stories, config)
+    assert [item.headline for item in top] == ['Story 4']
+    assert [item.headline for item in more] == ['Story 3', 'Story 2']           # 'Story 1' is past the cut
+    assert more[0].link == 'https://www.feed_a.test/3-0' and more[0].source_name == 'Wire'
+    assert select_more(stories, _config(top_stories=1, more_stories=0)) == []
 
 
 def test_the_beat_count_takes_the_topic_or_the_senders_flag():
     config = _config(top_stories=3)
     catch = AppCatch(pipeline_id='stream_a', symbol='AAAUSD', at=_SENT - timedelta(hours=3))
     on_topic = _match('Rates', 'daily@paper.test', [_neighbour('a')], topic='central_banks_rates')
-    coins = _match('Coin', 'coins@coins.test', [_neighbour('b')], app=catch)
+    coins = _match('Coin', 'coins@coins.test', [_neighbour('b', catches=[catch])])
     off_beat = _match('Culture', 'daily@paper.test', [_neighbour('c')], topic='other')
     top, beat, caught = select_top([on_topic, coins, off_beat], config)
     assert (len(top), beat, caught) == (3, 2, 1)

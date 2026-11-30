@@ -9,7 +9,8 @@ carried.
 ```
 the window: previous scheduled slot → now (the briefing's own time zone)
   ├─ newsletter stories of the window ── story matcher ──► matched feed articles · the engine's first reaction
-  │     └─ by rule: top stories (coverage + sender priority, one per shared article) · tech stories
+  │     └─ by rule: the tellings of one story merged · ranked (coverage + sender priority) · top stories, the
+  │        next ones as one-line stories · tech stories
   ├─ breaking episodes that opened in the window ── confirmed when a matched article was cited inside one
   ├─ the newest week-ahead issue (≤ 7 days) ── its dated items · the window's stories that followed each
   └─ one structured call writes the prose ──► renderer (HTML + text) ──► SMTP ──► the recipients
@@ -19,9 +20,20 @@ the window: previous scheduled slot → now (the briefing's own time zone)
 
 What an issue holds is chosen without a model (`core/digest/briefing_selector.py`):
 
+- **One story, several tellings.** Two newsletter stories are one story when they share a matched feed
+  article, or when their own embeddings are alike at the match threshold. The second test matters for a
+  telling that no feed carried, because it shares no article with anything; the first test issue printed one
+  inflation story twice for exactly that reason. The tellings are merged, not dropped:
+  - the merged story is told in the words of the highest-priority newsletter;
+  - it is carried by the feed articles of all tellings;
+  - it is dated from the first newsletter that had it;
+  - its reaction is the engine's first reaction to any telling;
+  - it is on the engine's beat when any telling is.
 - **Top stories** are ranked by how many feed articles carried the story (at or above the match threshold),
-  plus the priority of the newsletter that sent it, with the earlier mail first on a tie. When a story shares
-  a matched article with a story already chosen, it is the same story told twice, and it is skipped.
+  plus the priority of the newsletter that sent it, with the earlier mail first on a tie. The coverage counts
+  the matcher's `match_top_k` nearest articles, so it saturates there and a sender's priority weighs as much as
+  that many articles. The stories ranked right below the top ones (`more_stories`) follow as one line each, with
+  the same source line, tag and link.
 - **The engine's tag** on a top story comes from the matcher's first reaction:
   - *flagged*: cited inside a breaking episode, dated by the episode's own opening time;
   - *cited*: cited outside an episode;
@@ -55,13 +67,20 @@ The call goes through the provider seam like every paid call:
 ## The week ahead
 
 A sender in section `week_ahead` publishes dated items for the coming days. The briefing reads the newest such
-issue of the last seven days:
+issue of the last seven days, and its sections name that issue ("from <newsletter> of <date>"):
 
 - **its preview** is written only in the first issue after it arrived;
 - **an item dated on the issue's day** reappears under *Today*;
-- **an item that a later story of the window followed** reappears under *What came of it*. A story follows an
-  item when its similarity to the item is at or above the match threshold. The model writes this line from
-  the follow-up stories only.
+- **an item that a story of the window followed** reappears under *What came of it*. A story follows an item
+  when its similarity to the item is at or above the match threshold. Each line carries the item's date, the
+  item, what came of it, and the follow-up's newsletter and day: `Tue 1/12 · Border crossings close → closed
+  for six months (Wire, Wed 2/12)`. The model writes the result from the follow-ups only, and copies their
+  source label.
+
+  Nothing is looked for as a follow-up while the week-ahead issue is fresh, that is, in the issue whose window
+  holds it. The same day's newsletters preview its items, and a preview is not an outcome; the first test issue
+  printed exactly that. Later, the instruction takes an outcome only for an item whose date lies before the
+  issue date, and only when the follow-up reports what happened.
 
 ## The run
 
@@ -70,7 +89,9 @@ issue of the last seven days:
 1. select;
 2. write;
 3. render;
-4. keep the rendered HTML under `<output_dir>/<briefing_id>/`, whether it is sent or not;
+4. keep the rendered HTML under `<output_dir>/<briefing_id>/`, whether it is sent or not, with the selection
+   beside it as JSON: every story with its source, tag and link, the episodes, the week-ahead items with their
+   follow-ups. A question about an issue later is answered from there;
 5. send.
 
 - **Once a day.** The issue date of the last send is recorded beside the issues. A restart inside the slot, or
@@ -82,11 +103,13 @@ issue of the last seven days:
 - **Never fatal.** A failed writing call or send ends the run with a result that says why. The scheduler's job
   wraps the run as well.
 
-Every run logs one census line, whether or not anything went out:
+Every run logs one census line, whether or not anything went out, after a stage line each for matching,
+writing and sending:
 
 ```
-[BRIEFING] daily 2026-12-01 · 38 stories · 5 top (4 on beat, 2 flagged) · 2 tech · week ahead 9 · 6 episodes,
-3 unconfirmed · 372 words · $0.0121 · match 41.2s · episodes 3.0s · week_ahead 0.4s · write 21.5s · sent 1
+[BRIEFING] daily 2026-12-01 · 38 stories · 5 top (4 on beat, 2 flagged) · 5 more · 2 tech · week ahead 9 ·
+6 episodes, 3 unconfirmed · 412 words · $0.0121 · match 41.2s · episodes 3.0s · week_ahead 0.4s · write 21.5s ·
+sent 1
 ```
 
 ## Schedule and process

@@ -431,6 +431,38 @@ survived that hard cut intact. Nothing about it is worth provoking deliberately.
 **`PYTHONUTF8=1`** is not confirmed to be in the installed environment list. Harmless either way for
 the reasons above, and worth setting when the list is next edited.
 
+## Deploying: one script, nothing to paste (2026-11-30)
+
+The deploy used to be a block of commands pasted into a console. That broke once in a way that is easy to
+repeat. `git log` opened its pager, and every pasted line after it went into the pager as keystrokes, so
+nothing after that line ran. `scripts/windows/deploy_service.ps1` runs the same sequence from a file:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows\deploy_service.ps1             # deploy
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows\deploy_service.ps1 -CheckOnly  # pull + check only
+```
+
+1. It checks out the branch from origin and pulls `configs_private` (fast-forward only).
+2. It reads the service's environment from NSSM into its own process. Only the variable names are printed.
+3. It loads the whole configuration with the engine itself (app config, pipelines, source sets, briefings)
+   while the old engine still runs, so a broken overlay stops the deploy before any downtime.
+4. It waits for the minute after a ten-minute tick (`:x1`, never `:01`).
+5. It stops the service, installs the requirements, migrates and starts.
+6. It waits until the engine answers on its port, and prints the seconds down and the build it reports.
+
+Each step aborts the run on failure, and nothing after it runs. A failure after the stop leaves the service
+stopped and says so in red. The script never waits for input: git runs without a pager, and pip without a
+prompt. `-Now` skips the wait.
+
+`scripts/windows/enable_briefing.ps1 -Briefing <id> -Recipient <address> [-SmtpHost … -FromMailbox …]
+[-SenderName …]`
+writes a briefing's machine half the same way: `user_configs/briefings/<id>.json` and `outbound_mail`
+(`docs/architecture/briefing.md`). It then checks the result with the engine and puts both files back byte
+for byte on any failure. `-SenderName` puts a display name in front of the account that signs in, so
+nobody types the address. `-Disable` switches the briefing off. Neither script opens an editor.
+
+Both files are ASCII only, because Windows PowerShell 5.1 reads a script without a byte-order mark as ANSI.
+
 ## Stopping, and why the timeout is generous
 
 NSSM stops a service with `AppStopMethodConsole`: it attaches to the process's console and raises a
