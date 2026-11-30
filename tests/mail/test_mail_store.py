@@ -134,3 +134,20 @@ def test_quality_rows_split_by_format_and_samples_show_text_beside_stories(store
     sample = store.samples('Briefing@Example.com', 3)
     assert sample[0]['text'].startswith('Die Notenbank') and sample[0]['stories'][0]['headline'] == 'Rate raised'
     assert store.samples('briefing@example.com', 3, version=2) == []
+
+
+def test_the_tables_are_found_in_this_schema_even_when_another_schema_has_them_too(clean_db, store):
+    # A test schema beside the real one in one database doubled the old count and read as "no tables"
+    # (found 2026-11-30, the dev container) — the check now asks the connection's own schema only.
+    import psycopg
+    with psycopg.connect(clean_db) as conn:
+        conn.execute('CREATE SCHEMA IF NOT EXISTS finiex_shadow_check')
+        conn.execute('CREATE TABLE IF NOT EXISTS finiex_shadow_check.mail_raw (x int)')
+        conn.execute('CREATE TABLE IF NOT EXISTS finiex_shadow_check.mail_extracts (x int)')
+        conn.commit()
+    try:
+        assert store.tables_exist()
+    finally:
+        with psycopg.connect(clean_db) as conn:
+            conn.execute('DROP SCHEMA IF EXISTS finiex_shadow_check CASCADE')
+            conn.commit()

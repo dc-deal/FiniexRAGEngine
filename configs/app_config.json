@@ -213,6 +213,12 @@
     "mail_extract_quality": {
       "window": "30d"
     },
+    "story_matches": {
+      "window": "14d",
+      "threshold": 0.6,
+      "top_k": 3,
+      "hours": 24
+    },
     "source_quarantine": {
       "window": "30d"
     },

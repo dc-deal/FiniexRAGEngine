@@ -443,6 +443,21 @@ newsletter address not yet allowlisted). A **backlog that does not shrink** is t
 **failing** source walks the quarantine ladder like a feed: a refused login is durable — the app
 password was revoked — and needs a new one in `user_configs`, not a restart.
 
+## Did the feeds have the newsletters' stories, and did the engine react?
+
+A curated newsletter is late but confirmed; the feeds are early but unfiltered. The report `story_matches`
+(`python -m finiexragengine.cli.story_matches_cli --since 14d`, or `GET /v1/reports/story_matches`, grant
+`reports:story_matches`) holds every newsletter story of the window against them
+(`docs/architecture/story_matching.md`):
+
+- per sender — stories, how many the feeds carried, how many a stream cited, the median lead in hours;
+- per story — the feed articles at or above the similarity threshold, when the feeds had it first, and the
+  engine's first reaction: `episode` (cited inside a breaking episode), `cited` (outside one) or `none`.
+
+Read-only and without spend: the stories are already articles with embeddings. The threshold is declared
+(`reports.story_matches.threshold`) and the head line says when it is not yet calibrated; `--json FILE`
+keeps every candidate with its similarity for the judged sample that calibrates it.
+
 ## Are the signal packages being made and fetched?
 
 The package service (`signal_packages.md`) answers in three places:

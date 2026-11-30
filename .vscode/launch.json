@@ -629,6 +629,24 @@
             }
         },
         {
+            // "Did the feeds have it, and did the app react?" Every newsletter story of the window
+            // against the fast feeds: its nearest articles, which count as the same story at the
+            // threshold, how many hours the feeds were ahead, and whether a stream cited it — inside
+            // a breaking episode or not. Read-only, no spend. --json keeps every candidate for the
+            // judged sample that calibrates the threshold.
+            "name": "📊 RAGEngine: Story Matches (14d)",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/finiexragengine/cli/story_matches_cli.py",
+            "args": ["--since", "14d"],
+            "console": "integratedTerminal",
+            "justMyCode": false,
+            "presentation": {
+                "group": "04_diagnostics",
+                "order": 23
+            }
+        },
+        {
             // Mails received before the mailbox existed (#138): a folder of .eml files into raw mails,
             // judged by the same gate as live intake. Dry run first — it writes nothing and prints the
             // census. --authserv-id names the provider that received the files. Delete the folder after.

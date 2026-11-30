@@ -241,9 +241,21 @@ class MailStore:
         return [{'subject': row[0], 'sent_at': row[1], 'text': row[2] or '', 'extract_version': row[3],
                  'stories': row[4] or [], 'dropped': row[5] or [], 'message_id': row[6]} for row in rows]
 
+    def message_index(self, since: datetime, until: datetime) -> Dict[str, Tuple[str, str]]:
+        """Accepted mails sent in `[since, until)`, keyed by Message-ID without its angle brackets — the
+        same spelling a story's `mail://` locator carries — to (sender, subject). The story matcher's way
+        from a story article back to the newsletter it came from."""
+        rows = self._all("SELECT message_id, sender, subject FROM mail_raw "
+                         "WHERE verdict = 'accepted' AND sent_at >= %s AND sent_at < %s", (since, until))
+        return {row[0].strip().strip('<>'): (row[1], row[2] or '') for row in rows}
+
     def tables_exist(self) -> bool:
+        # The schema this connection resolves to, not every schema: a test schema beside the real one in
+        # the same database (the dev container, a release run on the server) doubled the count and read as
+        # "no tables" (found 2026-11-30).
         row = self._one("SELECT count(*) FROM information_schema.tables "
-                        "WHERE table_name IN ('mail_raw', 'mail_extracts')", ())
+                        "WHERE table_schema = current_schema() "
+                        "AND table_name IN ('mail_raw', 'mail_extracts')", ())
         return bool(row and int(row[0]) == 2)
 
     def purge(self, message_id: str, *, dry_run: bool) -> PurgeResult:

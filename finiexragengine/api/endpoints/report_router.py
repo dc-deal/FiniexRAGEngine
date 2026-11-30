@@ -120,6 +120,9 @@ def build_report_router(database_url: str, config_manager: AppConfigManager,
                # answering as a broken server. Annotating the item keeps it a 422.
                similarities: Optional[List[Annotated[float, Field(ge=0.0, le=1.0)]]] = Query(
                    None, description='override the similarity grid; repeatable'),
+               # The story matcher's cut: a feed article at or above it counts as the same story.
+               threshold: Optional[float] = Query(
+                   None, ge=0.0, le=1.0, description='story_matches: similarity threshold'),
                normalizer: Optional[str] = Query(
                    None, description="restrict the corpus sample to one text treatment, e.g. 'v1'"),
                # The candidate vocabulary a keyword sweep replays (ISSUE_121); repeatable, and
@@ -141,7 +144,7 @@ def build_report_router(database_url: str, config_manager: AppConfigManager,
                     'window': window, 'recent_problems': recent_problems,
                     'recent_passes': recent_passes, 'source_set_id': source_set_id,
                     'sample': sample, 'similarities': similarities, 'normalizer': normalizer,
-                    'terms': terms, 'pipeline_id': pipeline_id}
+                    'terms': terms, 'pipeline_id': pipeline_id, 'threshold': threshold}
         missing = [param for param in spec.required if not supplied.get(param)]
         if missing:
             raise HTTPException(status_code=422,

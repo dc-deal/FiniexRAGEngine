@@ -100,6 +100,19 @@ class ScoredArticle:
 
 
 @dataclass
+class EmbeddedArticle:
+    """An article with its stored embedding — a read that starts from the article, not from a query.
+
+    Args:
+        article: The stored article.
+        embedding: Its stored embedding, so a neighbour search can start from it without embedding anything
+            again (the story matcher's read).
+    """
+    article: Article
+    embedding: list[float]
+
+
+@dataclass
 class NeighbourCount:
     """How large the neighbourhood around one article is, measured two ways (ISSUE_106).
 

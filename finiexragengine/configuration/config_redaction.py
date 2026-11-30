@@ -89,6 +89,7 @@ PUBLIC_PATHS: Tuple[str, ...] = (
     'reports.source_quarantine.window',
     'reports.mail_intake.window',
     'reports.mail_extract_quality.window',
+    'reports.story_matches.window',
     'reports.breaking.window',
     'reports.breaking_timeline.window',
     'reports.prompt_drift.window',

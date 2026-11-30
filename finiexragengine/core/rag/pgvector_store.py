@@ -7,7 +7,7 @@ import psycopg
 from finiexragengine.core.rag.abstract_vector_store import AbstractVectorStore
 from finiexragengine.core.rag.pgvector_types import ensure_pgvector_types
 from finiexragengine.exceptions.ragengine_errors import VectorStoreError
-from finiexragengine.types.article_types import Article, NeighbourCount, ScoredArticle
+from finiexragengine.types.article_types import Article, EmbeddedArticle, NeighbourCount, ScoredArticle
 from finiexragengine.types.config_types.app_config_types import VectorStoreConfig
 
 # The corpus table, owned by migration 001 (ISSUE_14) — not a config value: a config key here
@@ -240,6 +240,30 @@ class PgVectorStore(AbstractVectorStore):
                 return cur.rowcount
         except psycopg.Error as exc:
             raise VectorStoreError(f'flag_candidates update failed: {exc}') from exc
+
+    def articles_between(self, source_ids: Sequence[str], since: datetime,
+                         until: datetime) -> List[EmbeddedArticle]:
+        """Every article of the given sources published in `[since, until)`, oldest first, with its embedding.
+
+        The story matcher's starting read (the operator's briefing): a newsletter story is already an article
+        with its own embedding, so its neighbours are found with that vector — nothing is embedded again and
+        nothing is spent. An empty source list reads nothing rather than everything.
+        """
+        if not source_ids:
+            return []
+        columns = ', '.join(self._COLUMNS)
+        try:
+            with self._connect() as conn, conn.cursor() as cur:
+                cur.execute(f'SELECT {columns}, embedding FROM {_TABLE} '
+                            'WHERE source_id = ANY(%s) AND published_at >= %s AND published_at < %s '
+                            'ORDER BY published_at, article_id',
+                            (list(source_ids), since, until))
+                rows = cur.fetchall()
+        except psycopg.Error as exc:
+            raise VectorStoreError(f'article read failed: {exc}') from exc
+        n = len(self._COLUMNS)
+        return [EmbeddedArticle(article=Article(*row[:n]), embedding=_to_float_list(row[n]))
+                for row in rows]
 
     def query(self, vector: List[float], top_k: int, since: datetime,
               min_importance: Optional[int] = None,
