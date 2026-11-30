@@ -12,7 +12,7 @@ from datetime import datetime
 from typing import List
 from zoneinfo import ZoneInfo
 
-from finiexragengine.core.digest.briefing_selector import episode_line, short_date, site
+from finiexragengine.core.digest.briefing_selector import episode_line, local_time, short_date, site
 from finiexragengine.types.config_types.briefing_types import BriefingConfig
 from finiexragengine.types.digest_types import (
     BriefingIssue,
@@ -23,6 +23,9 @@ from finiexragengine.types.digest_types import (
 )
 
 _ACCENT = '#b3001b'
+# The engine's reaction at a glance: a dot before the source line, the tag in the same colour.
+_STATE_DOT = {'episode': '\U0001F7E2', 'cited': '\U0001F7E1', 'missed': '\U0001F534', 'off': '\u26AA'}
+_STATE_COLOUR = {'episode': '#1a7f37', 'cited': '#9a6700', 'missed': '#c62828', 'off': '#999999'}
 _TRIGGER_CHARS = 110
 _WORD = re.compile(r'\w+')
 
@@ -38,7 +41,7 @@ def issue_date(config: BriefingConfig, moment: datetime) -> str:
 def prose_words(text: BriefingText) -> int:
     """The words the model wrote — what the instruction's budget is about. Source lines, tags and links come on
     top and are not the model's to shorten."""
-    parts: List[str] = [text.intro, *text.more, *text.week_ahead, *text.today]
+    parts: List[str] = [text.intro, *text.more, *text.tech_more, *text.week_ahead, *text.today]
     parts += [f'{item.title} {item.text}' for item in [*text.top, *text.tech]]
     parts += [f'{outcome.date} {outcome.item} {outcome.result}' for outcome in text.outcomes]
     return sum(len(_WORD.findall(part)) for part in parts)
@@ -58,9 +61,12 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
         return f'<a href="{escape(url, quote=True)}" style="color:{_ACCENT}">{escape(label)}</a>'
 
     def meta(chosen: BriefingItem) -> str:
-        parts = [escape(chosen.source_name)]
+        parts = [f'{_STATE_DOT.get(chosen.state, "")} {escape(chosen.source_name)}'.strip()]
+        if chosen.sent_at is not None:
+            parts.append(escape(local_time(chosen.sent_at, config)))
         if chosen.tag:
-            parts.append(f'🔔 {escape(chosen.tag)}')
+            colour = _STATE_COLOUR.get(chosen.state, '#777')
+            parts.append(f'<span style="color:{colour}">{escape(chosen.tag)}</span>')
         if chosen.link:
             parts.append(f'{escape(labels["also_at"])} {link(chosen.link, chosen.link_site)}')
         return ' · '.join(parts)
@@ -91,6 +97,15 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
             f'<span style="color:#777;font-size:12px">{meta(c)}</span></li>'
             for line, c in zip(text.more, selection.more)) + '</ul>')
 
+    def tech_small() -> str:
+        # Small print: one line each, the source line on the same line.
+        if not text.tech_more:
+            return ''
+        return (f'<p style="margin:6px 0 2px;font-size:13px"><b>{escape(labels["tech_more"])}</b></p>'
+                '<ul style="font-size:13px;margin-top:0">' + ''.join(
+                    f'<li>{escape(line)} <span style="color:#777;font-size:11px">· {meta(c)}</span></li>'
+                    for line, c in zip(text.tech_more, selection.tech_more)) + '</ul>')
+
     def lines(title: str, entries: List[str]) -> str:
         if not entries:
             return ''
@@ -107,6 +122,9 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
                   if episode.trigger_url.startswith('http') else '')
         alarms += f'<li>{escape(episode_line(episode, config))}{trigger}{source}</li>'
     footer = labels['footer'].format(threshold=_number(config.match_threshold, config))
+    # Every episode carried by a newsletter: said so, or the empty list reads like a missing section.
+    all_confirmed = (labels['all_confirmed'].format(episodes=len(selection.episodes))
+                     if selection.episodes and all(e.confirmed for e in selection.episodes) else '')
 
     body = (f'<div style="max-width:640px;margin:auto;font-family:Georgia,serif;font-size:15px;color:#222">'
             f'<h2 style="border-bottom:3px solid {_ACCENT};padding-bottom:6px">{escape(subject)}</h2>'
@@ -117,20 +135,26 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
             + lines(labels['today'], text.today)
             + lines(labels['outcomes'], outcome_lines)
             + (f'<h3>{escape(labels["tech"])}</h3>{items(text.tech, selection.tech)}' if text.tech else '')
+            + tech_small()
             + f'<h3>{escape(labels["check"])}</h3><p style="font-size:13px">{escape(check_line)}</p>'
             + (f'<p style="font-size:13px">{escape(labels["unconfirmed"])}</p>'
                f'<ul style="font-size:13px">{alarms}</ul>' if alarms else '')
+            + (f'<p style="font-size:13px">{escape(all_confirmed)}</p>' if all_confirmed else '')
+            + f'<p style="color:#888;font-size:11px">{escape(labels["check_note"])}<br>{escape(labels["legend"])}</p>'
             + f'<p style="color:#999;font-size:11px">{escape(footer)}</p></div>')
 
     plain: List[str] = [subject, '', text.intro, '', labels['top'].upper()]
+    def plain_meta(c: BriefingItem) -> str:
+        when = local_time(c.sent_at, config) if c.sent_at is not None else ''
+        return '  ' + ' · '.join(part for part in (f'{_STATE_DOT.get(c.state, "")} {c.source_name}'.strip(), when,
+                                                   c.tag, f'{labels["also_at"]} {c.link}' if c.link else '') if part)
+
     for w, c in zip(text.top, selection.top):
-        plain += [f'- {w.title}: {w.text}', '  ' + ' · '.join(
-            part for part in (c.source_name, c.tag, f'{labels["also_at"]} {c.link}' if c.link else '') if part)]
+        plain += [f'- {w.title}: {w.text}', plain_meta(c)]
     if text.more:
         plain += ['', labels['more'].upper()]
         for line, c in zip(text.more, selection.more):
-            plain += [f'- {line}', '  ' + ' · '.join(
-                part for part in (c.source_name, c.tag, f'{labels["also_at"]} {c.link}' if c.link else '') if part)]
+            plain += [f'- {line}', plain_meta(c)]
     for title, entries in ((labels['week_ahead'], text.week_ahead), (labels['today'], text.today),
                            (labels['outcomes'], outcome_lines)):
         if entries:
@@ -139,10 +163,16 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
         plain += ['', labels['tech'].upper()]
         for w, c in zip(text.tech, selection.tech):
             plain += [f'- {w.title}: {w.text}'] + ([f'  {labels["also_at"]} {c.link}'] if c.link else [])
+    if text.tech_more:
+        plain += ['', labels['tech_more'].upper()] + [
+            f'- {line}' + (f' · {labels["also_at"]} {c.link}' if c.link else '')
+            for line, c in zip(text.tech_more, selection.tech_more)]
     plain += ['', labels['check'].upper(), check_line]
+    if all_confirmed:
+        plain.append(all_confirmed)
     if selection.unconfirmed:
         plain += [labels['unconfirmed']] + [
             f'- {episode_line(e, config)}' + (f' — {e.trigger_title[:_TRIGGER_CHARS]}' if e.trigger_title else '')
             + (f' ({e.trigger_url})' if e.trigger_url.startswith('http') else '') for e in selection.unconfirmed]
-    plain += ['', footer]
+    plain += [labels['check_note'], labels['legend'], '', footer]
     return BriefingIssue(subject=subject, html=body, text='\n'.join(plain), words=prose_words(text))

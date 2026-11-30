@@ -14,6 +14,7 @@ from finiexragengine.core.digest.briefing_selector import (
     previous_slot,
     select_more,
     select_tech,
+    select_tech_more,
     select_top,
 )
 from finiexragengine.types.config_types.briefing_types import BriefingConfig, BriefingSenderConfig
@@ -153,6 +154,14 @@ def test_the_stories_below_the_top_are_the_next_cut_of_the_same_ranking():
     assert select_more(stories, _config(top_stories=1, more_stories=0)) == []
 
 
+def test_the_tech_section_has_its_own_ranking_and_its_own_small_print_cut():
+    config = _config(tech_stories=2, tech_more_stories=2)
+    letters = [_match(f'AI {n}', 'ai@ai.test', [_neighbour(f'ai{n}-{k}') for k in range(n)]) for n in (1, 4, 2, 3, 5)]
+    assert [item.headline for item in select_tech(letters, config)] == ['AI 5', 'AI 4']
+    assert [item.headline for item in select_tech_more(letters, config)] == ['AI 3', 'AI 2']
+    assert select_tech_more(letters, _config(tech_stories=2)) == []                 # off by default
+
+
 def test_the_beat_count_takes_the_topic_or_the_senders_flag():
     config = _config(top_stories=3)
     catch = AppCatch(pipeline_id='stream_a', symbol='AAAUSD', at=_SENT - timedelta(hours=3))
@@ -164,6 +173,9 @@ def test_the_beat_count_takes_the_topic_or_the_senders_flag():
     tags = {item.headline: item.tag for item in top}
     assert tags['Rates'] == 'Engine: not flagged' and tags['Culture'] == ''
     assert tags['Coin'].startswith('Engine: cited')
+    # The same reaction as a state, for the issue's colour, and the newsletter's arrival time beside it.
+    assert {item.headline: item.state for item in top} == {'Rates': 'missed', 'Coin': 'cited', 'Culture': 'off'}
+    assert all(item.sent_at == _SENT for item in top)
 
 
 # ── the episodes ─────────────────────────────────────────────────────────────

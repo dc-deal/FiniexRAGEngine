@@ -33,6 +33,7 @@ def writer_input(selection: BriefingSelection) -> Dict[str, Any]:
     return {'top': [story(item) for item in selection.top],
             'more': [{'headline': item.headline, 'facts': item.facts[:_MORE_CHARS]} for item in selection.more],
             'tech': [story(item) for item in selection.tech],
+            'tech_more': [{'headline': item.headline, 'facts': item.facts[:_MORE_CHARS]} for item in selection.tech_more],
             'week_ahead_fresh': selection.week_ahead_fresh,
             'week_ahead': [{'item': entry.headline, 'facts': entry.facts[:_WEEK_AHEAD_CHARS],
                             'follow_ups': [{'source': follow.source, 'text': follow.text}
@@ -68,10 +69,11 @@ class BriefingWriter:
             raise LLMError(f'briefing: answer does not match the schema ({exc.error_count()} errors)') from exc
         # The renderer pairs written items with chosen ones by position; a short answer would pin a text to the
         # wrong story's source, tag and link.
-        if (len(text.top), len(text.more), len(text.tech)) != (len(selection.top), len(selection.more),
-                                                               len(selection.tech)):
-            raise LLMError(f'briefing: answer has {len(text.top)} top, {len(text.more)} more and {len(text.tech)} '
-                           f'tech items for {len(selection.top)}, {len(selection.more)} and {len(selection.tech)} '
+        written = (len(text.top), len(text.more), len(text.tech), len(text.tech_more))
+        chosen = (len(selection.top), len(selection.more), len(selection.tech), len(selection.tech_more))
+        if written != chosen:
+            raise LLMError(f'briefing: answer has {written[0]} top, {written[1]} more, {written[2]} tech and '
+                           f'{written[3]} small tech items for {chosen[0]}, {chosen[1]}, {chosen[2]} and {chosen[3]} '
                            'chosen')
         usage = completion.usage
         usd = (round(usage.prompt_tokens / 1000 * self._price.input_per_1k

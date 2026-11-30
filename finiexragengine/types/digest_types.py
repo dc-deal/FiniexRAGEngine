@@ -120,6 +120,10 @@ class BriefingItem:
     tag: str = ''                    # empty off the engine's beat
     link: Optional[str] = None
     link_site: str = ''
+    # The engine's reaction as a state, for the issue's colour: 'episode' (cited inside an episode), 'cited',
+    # 'missed' (on its beat, no reaction) or 'off' (not its beat, no reaction).
+    state: str = 'off'
+    sent_at: Optional[datetime] = None   # when the (first) newsletter carrying it arrived
 
 
 @dataclass
@@ -146,6 +150,7 @@ class BriefingSelection:
     top: List[BriefingItem] = field(default_factory=list)
     more: List[BriefingItem] = field(default_factory=list)      # the next ones down the ranking
     tech: List[BriefingItem] = field(default_factory=list)
+    tech_more: List[BriefingItem] = field(default_factory=list)  # the next tech ones, small print
     week_ahead: List[WeekAheadItem] = field(default_factory=list)
     week_ahead_fresh: bool = False
     week_ahead_source: str = ''      # the week-ahead newsletter's name
@@ -183,6 +188,7 @@ class BriefingText(BaseModel):
     top: List[WrittenItem]
     more: List[str]
     tech: List[WrittenItem]
+    tech_more: List[str]
     week_ahead: List[str]
     today: List[str]
     outcomes: List[WrittenOutcome]
@@ -215,6 +221,7 @@ class BriefingRunResult:
     top: int = 0
     more: int = 0
     tech: int = 0
+    tech_more: int = 0
     week_ahead: int = 0
     week_ahead_fresh: bool = False
     episodes: int = 0

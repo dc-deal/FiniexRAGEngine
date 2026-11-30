@@ -10,7 +10,7 @@ carried.
 the window: previous scheduled slot → now (the briefing's own time zone)
   ├─ newsletter stories of the window ── story matcher ──► matched feed articles · the engine's first reaction
   │     └─ by rule: the tellings of one story merged · ranked (coverage + sender priority) · top stories, the
-  │        next ones as one-line stories · tech stories
+  │        next ones as one-line stories · tech stories the same way, the next ones in small print
   ├─ breaking episodes that opened in the window ── confirmed when a matched article was cited inside one
   ├─ the newest week-ahead issue (≤ 7 days) ── its dated items · the window's stories that followed each
   └─ one structured call writes the prose ──► renderer (HTML + text) ──► SMTP ──► the recipients
@@ -40,6 +40,10 @@ What an issue holds is chosen without a model (`core/digest/briefing_selector.py
   - *not flagged*: nothing, but the story is on the engine's beat;
   - **no tag**: nothing, and the story is not the engine's business.
 
+  Each state has a colour, a dot before the source line and the tag in the same colour: green for an episode,
+  amber for a citation, red for not flagged on the beat, grey for not the engine's business. The source line
+  also gives the time the (first) newsletter carrying the story arrived. A legend sits in the check section.
+
   A story is on the beat when its newsletter is declared so, or when its extract topic is one of the briefing's
   `engine_topics`. An off-beat story carries no tag at all. A label for "not its business" turned out to read
   as noise in the first issues.
@@ -47,8 +51,13 @@ What an issue holds is chosen without a model (`core/digest/briefing_selector.py
   `unlinked_sources` (paywalled sources). Such a source is neither linked nor named. The link names the site it
   leads to ("also at example.com"), never the newsletter, because the newsletter's own article may be behind a
   paywall.
+- **Tech stories** come from the newsletters of section `tech`, ranked the same way (`tech_stories`), and the
+  next ones (`tech_more_stories`, off by default) follow in small print, one line each with source and link.
+  The tech feeds only supply links and coverage: a story in the issue is one a newsletter's editors chose.
 - **The check section** counts how many top stories on the beat the engine flagged, and how many episodes
-  opened in the window. It lists the latest unconfirmed episodes with their numbers: signal, sentiment,
+  opened in the window. Its real job is the other direction: the engine's alarms that no newsletter carried,
+  which appear nowhere else in the issue. When every episode was carried, it says so in one line, so that an
+  empty list does not read like a missing section. It lists the latest unconfirmed episodes with their numbers: signal, sentiment,
   urgency, evidence count, and the article that set each one off.
 
 The writing call (`core/digest/briefing_writer.py`) receives the chosen stories' extracted facts as data:

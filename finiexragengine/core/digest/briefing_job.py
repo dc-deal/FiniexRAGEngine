@@ -35,6 +35,7 @@ from finiexragengine.core.digest.briefing_selector import (
     previous_slot,
     select_more,
     select_tech,
+    select_tech_more,
     select_top,
     short_date,
 )
@@ -148,7 +149,8 @@ class BriefingJob:
         unconfirmed = [episode for episode in episodes if not episode.confirmed]
         selection = BriefingSelection(
             since=since, until=until, stories=len(matches), top=top,
-            more=select_more(matches, config, embeddings), tech=select_tech(matches, config),
+            more=select_more(matches, config, embeddings), tech=select_tech(matches, config, embeddings),
+            tech_more=select_tech_more(matches, config, embeddings),
             episodes=episodes, unconfirmed=unconfirmed[-config.check_episodes:] if config.check_episodes else [],
             beat_top=beat, beat_caught=caught)
         timer.time('week_ahead', lambda: self._week_ahead(selection))
@@ -213,7 +215,7 @@ class BriefingJob:
         logger.info('[BRIEFING] %s · %d top · %d tech · week ahead %d · writing', config.briefing_id,
                     len(selection.top), len(selection.tech), len(selection.week_ahead))
         result = replace(result, stories=selection.stories, top=len(selection.top), more=len(selection.more),
-                         tech=len(selection.tech),
+                         tech=len(selection.tech), tech_more=len(selection.tech_more),
                          week_ahead=len(selection.week_ahead), week_ahead_fresh=selection.week_ahead_fresh,
                          episodes=len(selection.episodes), unconfirmed=len(selection.unconfirmed),
                          beat_top=selection.beat_top, beat_caught=selection.beat_caught)
@@ -294,7 +296,7 @@ def format_census(result: BriefingRunResult) -> str:
         return f'{head} · skipped: {result.skipped}'
     parts = [head, f'{result.stories} stories',
              f'{result.top} top ({result.beat_top} on beat, {result.beat_caught} flagged)', f'{result.more} more',
-             f'{result.tech} tech',
+             f'{result.tech} tech' + (f' (+{result.tech_more} small)' if result.tech_more else ''),
              f'week ahead {result.week_ahead}' + (' (fresh)' if result.week_ahead_fresh else ''),
              f'{result.episodes} episodes, {result.unconfirmed} unconfirmed']
     if result.words:

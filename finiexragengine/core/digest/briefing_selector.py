@@ -86,8 +86,11 @@ def item(match: StoryMatch, sender: BriefingSenderConfig, config: BriefingConfig
     if on_beat is None:
         on_beat = sender.on_engine_beat or match.topic in config.engine_topics
     link = free_link(match, config)
+    catch = match.app
+    state = ('episode' if catch.episode_id else 'cited') if catch is not None else ('missed' if on_beat else 'off')
     return BriefingItem(headline=match.headline, facts=match.facts, source_name=sender.name,
-                        tag=engine_tag(match, on_beat, config), link=link, link_site=site(link) if link else '')
+                        tag=engine_tag(match, on_beat, config), link=link, link_site=site(link) if link else '',
+                        state=state, sent_at=match.sent_at)
 
 
 def _senders(config: BriefingConfig) -> Dict[str, BriefingSenderConfig]:
@@ -148,13 +151,14 @@ def _merged(tellings: Sequence[StoryMatch], senders: Dict[str, BriefingSenderCon
 
 
 def _ranked(matches: Sequence[StoryMatch], config: BriefingConfig,
-            embeddings: Optional[Dict[str, Sequence[float]]]) -> List[Tuple[StoryMatch, BriefingSenderConfig, bool]]:
-    """Every top-section story, its tellings merged, ranked by the feed articles that carried it plus its
+            embeddings: Optional[Dict[str, Sequence[float]]],
+            section: str = 'top') -> List[Tuple[StoryMatch, BriefingSenderConfig, bool]]:
+    """Every story of a section, its tellings merged, ranked by the feed articles that carried it plus its
     newsletter's priority, the earlier story first on a tie; a story whose headline repeats one ranked higher is
     left out."""
     senders = _senders(config)
     candidates = [m for m in matches if m.headline and senders.get(m.sender.lower()) is not None
-                  and senders[m.sender.lower()].section == 'top']
+                  and senders[m.sender.lower()].section == section]
     stories = [_merged(group, senders, config)
                for group in group_tellings(candidates, embeddings or {}, config.match_threshold)]
     stories.sort(key=lambda entry: (-(len(entry[0].matched) + entry[1].priority), entry[0].sent_at))
@@ -190,12 +194,19 @@ def select_more(matches: Sequence[StoryMatch], config: BriefingConfig,
     return [item(story, sender, config, on_beat) for story, sender, on_beat in ranked]
 
 
-def select_tech(matches: Sequence[StoryMatch], config: BriefingConfig) -> List[BriefingItem]:
-    senders = _senders(config)
-    tech = [m for m in matches if m.headline and senders.get(m.sender.lower()) is not None
-            and senders[m.sender.lower()].section == 'tech']
-    tech.sort(key=lambda m: (-len(m.matched), m.sent_at))
-    return [item(m, senders[m.sender.lower()], config) for m in tech[:config.tech_stories]]
+def select_tech(matches: Sequence[StoryMatch], config: BriefingConfig,
+                embeddings: Optional[Dict[str, Sequence[float]]] = None) -> List[BriefingItem]:
+    """The tech stories: the same ranking over the tech section's newsletters."""
+    ranked = _ranked(matches, config, embeddings, 'tech')[:config.tech_stories]
+    return [item(story, sender, config, on_beat) for story, sender, on_beat in ranked]
+
+
+def select_tech_more(matches: Sequence[StoryMatch], config: BriefingConfig,
+                     embeddings: Optional[Dict[str, Sequence[float]]] = None) -> List[BriefingItem]:
+    """The tech stories ranked right below those — one short line each, in small print."""
+    first = config.tech_stories
+    ranked = _ranked(matches, config, embeddings, 'tech')[first:first + config.tech_more_stories]
+    return [item(story, sender, config, on_beat) for story, sender, on_beat in ranked]
 
 
 def _as_time(value: Any) -> Optional[datetime]:

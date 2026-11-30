@@ -63,7 +63,8 @@ class _Writer:
             raise answer
         words = ' '.join(['word'] * (int(answer) - 2))
         text = BriefingText(intro='', top=[WrittenItem(title='a b', text=words)] * len(selection.top),
-                            more=['one line'] * len(selection.more), tech=[], week_ahead=[], today=[], outcomes=[])
+                            more=['one line'] * len(selection.more), tech=[], tech_more=[], week_ahead=[],
+                            today=[], outcomes=[])
         return WrittenBriefing(text=text, prompt_tokens=1, completion_tokens=1, usd=0.01)
 
 
