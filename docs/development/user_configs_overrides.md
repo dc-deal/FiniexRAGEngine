@@ -58,6 +58,7 @@ configs_private/
 | `user_configs/app_config.json` | `configs/app_config.json` | secrets (telegram token, the outside check's `monitoring.heartbeat_url`, an e-mail source's `mail.mailboxes.<id>.account` / `app_password`), outbound mail (`outbound_mail.host` plus `username` / `password` / `sender`, or `from_mailbox` to sign in with one mail source's account — off while `host` is empty), budgets, `llm.allowed_models` (admit a `ft:...` model), `llm.base_url` (self-hosted endpoint), `packages.enabled` + `packages.dev_consumers` on the machine that makes the signal packages (`signal_packages.md`; write a consumer's `packages:*` / `receipts:*` grants only once the build that knows them is deployed) |
 | `user_configs/pipelines/<id>.json` | `configs/pipelines/<id>.json` | thin a symbol list, flip a model variant off, try a retrieval floor |
 | `user_configs/source_sets/<id>.json` | `configs/source_sets/<id>.json` | disable a feed this machine's egress IP cannot reach |
+| `user_configs/briefings/<id>.json` | `configs/briefings/<id>.json` or the private layer's | the machine's switch (`enabled`) and `recipients` — a briefing's newsletters, labels and instruction stay in the layer below (`docs/architecture/briefing.md`); the override line names a recipient list by its length only |
 
 **Prompts are deliberately not overridable in place** — a prompt is series-defining
 (`prompt_version`); a silent per-machine prompt would fork the score series invisibly. New prompt
@@ -114,8 +115,8 @@ what it changes** — everything else is inherited from the base.
 
 - `AppConfigManager()` merges `user_configs/app_config.json` automatically on
   construction (Pydantic validates the *merged* result — a malformed override fails loudly).
-- `AppConfigManager.build_pipeline_registry()` / `build_source_set_registry()` are the
-  **only** ways to load constellations and source sets. Call sites must never assemble a
+- `AppConfigManager.build_pipeline_registry()` / `build_source_set_registry()` /
+  `build_briefing_registry()` are the **only** ways to load constellations, source sets and briefings. Call sites must never assemble a
   registry themselves — four CLIs once did and silently dropped the override merge. The
   raw registry constructors remain for tests only.
 

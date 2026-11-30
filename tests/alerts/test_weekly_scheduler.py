@@ -97,3 +97,37 @@ def test_a_failing_probe_never_takes_the_weekly_report_with_it():
 
     asyncio.run(WeeklyScheduler(_CONFIG, _noop, probe_config=_PROBE,
                                 run_probe=boom)._run_probe_job())   # must not raise
+
+
+# --- the briefings ride it too, without Telegram ------------------------------------------------
+
+def test_a_briefing_is_scheduled_without_the_weekly_report_in_its_own_time_zone():
+    """An engine without Telegram has no weekly report; its briefings are scheduled all the same, at their
+    local hour on their days — 06:00 Berlin is 05:00 UTC in winter and 04:00 UTC in summer."""
+    from finiexragengine.types.config_types.briefing_types import BriefingConfig
+
+    briefing = BriefingConfig(briefing_id='daily_test', weekdays=['mon', 'tue', 'wed', 'thu', 'fri', 'sat'],
+                              hour=6, minute=0, timezone='Europe/Berlin')
+    trigger = WeeklyScheduler.briefing_trigger(briefing)
+    saturday_noon = datetime(2026, 12, 5, 11, 0, tzinfo=timezone.utc)
+    assert trigger.get_next_fire_time(None, saturday_noon) == datetime(2026, 12, 7, 5, 0, tzinfo=timezone.utc)
+    summer = datetime(2026, 7, 6, 12, 0, tzinfo=timezone.utc)
+    assert trigger.get_next_fire_time(None, summer) == datetime(2026, 7, 7, 4, 0, tzinfo=timezone.utc)
+
+    async def scenario() -> None:
+        scheduler = WeeklyScheduler(briefings=[(briefing, _noop)])
+        scheduler.start()
+        try:
+            assert scheduler.next_run is None                     # no weekly job
+            assert scheduler.next_run_of('briefing_daily_test') is not None
+        finally:
+            scheduler.stop()
+
+    asyncio.run(scenario())
+
+
+def test_a_failing_briefing_is_caught():
+    async def boom() -> None:
+        raise RuntimeError('smtp down')
+
+    asyncio.run(WeeklyScheduler()._run_briefing('daily_test', boom))   # must not raise

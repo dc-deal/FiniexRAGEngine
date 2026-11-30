@@ -10,7 +10,7 @@ questions the engine cannot answer about itself:
 
 It is the measuring stick for the detector (hit, missed, false alarm), the basis for calibrating feeds (hit
 rate, coverage, lead time — the first data-based check of the hand-set source weights), and the building
-block of a digest that puts the curated story and the engine's reaction side by side.
+block of the briefing that puts the curated story and the engine's reaction side by side (`briefing.md`).
 
 ## Anchored, not clustered
 

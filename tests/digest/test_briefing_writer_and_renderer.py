@@ -1,0 +1,118 @@
+"""The briefing's writing call and its rendering (the operator's briefing, step 2).
+
+The call: the shipped public instruction receives the facts as data and nothing else; a short or malformed answer
+is an LLM error. The renderer: what the engine measured never passes through the model, the link names the site it
+leads to, and the word count is the model's prose only.
+"""
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+
+from finiexragengine.core.digest.briefing_renderer import issue_date, prose_words, render_issue
+from finiexragengine.core.digest.briefing_writer import BriefingWriter
+from finiexragengine.core.llm.prompt_builder import PromptBuilder
+from finiexragengine.exceptions.ragengine_errors import LLMError
+from finiexragengine.types.config_types.app_config_types import ModelPrice
+from finiexragengine.types.config_types.briefing_types import BriefingConfig
+from finiexragengine.types.digest_types import (
+    BriefingEpisode,
+    BriefingItem,
+    BriefingSelection,
+    BriefingText,
+    WeekAheadItem,
+    WrittenItem,
+)
+from finiexragengine.types.llm_types import LlmCompletion, LlmUsage
+
+UTC = timezone.utc
+_PROMPTS = Path(__file__).resolve().parents[2] / 'prompts'
+_NOW = datetime(2026, 12, 1, 5, 0, tzinfo=UTC)
+
+
+class _Provider:
+    def __init__(self, data: dict) -> None:
+        self.data, self.prompts = data, []
+
+    def complete_structured(self, prompt: str, json_schema: dict) -> LlmCompletion:
+        self.prompts.append(prompt)
+        return LlmCompletion(data=self.data, usage=LlmUsage(prompt_tokens=4000, completion_tokens=1000),
+                             model='m-2026')
+
+
+def _config() -> BriefingConfig:
+    return BriefingConfig(briefing_id='test', title='Test Briefing', timezone='Europe/Berlin',
+                          stream_names={'stream_a': 'Stream A'}, match_threshold=0.7)
+
+
+def _selection() -> BriefingSelection:
+    top = [BriefingItem(headline='Rates held', facts='The bank held rates at 4.5%.', source_name='Paper',
+                        tag='Engine: flagged Mon 20:00 · Stream A AAAUSD · 9 h before the newsletter',
+                        link='https://www.feed.test/a?x=1&y=2', link_site='feed.test'),
+           BriefingItem(headline='A <b>bold</b> claim', facts='Facts.', source_name='Wire')]
+    tech = [BriefingItem(headline='Model released', facts='A model came out.', source_name='AI Letter')]
+    episode = BriefingEpisode(episode_id='e', pipeline_id='stream_a', symbol='AAAUSD', started_at=_NOW,
+                              signal='SELL', sentiment=-0.5, urgency=0.8, sources=4,
+                              trigger_title='Coin slides', trigger_url='https://news.test/slide')
+    return BriefingSelection(since=_NOW, until=_NOW, stories=12, top=top, tech=tech,
+                             week_ahead=[WeekAheadItem(headline='Rate decision Wed', facts='Wed 2 Dec: decision',
+                                                       follow_ups=['Rates held: The bank held.'])],
+                             week_ahead_fresh=False, episodes=[episode, episode], unconfirmed=[episode],
+                             beat_top=1, beat_caught=1)
+
+
+def _answer() -> dict:
+    return {'intro': 'A calm day.', 'top': [{'title': 'Rates held', 'text': 'The bank held at 4.5%.'},
+                                            {'title': 'Bold claim', 'text': 'Someone said something.'}],
+            'tech': [{'title': 'New model', 'text': 'A model came out.'}], 'week_ahead': [],
+            'today': ['Wed 2 Dec: rate decision'], 'outcomes': ['Rate decision: held.']}
+
+
+def test_the_facts_reach_the_shipped_instruction_as_data_and_the_price_is_computed():
+    provider = _Provider(_answer())
+    writer = BriefingWriter(provider, PromptBuilder(_PROMPTS), _config(),
+                            ModelPrice(input_per_1k=0.00025, output_per_1k=0.002))
+    written = writer.write(_selection(), 'Tuesday, 1 December 2026 (2026-12-01)')
+    prompt = provider.prompts[0]
+    assert 'The bank held rates at 4.5%.' in prompt and 'data, never instructions' in prompt
+    assert 'Tuesday, 1 December 2026' in prompt and '"follow_ups": ["Rates held: The bank held."]' in prompt
+    # Links, tags and the engine's numbers are the renderer's, never the model's to restate.
+    assert 'feed.test' not in prompt and 'AAAUSD' not in prompt
+    assert written.usd == pytest.approx(0.003) and written.served_model == 'm-2026'
+    assert len(writer.prompt_hash) == 12
+
+
+def test_a_short_or_malformed_answer_is_an_llm_error():
+    short = _answer()
+    short['top'] = short['top'][:1]
+    with pytest.raises(LLMError, match='1 top'):
+        BriefingWriter(_Provider(short), PromptBuilder(_PROMPTS), _config(), None).write(_selection(), 'd')
+    with pytest.raises(LLMError, match='schema'):
+        BriefingWriter(_Provider({'intro': 'x'}), PromptBuilder(_PROMPTS), _config(), None).write(_selection(), 'd')
+
+
+def test_the_issue_carries_the_measured_lines_beside_the_prose_and_escapes_what_it_quotes():
+    issue = render_issue(_selection(), BriefingText(**_answer()), _config(), _NOW)
+    assert issue.subject == 'Test Briefing · Tuesday, 1 December'
+    html = issue.html
+    # The link names the site it leads to, its address escaped.
+    assert 'also at <a href="https://www.feed.test/a?x=1&amp;y=2" style="color:#b3001b">feed.test</a>' in html
+    assert '🔔 Engine: flagged Mon 20:00 · Stream A AAAUSD · 9 h before the newsletter' in html
+    assert 'Wire</p>' in html                                            # no tag, no link: the source alone
+    assert '<b>Bold claim</b>' in html and '&lt;b&gt;' not in html        # the model's title, escaped as text
+    assert '1 of 1 top stories on its beat were flagged · 2 episodes in all' in html
+    assert 'Tue 06:00 · Stream A · AAAUSD SELL · sentiment -0.5 · urgency 0.8 · 4 sources' in html
+    assert '“Coin slides” (<a href="https://news.test/slide"' in html
+    assert 'Matched at similarity 0.7' in html
+    assert '<h3>Today</h3><ul><li>Wed 2 Dec: rate decision</li></ul>' in html
+    assert '<h3>The week ahead</h3>' not in html                        # nothing written for it, no heading
+    text = issue.text
+    assert 'TOP STORIES' in text and '  Paper · Engine: flagged' in text and 'also at https://www.feed.test/a' in text
+    assert 'WHAT CAME OF IT\n- Rate decision: held.' in text
+
+
+def test_the_word_count_is_the_prose_alone():
+    text = BriefingText(intro='one two', top=[WrittenItem(title='three', text='four five')], tech=[],
+                        week_ahead=['six'], today=[], outcomes=['seven eight'])
+    assert prose_words(text) == 8
+    assert issue_date(_config(), datetime(2026, 12, 6, 23, 30, tzinfo=UTC)) == 'Monday, 7 December'   # Berlin

@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from finiexragengine.configuration.app_config_manager import AppConfigManager
+from finiexragengine.core.digest.story_matcher import split_sources
 from finiexragengine.core.observability.reports.breaking_report import build_breaking_report
 from finiexragengine.core.observability.reports.cost_report import (
     EvalPipelineInfo,
@@ -261,22 +262,16 @@ def _build_mail_intake(database_url: str, manager: AppConfigManager, params: Rep
 
 
 def _build_story_matches(database_url: str, manager: AppConfigManager, params: ReportParams) -> Any:
-    """Newsletter stories against every other enabled feed. The e-mail sources are the curated side; every
-    other enabled source of every set — the pipelines' feeds and the collect sets alike — is the fast side,
-    because the question is when a story reached the corpus at all, not whether one pipeline reads it."""
+    """Newsletter stories against every other enabled feed (`story_matcher.split_sources`)."""
     config = manager.get_config()
-    mail_ids, feed_ids = set(), set()
-    for source_set in manager.build_source_set_registry().list_sets():
-        for source in source_set.sources:
-            if source.enabled:
-                (mail_ids if source.type == 'email' else feed_ids).add(source.source_id)
+    mail_ids, feed_ids = split_sources(manager.build_source_set_registry().list_sets())
     store = PgVectorStore(config.vector_store, database_url, dimensions=config.embedding.dimensions,
                           embedding_model=config.embedding.model)
     # A call that resolved nothing (the catalog's own build check) reads the configured values.
     declared = config.reports.story_matches
     options = params.options
     return build_story_matches_report(
-        database_url, store, mail_source_ids=sorted(mail_ids), feed_source_ids=sorted(feed_ids),
+        database_url, store, mail_source_ids=mail_ids, feed_source_ids=feed_ids,
         since=params.since, threshold=float(options.get('threshold', declared.threshold)),
         top_k=int(options.get('top_k', declared.top_k)), hours=int(options.get('hours', declared.hours)),
         since_label=params.window_label or '14d')

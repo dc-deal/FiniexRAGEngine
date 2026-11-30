@@ -5,7 +5,8 @@ import os
 import socket
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, AsyncIterator, Callable, Dict, List, Optional
+from datetime import datetime, timezone
+from typing import Any, AsyncIterator, Awaitable, Callable, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, Depends, FastAPI
 from finiex_auth.bearer_auth import build_bearer_dependency
@@ -41,6 +42,7 @@ from finiexragengine.core.alerts.telegram_client import TelegramClient
 from finiexragengine.core.alerts.telegram_command_poller import TelegramCommandPoller
 from finiexragengine.core.alerts.telegram_weekly_format import render_weekly_messages
 from finiexragengine.core.alerts.weekly_scheduler import WeeklyScheduler
+from finiexragengine.core.digest.briefing_job import BriefingJob, build_briefing_job
 from finiexragengine.core.llm.provider_factory import build_provider
 from finiexragengine.core.observability.cost_recorder import CostRecorder
 from finiexragengine.core.observability.price_probe import drift_notice, probe_prices
@@ -76,6 +78,7 @@ from finiexragengine.core.ui.engine_stats import EngineStats
 from finiexragengine.core.ui.live_display import LiveDisplay
 from finiexragengine.exceptions.ragengine_errors import ConfigurationError
 from finiexragengine.types.config_types.app_config_types import ApiConfig, StreamConfig
+from finiexragengine.types.config_types.briefing_types import BriefingConfig
 
 logger = logging.getLogger(__name__)
 
@@ -337,6 +340,7 @@ def create_app(attach_runners: Optional[bool] = None,
     telegram_client: Optional[TelegramClient] = None
     command_poller: Optional[TelegramCommandPoller] = None
     weekly_scheduler: Optional[WeeklyScheduler] = None
+    weekly_jobs: Dict[str, Any] = {}
     telegram_cfg = config_manager.get_config().telegram
     weekly_cfg = config_manager.get_config().weekly_report
     if telegram_cfg.enabled:
@@ -396,8 +400,8 @@ def create_app(attach_runners: Optional[bool] = None,
 
             if weekly_cfg.enabled:
                 probe_cfg = config_manager.get_config().pricing.probe
-                weekly_scheduler = WeeklyScheduler(
-                    weekly_cfg, _send_weekly,
+                weekly_jobs = dict(
+                    config=weekly_cfg, send_weekly=_send_weekly,
                     probe_config=probe_cfg if probe_cfg.enabled else None,
                     run_probe=_run_price_probe if probe_cfg.enabled else None)
             # Give the watchdog a voice (ISSUE_75). Without Telegram it still detects and logs —
@@ -411,6 +415,39 @@ def create_app(attach_runners: Optional[bool] = None,
             # weekly report.
             if supervisor is not None:
                 supervisor.set_host_alert(telegram_client.send_message)
+
+    # The operator's briefing: one e-mail issue per enabled briefing on its own schedule, in the scheduler
+    # above but independent of Telegram. Only where the workers run — a paid call and a send belong to the one
+    # process that holds this journal's run lock, so a second, API-only process on the same journal never sends
+    # the same issue again. A briefing that does not assemble (no outbound account, a template missing, a model
+    # outside the allowlist) is reported and left out; it never stops the engine whose signals it reports on.
+    briefing_jobs: List[Tuple[BriefingConfig, Callable[[], Awaitable[None]]]] = []
+    if start_workers and database_url:
+        try:
+            briefings = config_manager.build_briefing_registry().list_briefings()
+        except ConfigurationError as exc:
+            logger.error('briefings not loaded — none scheduled: %s', exc)
+            briefings = []
+        for briefing in briefings:
+            if not briefing.enabled:
+                continue
+            try:
+                job = build_briefing_job(config_manager, database_url, briefing.briefing_id,
+                                         budget_guard=budget_guard)
+            except ConfigurationError as exc:
+                logger.error('briefing %s not scheduled: %s', briefing.briefing_id, exc)
+                continue
+            if job.sender is None or not briefing.recipients:
+                logger.warning('briefing %s enabled but %s — not scheduled', briefing.briefing_id,
+                               'outbound_mail is not configured' if job.sender is None else 'it has no recipients')
+                continue
+
+            async def _send_briefing(job: BriefingJob = job) -> None:
+                await asyncio.to_thread(job.run, datetime.now(timezone.utc), send=True)
+
+            briefing_jobs.append((briefing, _send_briefing))
+    if weekly_jobs or briefing_jobs:
+        weekly_scheduler = WeeklyScheduler(**weekly_jobs, briefings=briefing_jobs)
 
     # Live terminal dashboard (ISSUE_26): only when live mode won its guards in server_cli AND
     # workers run — it renders the workers' shared EngineStats plus the live BudgetGuard state on

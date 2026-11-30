@@ -1,0 +1,215 @@
+"""One briefing run — the send-once rule, the word-budget refusal, the census, and the selection against a real
+journal (the operator's briefing, step 2).
+
+The run's logic is tested with its selection stubbed and a fake writer and sender; the selection itself once
+against the migration-built test schema (`clean_db`), with neutral names throughout.
+"""
+import json
+import logging
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import List, Optional, Sequence
+
+import psycopg
+import pytest
+
+from finiexragengine.core.digest.briefing_job import BriefingJob, format_census
+from finiexragengine.core.digest.mail_sender import SendResult
+from finiexragengine.core.mail.mail_store import MailStore
+from finiexragengine.core.mail.story_articles import story_url
+from finiexragengine.core.observability.stage_timer import StageTimer
+from finiexragengine.core.rag.pgvector_store import PgVectorStore
+from finiexragengine.exceptions.ragengine_errors import LLMError
+from finiexragengine.types.article_types import Article
+from finiexragengine.types.config_types.app_config_types import VectorStoreConfig
+from finiexragengine.types.config_types.briefing_types import BriefingConfig, BriefingSenderConfig
+from finiexragengine.types.digest_types import (
+    BriefingItem,
+    BriefingSelection,
+    BriefingText,
+    WrittenBriefing,
+    WrittenItem,
+)
+
+UTC = timezone.utc
+_NOW = datetime(2026, 12, 1, 5, 0, 10, tzinfo=UTC)          # Tue 06:00:10 in Berlin
+_DIMS = 1536
+
+
+def _config(tmp_path: Path, **overrides: object) -> BriefingConfig:
+    values = dict(briefing_id='test', timezone='Europe/Berlin', weekdays=['mon', 'tue', 'wed', 'thu', 'fri', 'sat'],
+                  recipients=['reader@example.test'], output_dir=str(tmp_path), max_words=50,
+                  refuse_over_words=60, mail_source='inbox')
+    values.update(overrides)
+    return BriefingConfig(**values)
+
+
+def _selection(top: int = 1) -> BriefingSelection:
+    return BriefingSelection(since=_NOW - timedelta(days=1), until=_NOW, stories=7,
+                             top=[BriefingItem(headline=f'h{i}', facts='f', source_name='Paper') for i in range(top)])
+
+
+class _Writer:
+    """Answers with prose of the given lengths, one per call; an int is a word count, an exception is raised."""
+
+    def __init__(self, *answers: object) -> None:
+        self.answers, self.calls = list(answers), 0
+
+    def write(self, selection: BriefingSelection, issue_date: str) -> WrittenBriefing:
+        answer = self.answers[min(self.calls, len(self.answers) - 1)]
+        self.calls += 1
+        if isinstance(answer, Exception):
+            raise answer
+        words = ' '.join(['word'] * (int(answer) - 2))
+        text = BriefingText(intro='', top=[WrittenItem(title='a b', text=words)] * len(selection.top), tech=[],
+                            week_ahead=[], today=[], outcomes=[])
+        return WrittenBriefing(text=text, prompt_tokens=1, completion_tokens=1, usd=0.01)
+
+
+class _Sender:
+    def __init__(self, result: Optional[SendResult] = None) -> None:
+        self.sent: List[Sequence[str]] = []
+        self.result = result or SendResult(accepted=1)
+
+    def send(self, recipients: Sequence[str], subject: str, text: str, html: Optional[str] = None) -> SendResult:
+        self.sent.append(list(recipients))
+        return self.result
+
+
+class _StubbedJob(BriefingJob):
+    def __init__(self, config: BriefingConfig, writer: _Writer, sender: Optional[_Sender],
+                 selection: BriefingSelection) -> None:
+        super().__init__(config, database_url='unused', store=None, mail_store=None, feed_source_ids=[],
+                         writer=writer, sender=sender)
+        self._selection = selection
+
+    def select(self, now: datetime, timer: Optional[StageTimer] = None) -> BriefingSelection:
+        return self._selection
+
+
+def test_a_preview_keeps_the_issue_and_sends_nothing(tmp_path):
+    sender = _Sender()
+    result = _StubbedJob(_config(tmp_path), _Writer(40), sender, _selection()).run(_NOW, send=False)
+    assert result.error is None and result.sent == 0 and not sender.sent
+    assert Path(result.preview).read_text(encoding='utf-8').startswith('<div')
+    assert result.slot == '2026-12-01' and result.words == 40 and result.usd == pytest.approx(0.01)
+    assert format_census(result).endswith('preview only')
+
+
+def test_an_issue_goes_out_once_per_day_unless_forced_and_a_test_send_records_nothing(tmp_path):
+    config = _config(tmp_path)
+    sender = _Sender()
+    job = _StubbedJob(config, _Writer(40), sender, _selection())
+    first = job.run(_NOW, send=True)
+    assert first.sent == 1 and sender.sent == [['reader@example.test']]
+    again = job.run(_NOW + timedelta(minutes=30), send=True)                 # a restart inside the slot
+    assert again.skipped == 'issue 2026-12-01 already sent' and len(sender.sent) == 1
+    assert format_census(again) == 'test 2026-12-01 · skipped: issue 2026-12-01 already sent'
+    assert job.run(_NOW, send=True, force=True).sent == 1 and len(sender.sent) == 2
+    # A test send to another address, the next day: sent, and the scheduled issue of that day still goes out.
+    next_day = _NOW + timedelta(days=1)
+    job.run(next_day, send=True, record=False, recipients=['tester@example.test'])
+    assert sender.sent[-1] == ['tester@example.test']
+    assert job.run(next_day, send=True).sent == 1 and sender.sent[-1] == ['reader@example.test']
+
+
+def test_an_issue_over_the_limit_is_written_once_more_then_refused(tmp_path):
+    writer = _Writer(80, 45)
+    result = _StubbedJob(_config(tmp_path), writer, _Sender(), _selection()).run(_NOW, send=True)
+    assert writer.calls == 2 and result.words == 45 and result.sent == 1 and result.usd == pytest.approx(0.02)
+
+    sender = _Sender()
+    refused = _StubbedJob(_config(tmp_path / 'other'), _Writer(80, 90), sender, _selection()).run(_NOW, send=True)
+    assert refused.error == 'refused: 90 words, over the refusal limit of 60' and not sender.sent
+    assert refused.preview is not None                                       # kept, so the refusal can be read
+    assert 'NOT SENT: refused' in format_census(refused)
+
+
+def test_a_failed_writing_call_and_a_failed_send_are_reported_never_raised(tmp_path, caplog):
+    sender = _Sender()
+    with caplog.at_level(logging.WARNING):
+        failed = _StubbedJob(_config(tmp_path), _Writer(LLMError('down')), sender, _selection()).run(_NOW, send=True)
+    assert failed.error == 'writing failed: LLMError: down' and not sender.sent and failed.preview is None
+    assert '[BRIEFING] test 2026-12-01' in caplog.text
+
+    bounced = _StubbedJob(_config(tmp_path), _Writer(40), _Sender(SendResult(error='SMTPAuthenticationError 535')),
+                          _selection()).run(_NOW, send=True)
+    assert bounced.error == 'SMTPAuthenticationError 535'
+    # Not recorded: the next run of the day tries again.
+    assert not (tmp_path / 'test' / 'state.json').exists()
+
+
+def test_no_top_story_spends_nothing_and_no_account_sends_nothing(tmp_path):
+    writer = _Writer(40)
+    empty = _StubbedJob(_config(tmp_path), writer, _Sender(), _selection(top=0)).run(_NOW, send=True)
+    assert empty.skipped == 'no top stories in the window' and writer.calls == 0
+    unsent = _StubbedJob(_config(tmp_path), _Writer(40), None, _selection()).run(_NOW, send=True)
+    assert unsent.error == 'outbound mail is not configured on this machine'
+
+
+# ── the selection against a real journal ─────────────────────────────────────
+
+def _vec(*leading: float) -> List[float]:
+    return list(leading) + [0.0] * (_DIMS - len(leading))
+
+
+def _article(article_id: str, url: str, published_at: datetime, source_id: str, title: str = '',
+             summary: str = 'facts') -> Article:
+    return Article(article_id=article_id, source_id=source_id, source_weight=1.0, url=url,
+                   title=title or f'title {article_id}', summary=summary, language='en',
+                   published_at=published_at, fetched_at=published_at)
+
+
+def _mail(conn: psycopg.Connection, mail_id: str, message_id: str, sender: str, sent_at: datetime,
+          stories: List[dict]) -> None:
+    conn.execute("INSERT INTO mail_raw (mail_id, source_id, message_id, folder, sender, subject, sent_at, verdict, "
+                 "text) VALUES (%s, 'inbox', %s, 'INBOX', %s, 'subject', %s, 'accepted', 'text')",
+                 (mail_id, message_id, sender, sent_at))
+    conn.execute("INSERT INTO mail_extracts (mail_id, extract_version, model, prompt_hash, stories) "
+                 "VALUES (%s, 1, 'm', 'h', %s)", (mail_id, json.dumps(stories)))
+
+
+def test_the_selection_reads_stories_episodes_and_the_week_ahead_from_the_journal(clean_db, tmp_path):
+    store = PgVectorStore(VectorStoreConfig(), clean_db, dimensions=_DIMS, embedding_model='test-embed')
+    story_at = _NOW - timedelta(hours=3)
+    week_at = _NOW - timedelta(days=2)                         # Sunday: before the window, inside the week
+    episode_id = 'stream_a:Q:2026-11-30T20:00:00Z'
+    store.upsert([
+        _article('story', story_url('inbox', '<m1@paper.test>', 0), story_at, 'inbox', 'Rates held',
+                 'The bank held rates.'),
+        _article('feed', 'https://www.feed.test/rates', story_at - timedelta(hours=9), 'feed_a'),
+        _article('wk0', story_url('inbox', '<w1@wire.test>', 0), week_at, 'inbox', 'Rate decision Wednesday'),
+        _article('wk1', story_url('inbox', '<w1@wire.test>', 1), week_at, 'inbox', 'Jobs report Friday'),
+    ], [_vec(1.0), _vec(0.97, 0.03), _vec(0.9, 0.1), _vec(0.0, 0.0, 1.0)])
+    with psycopg.connect(clean_db) as conn:
+        _mail(conn, 'k1', '<m1@paper.test>', 'daily@paper.test', story_at,
+              [{'headline': 'Rates held', 'facts': 'The bank held rates.', 'topic': 'central_banks_rates'}])
+        _mail(conn, 'k2', '<w1@wire.test>', 'week@wire.test', week_at, [])
+        envelope = {'timestamp': '2026-11-30T20:10:00Z', 'result': [
+            {'symbol': 'AAAUSD', 'signal': 'SELL', 'sentiment_score': -0.6, 'urgency': 0.9, 'is_breaking': True,
+             'breaking_episode_id': episode_id, 'breaking_episode_start': '2026-11-30T20:00:00Z',
+             'sources': [{'article_id': 'feed', 'title': 'Rates held, wire says', 'url': 'https://www.feed.test/rates'}]}]}
+        conn.execute("INSERT INTO outcomes (pipeline_id, ts, status, envelope) VALUES ('stream_a', %s, 'success', %s)",
+                     (datetime(2026, 11, 30, 20, 10, tzinfo=UTC), json.dumps(envelope)))
+        conn.commit()
+
+    config = _config(tmp_path, pipelines=['stream_a'], engine_topics=['central_banks_rates'], match_threshold=0.8,
+                     senders=[BriefingSenderConfig(sender='daily@paper.test', name='Paper', priority=2),
+                              BriefingSenderConfig(sender='week@wire.test', name='Week', section='week_ahead')])
+    job = BriefingJob(config, database_url=clean_db, store=store, mail_store=MailStore(clean_db),
+                      feed_source_ids=['feed_a'], writer=_Writer(40), sender=None)
+    selection = job.select(_NOW)
+
+    assert selection.since == datetime(2026, 11, 30, 5, 0, tzinfo=UTC)       # Monday's slot
+    assert [item.headline for item in selection.top] == ['Rates held']
+    top = selection.top[0]
+    assert top.link == 'https://www.feed.test/rates' and top.link_site == 'feed.test'
+    assert top.tag.startswith('Engine: flagged Mon 21:00 · stream_a AAAUSD · 6 h before')
+    assert (selection.beat_top, selection.beat_caught) == (1, 1)
+    assert [(e.episode_id, e.confirmed, e.signal) for e in selection.episodes] == [(episode_id, True, 'SELL')]
+    assert selection.unconfirmed == []
+    # The week-ahead issue in its own order; the rate item followed by the window's story, the jobs item not.
+    assert [item.headline for item in selection.week_ahead] == ['Rate decision Wednesday', 'Jobs report Friday']
+    assert selection.week_ahead[0].follow_ups == ['Rates held: The bank held rates.']
+    assert selection.week_ahead[1].follow_ups == []
+    assert selection.week_ahead_fresh is False                                # it arrived before the window

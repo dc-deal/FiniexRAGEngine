@@ -1,0 +1,30 @@
+{
+  "briefing_id": "example",
+  "enabled": false,
+  "title": "Example Briefing",
+  "weekdays": ["mon", "tue", "wed", "thu", "fri"],
+  "hour": 6,
+  "minute": 0,
+  "timezone": "UTC",
+  "mail_source": "",
+  "senders": [
+    {"sender": "news@example.com", "name": "Example Daily", "section": "top", "priority": 1, "on_engine_beat": false},
+    {"sender": "ai@example.com", "name": "Example AI", "section": "tech", "priority": 0, "on_engine_beat": false},
+    {"sender": "week@example.com", "name": "Example Week", "section": "week_ahead", "priority": 0, "on_engine_beat": false}
+  ],
+  "engine_topics": ["central_banks_rates", "inflation_prices"],
+  "pipelines": ["crypto_sentiment", "forex_macro_sentiment"],
+  "stream_names": {"crypto_sentiment": "Crypto", "forex_macro_sentiment": "Forex"},
+  "unlinked_sources": [],
+  "match_threshold": 0.6,
+  "match_top_k": 3,
+  "match_hours": 24,
+  "top_stories": 5,
+  "tech_stories": 2,
+  "week_ahead_items": 8,
+  "check_episodes": 5,
+  "model": "gpt-5-mini",
+  "prompt_name": "briefing",
+  "prompt_version": 1,
+  "max_words": 400
+}

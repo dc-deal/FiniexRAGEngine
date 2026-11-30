@@ -26,6 +26,7 @@ from finiexragengine.core.mail.mail_store import MailStore
 from finiexragengine.core.rag.pgvector_store import PgVectorStore
 from finiexragengine.exceptions.ragengine_errors import VectorStoreError
 from finiexragengine.types.article_types import EmbeddedArticle
+from finiexragengine.types.config_types.source_set_types import SourceSetConfig
 from finiexragengine.types.digest_types import AppCatch, StoryMatch, StoryNeighbour
 
 _MAIL_SCHEME = 'mail://'
@@ -153,6 +154,19 @@ def sender_rows(matches: Sequence[StoryMatch]) -> List[Dict[str, object]]:
     return rows
 
 
+def split_sources(source_sets: Iterable[SourceSetConfig]) -> Tuple[List[str], List[str]]:
+    """(e-mail sources, feeds) among the enabled sources of every set. The e-mail sources are the curated side;
+    every other enabled source — the pipelines' feeds and the collect sets alike — is the fast side, because the
+    question is when a story reached the corpus at all, not whether one pipeline reads it."""
+    mail_ids: Set[str] = set()
+    feed_ids: Set[str] = set()
+    for source_set in source_sets:
+        for source in source_set.sources:
+            if source.enabled:
+                (mail_ids if source.type == 'email' else feed_ids).add(source.source_id)
+    return sorted(mail_ids), sorted(feed_ids)
+
+
 def envelope_rows(database_url: str, since: datetime, until: datetime) -> Iterator[Tuple[str, Any]]:
     """Persisted envelopes in `[since, until)`, one UTC day per read — the export's lesson (2026-11-14): a
     window read whole holds every envelope of it in memory at once."""
@@ -190,6 +204,7 @@ class StoryMatcher:
         stories = latest_versions(self._store.articles_between(mail_source_ids, since, until))
         window = timedelta(hours=hours)
         index = self._mail.message_index(since - window, until + window)
+        topics = self._mail.story_topics(since - window, until + window)
         feeds = list(feed_source_ids)
         found: List[Tuple[EmbeddedArticle, List[StoryNeighbour]]] = []
         for story in stories:
@@ -211,7 +226,10 @@ class StoryMatcher:
             for neighbour in neighbours:
                 neighbour.catches = catches.get(neighbour.article_id, [])
             sender, subject = index.get(mail_message_id(story.article.url) or '', ('unknown', ''))
-            matches.append(summarise(story, sender, subject, neighbours, threshold))
+            match = summarise(story, sender, subject, neighbours, threshold)
+            match.facts = story.article.summary
+            match.topic = topics.get(story.article.url, '')
+            matches.append(match)
         return matches
 
     def _counted(self, rows: Iterator[Tuple[str, Any]]) -> Iterator[Tuple[str, Any]]:

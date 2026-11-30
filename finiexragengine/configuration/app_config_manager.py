@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from finiexragengine.configuration.briefing_registry import BriefingRegistry
 from finiexragengine.configuration.config_merge import deep_merge
 from finiexragengine.configuration.override_report import (
     OverrideEntry,
@@ -21,6 +22,8 @@ _PIPELINES_DIR = _PROJECT_ROOT / 'configs' / 'pipelines'
 _USER_PIPELINES_DIR = _PROJECT_ROOT / 'user_configs' / 'pipelines'
 _SOURCE_SETS_DIR = _PROJECT_ROOT / 'configs' / 'source_sets'
 _USER_SOURCE_SETS_DIR = _PROJECT_ROOT / 'user_configs' / 'source_sets'
+_BRIEFINGS_DIR = _PROJECT_ROOT / 'configs' / 'briefings'
+_USER_BRIEFINGS_DIR = _PROJECT_ROOT / 'user_configs' / 'briefings'
 _PROMPTS_DIR = _PROJECT_ROOT / 'prompts'
 # The private layer (engineering_rules.md, "What gets published"): our own pipelines, source sets and prompts,
 # a private repository checked out here and gitignored by this one. Absent = the public reference.
@@ -144,6 +147,15 @@ class AppConfigManager:
         registry = SourceSetRegistry(self.get_source_sets_dir(),
                                      self.get_user_source_sets_dir(),
                                      self.get_private_source_sets_dir())
+        registry.load()
+        for label, entries in registry.override_entries().items():
+            self._emit_overrides(label, entries)
+        return registry
+
+    def build_briefing_registry(self) -> BriefingRegistry:
+        """The one way to load briefings: the public template + the private layer's own + the machine's
+        overlay (its recipients and its switch)."""
+        registry = BriefingRegistry(_BRIEFINGS_DIR, _USER_BRIEFINGS_DIR, _PRIVATE_DIR / 'briefings')
         registry.load()
         for label, entries in registry.override_entries().items():
             self._emit_overrides(label, entries)

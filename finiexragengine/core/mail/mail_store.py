@@ -14,7 +14,7 @@ import psycopg
 
 from finiexragengine.core.mail.extract_fidelity import stories_fidelity
 from finiexragengine.core.mail.mail_message import mail_id as mail_key
-from finiexragengine.core.mail.story_articles import story_article_id
+from finiexragengine.core.mail.story_articles import story_article_id, story_url
 from finiexragengine.exceptions.ragengine_errors import VectorStoreError
 from finiexragengine.types.mail_types import (
     DeliverableExtract,
@@ -248,6 +248,30 @@ class MailStore:
         rows = self._all("SELECT message_id, sender, subject FROM mail_raw "
                          "WHERE verdict = 'accepted' AND sent_at >= %s AND sent_at < %s", (since, until))
         return {row[0].strip().strip('<>'): (row[1], row[2] or '') for row in rows}
+
+    def story_topics(self, since: datetime, until: datetime) -> Dict[str, str]:
+        """The extract's topic of every story of mails sent in `[since, until)`, keyed by the story's `mail://`
+        locator — the newest extract version wins. The article a story becomes does not carry its topic."""
+        rows = self._all('SELECT r.source_id, r.message_id, e.stories FROM mail_extracts e '
+                         'JOIN mail_raw r ON r.mail_id = e.mail_id '
+                         'WHERE r.sent_at >= %s AND r.sent_at < %s AND e.stories IS NOT NULL '
+                         'ORDER BY e.extract_version', (since, until))
+        topics: Dict[str, str] = {}
+        for source_id, message_id, stories in rows:
+            for index, story in enumerate(stories or []):
+                topics[story_url(source_id, message_id, index)] = str((story or {}).get('topic') or '')
+        return topics
+
+    def newest_mail(self, senders: Sequence[str], since: datetime,
+                    until: datetime) -> Optional[Tuple[str, str, datetime]]:
+        """(source id, Message-ID without brackets, sending time) of the newest accepted mail from one of
+        `senders` sent in `[since, until)`, or None — the briefing's way to the current week-ahead issue."""
+        if not senders:
+            return None
+        row = self._one("SELECT source_id, message_id, sent_at FROM mail_raw WHERE verdict = 'accepted' "
+                        'AND sender = ANY(%s) AND sent_at >= %s AND sent_at < %s ORDER BY sent_at DESC LIMIT 1',
+                        ([sender.lower() for sender in senders], since, until))
+        return (row[0], row[1].strip().strip('<>'), row[2]) if row else None
 
     def tables_exist(self) -> bool:
         # The schema this connection resolves to, not every schema: a test schema beside the real one in

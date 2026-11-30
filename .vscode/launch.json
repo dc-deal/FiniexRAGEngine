@@ -183,6 +183,23 @@
                 "order": 4
             }
         },
+        {
+            // 💸 One briefing issue, rendered to a file and not sent (docs/architecture/briefing.md): the
+            // window since the previous slot, matched and selected by rule, one writing call (~1–3 cents).
+            // Prints the census and the file. --send delivers to its recipients (once per issue date);
+            // --send --to <address> is a test send that records nothing.
+            "name": "\ud83d\udcb8 RAGEngine: Briefing Preview (paid)",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "finiexragengine.cli.briefing_cli",
+            "args": ["--briefing", "${input:briefing}"],
+            "console": "integratedTerminal",
+            "justMyCode": false,
+            "presentation": {
+                "group": "03_stage_clis",
+                "order": 10
+            }
+        },
         // ====================================================
         // 📊 DIAGNOSTICS (read-only DB reports — free on cached query vectors)
         // ====================================================
@@ -995,6 +1012,12 @@
             "type": "promptString",
             "description": "Variant sub_pipeline_id — stream = <pipeline>_<variant> (ISSUE_42)",
             "default": "4o_enhanced"
+        },
+        {
+            "id": "briefing",
+            "type": "promptString",
+            "description": "Briefing id (briefings/<id>.json in any config layer)",
+            "default": "daily"
         },
         {
             "id": "source_set",

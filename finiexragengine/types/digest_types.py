@@ -11,6 +11,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Dict, List, Optional
 
+from pydantic import BaseModel, ConfigDict
+
 
 @dataclass(frozen=True)
 class AppCatch:
@@ -70,6 +72,8 @@ class StoryMatch:
     first_seen: Optional[datetime] = None
     lead_hours: Optional[float] = None
     app: Optional[AppCatch] = None
+    facts: str = ''                              # the story's facts as extracted
+    topic: str = ''                              # the extract's topic (closed list)
 
 
 @dataclass
@@ -89,3 +93,116 @@ class StoryMatchReport:
     senders: List[Dict[str, object]] = field(default_factory=list)
     # True when migration 020 has not run on this database — an honest empty answer, not a crash.
     tables_missing: bool = False
+
+
+@dataclass
+class BriefingEpisode:
+    """A breaking episode that opened in a briefing's window, with what set it off and how loud it was."""
+    episode_id: str
+    pipeline_id: str
+    symbol: str
+    started_at: datetime
+    signal: Optional[str] = None
+    sentiment: Optional[float] = None
+    urgency: Optional[float] = None
+    sources: int = 0
+    trigger_title: str = ''
+    trigger_url: str = ''
+    confirmed: bool = False          # a matched article of a newsletter story was cited inside it
+
+
+@dataclass
+class BriefingItem:
+    """One story as the issue shows it: its text for the writer, its source, the engine's tag and a link."""
+    headline: str
+    facts: str
+    source_name: str
+    tag: str = ''                    # empty off the engine's beat
+    link: Optional[str] = None
+    link_site: str = ''
+
+
+@dataclass
+class WeekAheadItem:
+    """One dated item of the newest week-ahead newsletter, and the stories of the window that followed it."""
+    headline: str
+    facts: str
+    follow_ups: List[str] = field(default_factory=list)
+
+
+@dataclass
+class BriefingSelection:
+    """Everything an issue holds before it is written — chosen by rule, no model involved."""
+    since: datetime
+    until: datetime
+    stories: int = 0
+    top: List[BriefingItem] = field(default_factory=list)
+    tech: List[BriefingItem] = field(default_factory=list)
+    week_ahead: List[WeekAheadItem] = field(default_factory=list)
+    week_ahead_fresh: bool = False
+    episodes: List[BriefingEpisode] = field(default_factory=list)
+    unconfirmed: List[BriefingEpisode] = field(default_factory=list)
+    beat_top: int = 0
+    beat_caught: int = 0
+
+
+class WrittenItem(BaseModel):
+    # `forbid` puts `additionalProperties: false` into the schema — strict structured output requires it.
+    model_config = ConfigDict(extra='forbid')
+
+    title: str
+    text: str
+
+
+class BriefingText(BaseModel):
+    """The writing call's answer: the prose of one issue, item for item in the selection's order."""
+    model_config = ConfigDict(extra='forbid')
+
+    intro: str
+    top: List[WrittenItem]
+    tech: List[WrittenItem]
+    week_ahead: List[str]
+    today: List[str]
+    outcomes: List[str]
+
+
+@dataclass(frozen=True)
+class WrittenBriefing:
+    """One writing call: its validated answer and what it cost."""
+    text: BriefingText
+    prompt_tokens: int
+    completion_tokens: int
+    usd: Optional[float]
+    served_model: str = ''
+
+
+@dataclass
+class BriefingIssue:
+    subject: str
+    html: str
+    text: str
+    words: int
+
+
+@dataclass
+class BriefingRunResult:
+    """One run's census — rendered whether or not anything went out."""
+    briefing_id: str
+    slot: str
+    stories: int = 0
+    top: int = 0
+    tech: int = 0
+    week_ahead: int = 0
+    week_ahead_fresh: bool = False
+    episodes: int = 0
+    unconfirmed: int = 0
+    beat_top: int = 0                # top stories on the engine's beat
+    beat_caught: int = 0             # of those, the ones the engine cited
+    words: int = 0                   # the prose the model wrote
+    usd: Optional[float] = None
+    sent: int = 0
+    refused: List[str] = field(default_factory=list)
+    error: Optional[str] = None
+    skipped: Optional[str] = None
+    preview: Optional[str] = None    # the rendered issue on disk
+    timings_ms: Dict[str, int] = field(default_factory=dict)
