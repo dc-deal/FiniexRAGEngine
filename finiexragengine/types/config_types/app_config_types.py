@@ -602,6 +602,24 @@ class MailConfig(BaseModel):
     mailboxes: Dict[str, MailboxConfig] = Field(default_factory=dict)
 
 
+class OutboundMailConfig(BaseModel):
+    """Outbound e-mail over SMTP (the briefing's delivery) — nothing is sent until a host is set.
+
+    The account, the password and every address are the machine's: they belong in `user_configs/`, never
+    in tracked config. `from_mailbox` reuses one mail source's account and app password — a provider's
+    app password usually signs both reading and sending — so a machine holds one secret rather than two.
+    Set explicitly, `username` and `password` win over the mailbox.
+    """
+    host: str = ''
+    port: int = Field(default=587, ge=1, le=65535)
+    starttls: bool = True
+    username: str = ''
+    password: str = ''
+    sender: str = ''              # the From address; empty = the account that signs in
+    from_mailbox: str = ''        # a key of `mail.mailboxes` whose account and app password sign in
+    timeout_seconds: float = Field(default=30.0, gt=0)
+
+
 class AppConfig(BaseModel):
     version: str = '0.3.3'
     schema_version: str = '1.0'
@@ -658,6 +676,7 @@ class AppConfig(BaseModel):
     stall_watchdog: StallWatchdogConfig = Field(default_factory=StallWatchdogConfig)
     monitoring: MonitoringConfig = Field(default_factory=MonitoringConfig)
     mail: MailConfig = Field(default_factory=MailConfig)
+    outbound_mail: OutboundMailConfig = Field(default_factory=OutboundMailConfig)
     telegram: TelegramConfig = Field(default_factory=TelegramConfig)
     weekly_report: WeeklyReportConfig = Field(default_factory=WeeklyReportConfig)
     packages: PackagesConfig = Field(default_factory=PackagesConfig)

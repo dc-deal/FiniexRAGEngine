@@ -39,6 +39,9 @@ SENSITIVE_PATHS: Tuple[str, ...] = (
     'monitoring.heartbeat_url',  # whoever holds it can report this engine healthy to the outside
     'mail.mailboxes.*.account',       # the bot's mailbox (#138): a target, like `chat_id`
     'mail.mailboxes.*.app_password',  # reads that mailbox
+    'outbound_mail.username',         # the account that sends (the briefing)
+    'outbound_mail.password',         # sends as that account
+    'outbound_mail.sender',           # an address — a target, like `chat_id`
 )
 
 # --- everything else, one line per string leaf, classified by hand -------------------------------
@@ -113,6 +116,10 @@ PUBLIC_PATHS: Tuple[str, ...] = (
     'mail.mailboxes.*.extract.model',
     'mail.mailboxes.*.extract.prompt_name',
     'mail.mailboxes.*.extract.mode',
+    # app: outbound mail's non-secret settings (the briefing) — which server, and which mailbox's
+    # credentials sign in; the credentials and addresses themselves are sensitive above.
+    'outbound_mail.host',
+    'outbound_mail.from_mailbox',
     # pipeline: what it is and what it evaluates
     'pipeline_id',
     'outcome_type',

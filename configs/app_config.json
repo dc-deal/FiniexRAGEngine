@@ -166,6 +166,16 @@
   "mail": {
     "mailboxes": {}
   },
+  "outbound_mail": {
+    "host": "",
+    "port": 587,
+    "starttls": true,
+    "username": "",
+    "password": "",
+    "sender": "",
+    "from_mailbox": "",
+    "timeout_seconds": 30.0
+  },
   "telegram": {
     "enabled": false,
     "bot_token": "",
