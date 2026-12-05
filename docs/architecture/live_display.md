@@ -43,7 +43,7 @@ and M eval workers run concurrently, so a single row per stage would let them cl
 │            forex_news              last 3s    170 fetched · 69 new · …          │
 │ RETRIEVAL  crypto_sentiment        last 5m    14 retrieved · 2 symbols          │
 │            forex_macro_sentiment   last 5m    9 retrieved · 2 symbols           │
-│ LLM        crypto_sentiment        last 5m    12520 tok · $0.002 · 9 sym / 8 calls → BTCUSD:SELL · ETH·USD/EUR:HOLD · … │
+│ LLM        crypto_sentiment        last 5m    gpt-4o-mini · prompt 5 · fp 435f3f8e · 12520 tok · $0.002 · 9 sym / 8 calls → BTCUSD:SELL · ETH·USD/EUR:HOLD · … │
 │            forex_macro_sentiment   last 5m    4102 tok · $0.0007 → EURUSD:HOLD · GBPUSD:BUY · USDJPY:BUY · … │
 │ BUDGET                             ok         re-probe —                        │
 │ BREAKING                           last 42s   9 detected · 3 confirmed · engine 1.4m/e2e 6.2m │
@@ -56,12 +56,28 @@ and M eval workers run concurrently, so a single row per stage would let them cl
 └─────────────────────────────────────────────────────────────────────────────────┘
 ```
 
+With an e-mail source (#138) a **MAIL** row per source follows the LLM rows — absent without one:
+
+```
+│ MAIL       newsletter_a            last 40s   bot@… · today 3 mails → 34 items · week 14 → 151 · ok │
+│            newsletter_b            last 6m    bot@… · today 2 → 21 · week 13 → 140 · 1 rejected · ⚠ IMAP login refused since 11:59 │
+```
+
+The account is shortened on screen; `backlog N` appears while stored mails wait for their extract,
+`N rejected` when the sender gate refused mails this week. The row is pushed by the ingest worker of
+the source's set from the source's own status.
+
 Notes on the rows:
 
 - **The header names the running build** (`v0.3.2`, from `app_config.version`). Without it "did the
   deploy actually land?" is answered by inference — commit timestamps against process uptime, or
   spotting a changed word in a report footer, which is how it had to be answered on 2026-08-15.
   Omitted when no config is wired (CLI and test paths render `FiniexRAGEngine — up …`).
+- **LLM series identity first** — the model, `prompt <version>` and `fp <first 8 of
+  config_fingerprint>` of the last pass, taken from the envelope it produced. These are the values
+  that define a stream's series, so a prompt bump or a configuration fork shows on the console the
+  moment it happens instead of only in the archive. A producer older than the fields renders the row
+  as before (each part only when present), and the viewer reads both.
 - **LLM `→ SYMBOL:signal`, merged by asset** (ISSUE_70) — one signal per symbol, but symbols fanned
   from *one* analysis (same query → same LLM call) merge into a single chip: `ETH·USD/EUR:HOLD` for
   ETHUSD+ETHEUR. The summary shows `N sym / M calls` when grouping shrank the call count below the
@@ -85,6 +101,9 @@ Notes on the rows:
   alive?'. Only named when stuck; a healthy slow feed cycles within its interval and stays folded
   into `N/N ok`. Already-quarantined/failed feeds keep their own marker. The full per-feed last-poll
   view lives in the Sources report (`sources_cli`).
+- **SOURCES `· N not due`** — feeds held back this pass by their own `poll_interval_seconds` floor.
+  They are **not in the denominator**: counted in, a healthy pass with one slow feed read `10/11 ok`
+  and looked like a fault (2026-09-23). Dim, never a deviation — the floor working is not a problem.
 - **BREAKING section** (ISSUE_64) — the summary row (`N detected · M confirmed · reaction`)
   followed by up to three recent *episodes*, one line each: `SYMBOL SIGNAL` · **live/ended** ·
   **why it broke**. An episode a restart inherited is restored into this list from the seeded

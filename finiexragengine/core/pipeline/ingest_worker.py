@@ -16,11 +16,14 @@ from finiexragengine.core.observability.cost_recorder import CostRecorder, PassS
 from finiexragengine.core.pipeline.ingestor import Ingestor
 from finiexragengine.core.pipeline.pass_executor import build_pass_executor, run_pass
 from finiexragengine.core.triggers.abstract_trigger import AbstractTrigger
+from finiexragengine.core.mail.mail_text import shorten_account
 from finiexragengine.core.ui.engine_stats import (
     EngineStats,
     IngestSnapshot,
+    MailSnapshot,
     SourcesSnapshot,
 )
+from finiexragengine.types.mail_types import MailSourceStatus
 from finiexragengine.types.alert_types import AlertCallback
 from finiexragengine.types.config_types.app_config_types import DiagnosticsConfig
 from finiexragengine.types.config_types.source_set_types import SourceSetConfig
@@ -205,9 +208,9 @@ class IngestWorker:
         with ExitStack() as stack:
             started = perf_counter()
             # This pass's own spend accumulator (ISSUE_74) — entered on the event loop, so the
-            # context copy `asyncio.to_thread` makes carries it into the worker thread. Replaces a
-            # session delta against the shared recorder, which was only correct while every pass
-            # was serialized. Without a recorder there is nothing to account. The scope also binds
+            # context copy `run_pass` makes carries it into the worker thread (ISSUE_128).
+            # Replaces a session delta against the shared recorder, which was only correct while
+            # every pass was serialized. Without a recorder there is nothing to account. The scope also binds
             # WHY the pass runs (ISSUE_87), so every embed row it writes carries it — the ingest
             # path has no envelope to carry the fact.
             spend = (stack.enter_context(self._cost_recorder.pass_scope(reason))
@@ -315,6 +318,10 @@ class IngestWorker:
             self._state.runs += 1
             self._state.last_duration_ms = (perf_counter() - started) * 1000.0
 
+    def mail_statuses(self) -> List[MailSourceStatus]:
+        """This set's e-mail sources (#138) as they stand — for `GET /v1/mail/status`."""
+        return self._ingestor.mail_statuses()
+
     def _push_stats(self, result: IngestResult, usd: float, duration_ms: float,
                     eventful: bool) -> None:
         """Push this pass into the live dashboard's shared state (ISSUE_26); a no-op without one."""
@@ -331,7 +338,10 @@ class IngestWorker:
                 self._last_ok[poll.source_id] = now
         already: Set[str] = set(result.quarantined_skips) | set(result.failed_sources)
         # SOURCES row: healthy collapses to `N/N ok`; only failed/quarantined/overdue feeds named.
+        # A feed held back by its own poll floor was not due, so it is not in the denominator — it
+        # is counted beside it instead, or a healthy pass reads as `10/11 ok`.
         ok = sum(1 for poll in result.polls if poll.status == 'ok')
+        not_due = sum(1 for poll in result.polls if poll.status == 'floor_skipped')
         deviations = ([_quarantine_chip(poll, now) for poll in result.polls
                        if poll.status == 'quarantined']
                       + [f'{source_id} failed' for source_id in result.failed_sources]
@@ -341,13 +351,22 @@ class IngestWorker:
         backoff = next((poll.until for poll in result.polls if poll.status == 'host_backoff'), None)
         event = result.host_event
         stats.set_sources(source_set_id, SourcesSnapshot(
-            last=now, ok=ok, total=len(result.polls),
+            last=now, ok=ok, total=len(result.polls) - not_due, not_due=not_due,
             deviations=[] if backoff else deviations,
             host_backoff_until=backoff or (event.backoff_until if event
                                            and not event.resumed else None),
             host_detail=event.fleet if event and not event.resumed else ''))
         # INGEST row + the activity line (only an eventful pass streams — mirrors the log level so
         # a warm 304-ing corpus does not flood the stream).
+        # MAIL rows (#138): one per e-mail source of this set, from the source's own status.
+        for status in self._ingestor.mail_statuses():
+            stats.set_mail(status.source_id, MailSnapshot(
+                last=status.last_poll_at or now, account=shorten_account(status.account),
+                state=status.state, today_mails=status.today.mails, today_items=status.today.items,
+                week_mails=status.week.mails, week_items=status.week.items,
+                week_rejected=status.week.rejected, backlog=status.extract_backlog,
+                failure=status.failure, failing_since=status.failing_since,
+                extract_mode=status.extract_mode))
         stats.set_ingest(source_set_id, IngestSnapshot(last=now, fetched=result.fetched,
                                                        new=result.stored, cost_usd=usd,
                                                        duration_ms=duration_ms,

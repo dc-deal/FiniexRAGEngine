@@ -23,7 +23,9 @@ Top-down, each new article flows through these units in order:
    once, referenced by constellations via `source_set`). Acquisition runs faster than
    eval deliberately: RSS windows slide, a missed article is gone forever — and this
    path never touches the LLM, so frequent is cheap. One worker feeds every pipeline
-   referencing the set (1× fetch, N× read).
+   referencing the set (1× fetch, N× read). A set with `"scope": "collect"` (#137) gets a
+   worker although no pipeline references it — kept, read by none, no breaking detection
+   (`retrieval_policy.md`, "Corpus scope").
 
    **The catalogue vs. what runs.** A set's `sources` is the *declared catalogue*;
    `SourceSetConfig.active_sources()` is what the engine actually builds and polls — the
@@ -223,6 +225,18 @@ Top-down, each new article flows through these units in order:
    A process-wide `socket.setdefaulttimeout()` at server boot is the backstop under any *other*
    un-timeouted socket; the feed path does not depend on it.
 
+   **The second handler: one TLS context per process, not per poll (2026-09-30).** Beside
+   `_TimeoutHandler`, every fetch hands feedparser an `HTTPSHandler` carrying one shared
+   `SSLContext` (`_shared_tls_context()` in `rss_source.py`). Without it, the opener feedparser
+   builds per call gets urllib's default handler, which creates a new context in its constructor —
+   on Windows ~0.5–0.9 MB of native memory each, loading the system certificate stores, and held in
+   an opener/handler reference cycle the garbage collector sees only as ~40 small objects. At ~80
+   polls a minute that was ~46 MB/min of cyclic garbage; on CPython 3.14.2's incremental collector it
+   reached 7 GB and froze the process for 10–18 minutes at a time. Shared, a poll allocates no
+   context at all. `build_opener` skips its default handler when given an `HTTPSHandler` instance,
+   and the shared context mirrors urllib's own settings (ALPN `http/1.1`, post-handshake auth), so the
+   handshake a feed host sees is unchanged. The certificate stores are read once per process.
+
    **Measuring the deadline instead of guessing it (ISSUE_76).** The 10s above was hand-picked, and
    for nine months there was nothing to judge it by — because a fetch that *fails* left no timing
    behind. `StageTimer.time()` records only when the stage returns, so exactly the polls worth
@@ -393,7 +407,7 @@ Top-down, each new article flows through these units in order:
    an aborted pass — counted as reached; and in **worker mode the runner has no pass at all**
    (acquisition is the ingest worker's clock), so the field was `configured` on every single run:
    a full reach the run never attempted, in the one mode that ships. Reading health works in both
-   modes because acquisition records every poll there regardless of who ran it (CLAUDE.md —
+   modes because acquisition records every poll there regardless of who ran it (engineering_rules.md —
    *capture at the call, report from the store*).
 
    A source within its **poll floor** needs no special case: a floor skip deliberately records no
@@ -516,6 +530,37 @@ Top-down, each new article flows through these units in order:
    recorded into `source_health`; a feed that keeps failing is flagged and quarantined so
    the loop backs off. See [`source_health_and_logging.md`](../source_health_and_logging.md).
 
+   **The e-mail source — `core/sources/email_source.py` (#138).** Some text never appears in a
+   feed: editorial newsletters arrive by mail only. A source with `"type": "email"` reads one IMAP
+   folder of a mailbox dedicated to the engine, **read-only** (`EXAMINE`, `BODY.PEEK[]`: nothing is
+   labelled, flagged, moved or deleted — the mailbox stays a pure archive), and does three things per
+   pass, in this order:
+   1. **Intake.** New mails above the stored UID cursor are judged by the **sender gate**
+      (`core/mail/sender_gate.py`): an allowlisted address *and* `dmarc=pass` in the receiving
+      provider's own topmost `Authentication-Results` header (headers further down are written by
+      the sender and never read; a forward fails by design). Each mail is stored at once as a **raw
+      mail** (`mail_raw`, migration 020) — visible text only, with URLs, addresses and tokens
+      stripped; a refused mail keeps its verdict but no text.
+   2. **Extract.** At most `extract.max_mails_per_pass` stored mails without an extract at the
+      current version go to an LLM (`core/mail/mail_extractor.py`, instruction
+      `prompts/mail_extract/`): an English headline and one to three factual sentences per story,
+      opinion and advertising dropped. Cost under section `mail_extract`. **This step never raises**:
+      a provider outage is written to the extract row and retried on a later pass (at most three
+      attempts per version), so intake never stops — the reason raw and extract are two steps.
+   3. **Deliver.** Each story becomes an `Article` (`published_at` = the mail's sending time, id from
+      Message-ID + story index + extract version) and goes through steps 3–4 below like any feed's.
+      Delivery is confirmed on the next pass; a pass that fetched but did not store re-hands them
+      (`reset_conditional_get`). Delivering a new extract version retires the mail's articles of older
+      versions, so a re-extraction never puts a story into the corpus twice.
+
+   Its settings live in `mail.mailboxes.<source_id>` of the app config, not on the source — a field
+   on `SourceConfig` would enter every pipeline's fingerprint. A mail source sits in a `collect` set
+   (#137) until a reading says a pipeline should read it. Mails received before the mailbox existed
+   come in through `email_backfill_cli` (raw mails only; the source extracts them at its own pace). With
+   `extract.mode: "manual"` the service skips step 2 and a separate run works the backlog off
+   (`email_extract_cli`, batch by batch, oldest first), so a bulk extraction never shares the signal
+   pipelines' pass pool, budget or provider quota; the service still delivers what that run extracted.
+
 3. **Embed — `core/rag/openai_embedder.py` (`OpenAIEmbedder.embed`).**
    Sends the article text to OpenAI and gets back a 1536-dimension vector — a point
    in "meaning space", where direction encodes meaning. OpenAI returns the vectors
@@ -535,6 +580,13 @@ Top-down, each new article flows through these units in order:
    mismatched stamp raises hard, naming both sides — vectors from different models
    must never mix, and a config edit can never silently poison the corpus (a model
    change is a deliberate re-embed migration, ISSUE_14).
+   **Type registration, once per process (2026-09-30):** every store connection used to call
+   pgvector's `register_vector(conn)`, which mints new anonymous dumper classes per call that
+   psycopg keeps forever in a class-level cache — ~21 KB a connection, ~0.2–0.4 GB a day.
+   `core/rag/pgvector_types.py` (`ensure_pgvector_types`) registers on psycopg's global adapter
+   template once; later connections inherit it, and only a connection opened before the first
+   registration is served individually. The query-vector cache and the two vector-binding reports
+   use the same unit.
 
 5. **Breaking detection — `core/pipeline/breaking_detector.py` (`BreakingDetector`) · built, ISSUE_11.**
    After upsert, an **LLM-free** pass flags breaking candidates over the articles just stored:
@@ -610,9 +662,37 @@ Retrieval runs **per symbol**. Top-down, one symbol's query flows through:
    over-fetches (`_OVERFETCH`) so dedup cannot starve the cap. Result: at most `top_k`
    distinct, recent, on-topic articles.
 
+6. **Background section (opt-in) — `Retriever._background`.** Only for a pipeline that
+   declares `retrieval.background`: a second query over `[now − window, start of the recent
+   window)` — the store's `query(..., until=)` makes the window half-open, so nothing is
+   returned twice — with its own cap, the same floor, no importance gate, and near-duplicates
+   of anything already kept collapsed. Appended behind the main selection with tier
+   `background`, counted on its own in the funnel (`background_in_window` /
+   `background_floor_dropped` / `background_kept`).
+
+7. **Aside section (opt-in) — `Retriever._set_apart`.** Only for a pipeline that declares
+   `retrieval.aside`: after the floor, each candidate of every window is scored on its stored
+   vector (similarity to the anchor minus similarity to the counter-anchor); what reaches the
+   margin leaves the main and background selections — which refill — and is capped on its own,
+   appended last with tier `aside` and counted as `aside_moved` / `aside_kept`.
+
+8. **Set section (opt-in) — `Retriever._set_section_candidates`.** Only for a pipeline that
+   declares `retrieval.set_section`: one more store call, restricted to the named set's active feeds
+   (`only_source_ids`, resolved at assembly by `SourceSetRegistry.set_section_source_ids`) and ranked
+   by the section's own query (embedded once, cached). Its own floor and window; the aside anchor
+   applies to its candidates like to every other window — what it claims joins the aside pool,
+   which is why these candidates are drawn before the aside squeeze. The rest is collapsed against
+   everything already kept, capped at its own `top_k`, appended last with tier `set_section` and
+   counted as `set_section_in_window` / `set_section_floor_dropped` / `set_section_kept`.
+
+**Every store call carries the pipeline's exclusion** — the active sources of `declared`-scope
+sets it is not on (`SourceSetRegistry.excluded_source_ids`, computed once at assembly) — so a set
+scoped to another line never reaches this one's candidates.
+
 The retrieval parameters (`top_k`, `recency_window_minutes`, `dedup_similarity`, the
-optional two-tier `deep_tier`) and the ranking tie-breaks are documented in
-`../retrieval_policy.md`.
+optional two-tier `deep_tier`, the optional `background`, `aside` and `set_section` sections, the source-set
+`scope`) and the ranking tie-breaks are
+documented in `../retrieval_policy.md`.
 
 ## What leaves retrieval — and what does not
 

@@ -117,6 +117,55 @@ class DeepTierConfig(BaseModel):
     window_minutes: int = 43200          # how far back the deep tier may reach (30 days)
 
 
+class BackgroundSectionConfig(BaseModel):
+    """Opt-in older retrieval section with its own budget, for pipelines with a slow horizon.
+
+    Not the deep tier, and the differences are the point: it is NOT gated by `importance` (the deep
+    tier admits what the keyword detector flagged, which measured as almost nothing), it does NOT
+    share `top_k` (the deep tier only fills slots recent news leaves, so it rarely gets any), and it
+    ends where the recent window begins, so the two sections never return the same article. It
+    answers "what has been building up over the weeks before", for a pipeline whose horizon is
+    days, and the prompt fences it as background.
+    """
+    window_minutes: int = 20160          # how far back the section reaches (14 days)
+    top_k: int = 8                       # its own cap, on top of the recent section's top_k
+
+
+class AsideSectionConfig(BaseModel):
+    """Opt-in: candidates of one kind are set apart into their own labelled section, with its own cap.
+
+    A candidate's score is its similarity to `anchor` minus its similarity to `counter_anchor`
+    (default: the pipeline's own query), both measured on the article's stored vector. A score at or
+    above `margin` takes the article out of the recent/deep squeeze and the background section — they
+    refill from what remains — and into this section, capped at `top_k` and appended last with tier
+    `aside`. The use it was built for: a view whose prompt says a whole class of news is context, not
+    evidence; fencing that class does the sorting the prompt otherwise asks the model to do, and frees
+    the main sections for the evidence they are meant to carry.
+    """
+    anchor: str = Field(min_length=1)     # describes the class to set apart (embedded once, cached)
+    counter_anchor: Optional[str] = None  # describes the rest; None = the pipeline's query
+    margin: float = Field(default=0.05, ge=-1.0, le=1.0)
+    top_k: int = Field(default=2, ge=1)
+
+
+class SetSectionConfig(BaseModel):
+    """Opt-in: a section filled only from one source set, ranked by its own query, with its own cap.
+
+    Every other section ranks the whole corpus against the pipeline's query, so a set whose articles
+    are far from that query never reaches the prompt however relevant they are to what the pipeline
+    is about — a general-news set behind a market-flavoured query is the measured case. This section
+    asks `source_set`'s active feeds alone, by `query`, within the recent window (or `window_minutes`),
+    drops what lies beyond its own `floor_distance`, collapses what is already in the prompt, and
+    appends the best `top_k` last with tier `set_section`. The floor is never inherited: distances to
+    a different query live on a different scale.
+    """
+    source_set: str = Field(min_length=1)     # whose active feeds fill it (checked at assembly)
+    query: str = Field(min_length=1)          # its own ranking text (embedded once, cached)
+    top_k: int = Field(default=3, ge=1)
+    floor_distance: Optional[float] = Field(default=None, ge=0.0, le=2.0)
+    window_minutes: Optional[int] = Field(default=None, ge=1)   # None = recency_window_minutes
+
+
 class RetrievalConfig(BaseModel):
     top_k: int = 12
     recency_window_minutes: int = 1440   # recency window for retrieval (ISSUE_3)
@@ -132,6 +181,26 @@ class RetrievalConfig(BaseModel):
     # (forex) land ~0.37-0.46 → 0.55 (this default) holds there.
     floor_distance: Optional[float] = 0.55
     deep_tier: Optional[DeepTierConfig] = None   # None = recent-only (sentiment default, ISSUE_5)
+    # None = no background section — exactly how every pipeline retrieved before it existed, which
+    # is why the fingerprint omits it while unset (config_fingerprint._PIPELINE_OMIT_WHEN_NONE).
+    background: Optional[BackgroundSectionConfig] = None
+    # None = no aside section, which is how every pipeline retrieved before it existed — omitted from
+    # the fingerprint while unset, like `background`.
+    aside: Optional[AsideSectionConfig] = None
+    # None = no set section — likewise how every pipeline retrieved before it existed, and likewise
+    # omitted from the fingerprint while unset.
+    set_section: Optional[SetSectionConfig] = None
+
+    @model_validator(mode='after')
+    def _background_reaches_past_recent(self) -> 'RetrievalConfig':
+        # A background window no longer than the recent one would be empty by construction — a
+        # configuration that silently retrieves nothing is refused here, not discovered in a funnel.
+        if (self.background is not None
+                and self.background.window_minutes <= self.recency_window_minutes):
+            raise ValueError(
+                f'retrieval.background.window_minutes ({self.background.window_minutes}) must '
+                f'exceed recency_window_minutes ({self.recency_window_minutes})')
+        return self
 
 
 class BreakingConfig(BaseModel):

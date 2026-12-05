@@ -1,5 +1,5 @@
 {
-  "version": "0.3.3",
+  "version": "0.3.4",
   "schema_version": "1.0",
   "journal_names": {
     "EXAMPLE_ID": "example-only — map real ids in user_configs"
@@ -28,10 +28,13 @@
     "provider": "openai",
     "temperature": 0.1,
     "timeout_seconds": 30,
+    "max_retries": 2,
     "allowed_models": [
       "gpt-4o-mini",
       "gpt-4o",
-      "gpt-5-nano"
+      "gpt-5-nano",
+      "gpt-5-mini",
+      "gpt-5"
   ],
     "base_url": null
   },
@@ -41,7 +44,8 @@
     "dimensions": 1536,
     "max_input_tokens": 8192,
     "encoding": null,
-    "timeout_seconds": 60
+    "timeout_seconds": 60,
+    "max_retries": 2
   },
   "ingest": {
     "text_normalizer": "v1"
@@ -53,7 +57,7 @@
   },
   "pricing": {
     "currency": "USD",
-    "checked": "2026-09-15",
+    "checked": "2026-12-05",
     "models": {
       "text-embedding-3-small": {
         "input_per_1k": 2e-05,
@@ -74,6 +78,14 @@
       "gpt-5-nano": {
         "input_per_1k": 5e-05,
         "output_per_1k": 0.0004
+      },
+      "gpt-5-mini": {
+        "input_per_1k": 0.00025,
+        "output_per_1k": 0.002
+      },
+      "gpt-5": {
+        "input_per_1k": 0.00125,
+        "output_per_1k": 0.01
       }
     },
     "probe": {
@@ -104,7 +116,9 @@
     "max_bytes": 10000000,
     "quiet_loggers": [
       "httpx",
-      "httpcore"
+      "httpcore",
+      "httpx2",
+      "httpcore2"
     ],
     "warn_on_override": true
   },
@@ -131,6 +145,9 @@
     "resource_gauge_enabled": true,
     "resource_retention_days": 14,
     "resource_rss_warn_mb": 0,
+    "memory_log_minutes": 10,
+    "gc_pause_warn_seconds": 5.0,
+    "tracemalloc_frames": 0,
     "connectivity_probe_enabled": true,
     "connectivity_probe_dns": "cloudflare.com",
     "connectivity_probe_tcp": "1.1.1.1:53",
@@ -141,6 +158,23 @@
     "factor": 3,
     "floor_minutes": 15,
     "check_interval_seconds": 60
+  },
+  "monitoring": {
+    "heartbeat_url": "",
+    "heartbeat_interval_seconds": 60
+  },
+  "mail": {
+    "mailboxes": {}
+  },
+  "outbound_mail": {
+    "host": "",
+    "port": 587,
+    "starttls": true,
+    "username": "",
+    "password": "",
+    "sender": "",
+    "from_mailbox": "",
+    "timeout_seconds": 30.0
   },
   "telegram": {
     "enabled": false,
@@ -159,6 +193,22 @@
     "export_outcomes": true,
     "export_dir": "data/signal_export"
   },
+  "packages": {
+    "enabled": false,
+    "output_dir": "data/packages",
+    "weekday": "sun",
+    "hour": 1,
+    "minute": 30,
+    "special_hour": 1,
+    "special_minute": 0,
+    "special_after_seal_minutes": 30,
+    "special_max_per_week": 2,
+    "special_blackout_hours": 24,
+    "min_free_percent": 10,
+    "receipt_overdue_days": 14,
+    "dev_consumers": [],
+    "pack_timeout_seconds": 1800
+  },
   "reports": {
     "source_health": {
       "recent_problems": 10,
@@ -166,6 +216,18 @@
     },
     "source_latency": {
       "window": "7d"
+    },
+    "mail_intake": {
+      "window": "30d"
+    },
+    "mail_extract_quality": {
+      "window": "30d"
+    },
+    "story_matches": {
+      "window": "14d",
+      "threshold": 0.6,
+      "top_k": 3,
+      "hours": 24
     },
     "source_quarantine": {
       "window": "30d"

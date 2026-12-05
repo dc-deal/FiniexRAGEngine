@@ -5,18 +5,22 @@ Defaults mirror configs/app_config.json exactly (operator-visible, tunable).
 from datetime import date
 from typing import Any, Dict, List, Literal, Optional, Tuple, Union
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from finiex_auth.consumer_token_base import ConsumerTokenBase
 
 from finiexragengine.types.config_types.report_config_types import ReportsConfig
 from finiexragengine.types.ingest_types import TextNormalizerProfile
+from finiexragengine.utils.quiet_minutes import quiet_minute_of_day
 
 
 # The surfaces a grant can name. A closed vocabulary on purpose: this is the *producing* seam —
 # an operator writing the config — so a typo like `report:source_health` must fail at boot rather
-# than turn into a silent denial nobody can see (CLAUDE.md, closed vocabularies).
+# than turn into a silent denial nobody can see (engineering_rules.md, closed vocabularies).
+# `packages` and `receipts` are the signal packages' consumer surfaces, named as the collector's tick
+# packages name them so one client reads both services; `package_schedule` is the operator's.
 GRANT_SURFACES: Tuple[str, ...] = ('reports', 'pipelines', 'logs', 'configs',
-                                  'diagnose', 'dashboard')
+                                  'diagnose', 'dashboard', 'mail',
+                                  'packages', 'receipts', 'package_schedule')
 
 
 class ConsumerToken(ConsumerTokenBase):
@@ -108,12 +112,19 @@ class LlmConfig(BaseModel):
     """
     provider: str = 'openai'
     temperature: float = 0.1
+    # Per attempt, for every family without a ceiling of its own. The reasoning family (gpt-5) takes
+    # tens of seconds per call and gets its own through its model profile (ISSUE_128) — a global 90
+    # would make a hung 2 s call wait as long. Outside the fingerprint: a timeout produces an error,
+    # never a different score.
     timeout_seconds: int = 30
+    # Retries per call after the first attempt (ISSUE_128), run by the engine rather than the SDK so
+    # every attempt is recorded. The SDK's own default; bounded per pass by `pass_timeout_seconds`.
+    max_retries: int = 2
     # Governance allowlist: a pipeline requesting a model outside this set fails at
     # assembly — fail fast, before any spend. Override the list in the gitignored
     # user_configs to admit e.g. a fine-tuned `ft:...` model without touching tracked config.
     allowed_models: List[str] = Field(
-        default_factory=lambda: ['gpt-4o-mini', 'gpt-4o', 'gpt-5-nano'])
+        default_factory=lambda: ['gpt-4o-mini', 'gpt-4o', 'gpt-5-nano', 'gpt-5-mini', 'gpt-5'])
     # Optional OpenAI-compatible endpoint (vLLM, Ollama, ...) for self-hosted models —
     # private infrastructure, so it belongs in the user_configs override.
     base_url: Optional[str] = None
@@ -137,6 +148,9 @@ class EmbeddingConfig(BaseModel):
     # the ingest path. Deliberately well below the worker's `pass_timeout_seconds` so the *call*
     # fails with a log line before the *pass* is abandoned without one.
     timeout_seconds: int = 60
+    # Retries per batch request after the first attempt (ISSUE_128) — the LLM stage's rule, so one
+    # policy covers every OpenAI call.
+    max_retries: int = 2
 
 
 class IngestConfig(BaseModel):
@@ -174,6 +188,9 @@ _DEFAULT_MODEL_PRICES = {
     # Priced before it is used, so the variant trial (ISSUE_42 fan-out) is billed correctly from
     # its first call rather than from the moment someone notices the table has no row for it.
     'gpt-5-nano': ModelPrice(input_per_1k=0.00005, output_per_1k=0.0004),
+    # The reasoning-model family beside nano, priced before first use like nano was.
+    'gpt-5-mini': ModelPrice(input_per_1k=0.00025, output_per_1k=0.002),
+    'gpt-5': ModelPrice(input_per_1k=0.00125, output_per_1k=0.01),
 }
 
 
@@ -219,7 +236,7 @@ class PricingConfig(BaseModel):
     # Verdicts are deliberately NOT derived from this (no STALE threshold): picking a staleness
     # number here would be inventing a policy, and ISSUE_67's pricing probe is the mechanism that
     # is supposed to *check* rather than to *remind*. This field is provenance, nothing more.
-    checked: Optional[date] = date(2026, 9, 15)
+    checked: Optional[date] = date(2026, 12, 5)
     models: Dict[str, ModelPrice] = Field(
         default_factory=lambda: dict(_DEFAULT_MODEL_PRICES))
     # The guard that checks the table above (ISSUE_67). It never writes into it — `price_cli
@@ -258,8 +275,10 @@ class LoggingConfig(BaseModel):
     backup_count: int = 14                     # rotated files kept (daily: days; size: files)
     max_bytes: int = 10_000_000                # size-rotation only (ignored when rotation='daily')
     # Third-party loggers pinned to WARNING so the file is signal, not per-request noise
-    # (httpx logs every OpenAI call at INFO — thousands a night otherwise).
-    quiet_loggers: List[str] = Field(default_factory=lambda: ['httpx', 'httpcore'])
+    # (httpx logs every OpenAI call at INFO — thousands a night otherwise). Since openai 3.x the
+    # SDK's transport is the `httpx2` / `httpcore2` fork, so both generations are named.
+    quiet_loggers: List[str] = Field(
+        default_factory=lambda: ['httpx', 'httpcore', 'httpx2', 'httpcore2'])
     # Startup override report: log WHAT each user_configs/ file changes (old → new per
     # leaf, typo'd keys flagged) — once per process. False = only the compact markers.
     warn_on_override: bool = True
@@ -356,6 +375,18 @@ class DiagnosticsConfig(BaseModel):
     # weekly line is what produces the number to set this from — guessing one now would be the
     # same mistake as moving a retrieval floor on a single window.
     resource_rss_warn_mb: int = 0
+    # Memory census (2026-09-30), on the gauge's tick. One `[MEMORY]` line every this many minutes
+    # — 10 is 144 lines a day, enough to read a slope without drowning the log. 0 = off.
+    memory_log_minutes: int = 10
+    # A garbage collection holds the GIL, so every thread stops for its duration. Warn when one froze
+    # the process for at least this long: a healthy full collection takes well under a second, so 5 s
+    # fires on paging or a runaway heap — the 10–18 min freezes of 2026-09-27..30 — and never on a
+    # normal collection. 0 = off.
+    gc_pause_warn_seconds: float = 5.0
+    # tracemalloc frames per allocation, for the per-source-line view of `GET /v1/diagnose/memory`.
+    # 0 = off, deliberately: tracing costs memory and CPU for the whole process lifetime. Set it in
+    # the server overlay for a hunt (1 frame is enough for per-line growth), and back to 0 after.
+    tracemalloc_frames: int = 0
     # Host-connectivity probe (2026-09-08). While the correlated guard holds the set in its
     # back-off, the engine polls nothing and therefore learns nothing: the closing event reports
     # "recovered after 5m", which is the back-off's own length and not a measurement. Eight
@@ -410,8 +441,9 @@ class WeeklyReportConfig(BaseModel):
     minute: int = 0
     timezone: str = 'UTC'
     # Alongside each weekly report, dump the closed-day JSONL archive (ISSUE_13 export path).
-    # All closed buckets are (re)written idempotently — whole buckets only, so it stays
-    # byte-identical to a manual `export_cli` run. Default on; `report_cli --no-export` skips it.
+    # Incremental: only the days closed since the last export are read and written — whole buckets,
+    # so it stays byte-identical to a manual `export_cli` run. Default on; `report_cli --no-export`
+    # skips it.
     export_outcomes: bool = True
     export_dir: str = 'data/signal_export'   # archive root: <dir>/<stream_id>/<bucket>.jsonl
 
@@ -465,8 +497,131 @@ class StreamConfig(BaseModel):
     fallback_poll_seconds: int = Field(default=5, ge=1, le=300)
 
 
+class MonitoringConfig(BaseModel):
+    """The outside check: a dead man's switch at an external service.
+
+    The process pings `heartbeat_url` while it reports itself healthy, and the service raises the alarm
+    when the pings stop. Every guard inside the process goes silent with the process, so a dead
+    machine, a dead process and a frozen event loop can only be noticed from outside. Empty means
+    off. The address is a credential — whoever holds it can report this engine healthy — so it
+    belongs in the machine's `user_configs/`, and a development machine simply has none.
+    """
+    heartbeat_url: str = ''
+    heartbeat_interval_seconds: int = Field(default=60, ge=10)
+
+
+PACKAGE_WEEKDAYS: Tuple[str, ...] = ('mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun')
+
+
+class PackagesConfig(BaseModel):
+    """Signal packages: closed UTC days of every pipeline, zipped weekly, fetched with a receipt.
+
+    The contract is the collector's tick packages' (testingide#120), so the Testing IDE reads both
+    services with one client. A package run is a child process the engine starts; the routes only
+    read what it wrote. Times are UTC. The weekly run packs everything closed before 00:00 of its
+    own day; a special run packs to a cutoff the operator names. Off by default: a development
+    machine packs nothing unless asked to.
+    """
+    enabled: bool = False
+    output_dir: str = 'data/packages'
+    # The weekly run (UTC). Sunday 01:30: after the day cut and its quiet minutes, so the cutoff is the
+    # same Sunday 00:00 the collector's tick packages use — a week's signals and ticks cover one span.
+    weekday: str = 'sun'
+    hour: int = Field(default=1, ge=0, le=23)
+    minute: int = Field(default=30, ge=0, le=59)
+    # Special runs (operator, `package_schedule` grant): their default start on the cutoff day, and the
+    # limits that keep a schedule from piling packages up.
+    special_hour: int = Field(default=1, ge=0, le=23)
+    special_minute: int = Field(default=0, ge=0, le=59)
+    special_after_seal_minutes: int = Field(default=30, ge=20, le=720)
+    special_max_per_week: int = Field(default=2, ge=0, le=7)
+    special_blackout_hours: int = Field(default=24, ge=0, le=72)
+    # A run refuses when the disk holding `output_dir` has less free than this. The packages are small
+    # (a week of every pipeline is ~11 MB zipped); the guard is against a full disk, not their size.
+    min_free_percent: float = Field(default=10, ge=0, le=95)
+    # A ready package without a verified receipt after this long turns the package health `degraded`.
+    receipt_overdue_days: int = Field(default=14, ge=1, le=365)
+    # Token names whose receipts are rehearsals: every check runs, nothing is marked delivered. The
+    # operator's and the assistant's tokens belong here; a consumer's never does.
+    dev_consumers: List[str] = Field(default_factory=list)
+    # A package run that has not finished after this long is stopped and recorded as failed.
+    pack_timeout_seconds: int = Field(default=1800, ge=60, le=7200)
+
+    @field_validator('weekday')
+    @classmethod
+    def _a_known_weekday(cls, value: str) -> str:
+        if value.lower() not in PACKAGE_WEEKDAYS:
+            raise ValueError(f'packages.weekday {value!r} is not one of {", ".join(PACKAGE_WEEKDAYS)}')
+        return value.lower()
+
+    @model_validator(mode='after')
+    def _no_start_in_the_quiet_minutes(self) -> 'PackagesConfig':
+        for label, hour, minute in (('weekly', self.hour, self.minute),
+                                    ('special', self.special_hour, self.special_minute)):
+            if quiet_minute_of_day(hour * 60 + minute):
+                raise ValueError(f'packages: the {label} time {hour:02d}:{minute:02d} UTC lies in the '
+                                 'quiet minutes 23:55-00:15 UTC, where no package run starts')
+        return self
+
+
+class MailExtractConfig(BaseModel):
+    """The extract step of one mail source (#138): which instruction, which model, how many per pass."""
+    model: str = 'gpt-5-mini'
+    prompt_name: str = 'mail_extract'
+    # v2 (2026-11-09): v1 plus "the newsletter itself is never a story" and "a list pointing to other
+    # articles is not either" — found by judging the first staged batch per format (#138 addendum).
+    prompt_version: int = Field(default=2, ge=1)
+    # Bounded so a backlog (a backfill, a provider outage) drains over several passes instead of
+    # pushing one ingest pass past its deadline: ~40 s per mail against a 300 s pass.
+    max_mails_per_pass: int = Field(default=3, ge=1, le=20)
+    # 'live': the source extracts during its ingest pass. 'manual': the service only takes mails in and
+    # delivers existing stories; extraction runs outside it (`email_extract_cli`), batch by batch — the
+    # way a backlog is worked off without touching the signal pipelines' pool, budget or quota.
+    mode: Literal['live', 'manual'] = 'live'
+
+
+class MailboxConfig(BaseModel):
+    """One mail source's mailbox, keyed by the source's `source_id` (#138).
+
+    Kept off `SourceConfig` on purpose: every field there enters every pipeline's config fingerprint.
+    The account and the app password are credentials and belong in the machine's `user_configs/`.
+    """
+    account: str = ''
+    app_password: str = ''
+    # The receiving provider's name in its own `Authentication-Results` header — the only such header
+    # the sender gate reads, because headers further down are writable by whoever sent the mail.
+    authserv_id: str = ''
+    senders: List[str] = Field(default_factory=list)
+    max_mail_bytes: int = Field(default=2_000_000, ge=10_000)
+    timeout_seconds: float = Field(default=30.0, gt=0)
+    extract: MailExtractConfig = Field(default_factory=MailExtractConfig)
+
+
+class MailConfig(BaseModel):
+    """The e-mail sources' mailboxes (#138); empty means no mail source can be built."""
+    mailboxes: Dict[str, MailboxConfig] = Field(default_factory=dict)
+
+
+class OutboundMailConfig(BaseModel):
+    """Outbound e-mail over SMTP (the briefing's delivery) — nothing is sent until a host is set.
+
+    The account, the password and every address are the machine's: they belong in `user_configs/`, never
+    in tracked config. `from_mailbox` reuses one mail source's account and app password — a provider's
+    app password usually signs both reading and sending — so a machine holds one secret rather than two.
+    Set explicitly, `username` and `password` win over the mailbox.
+    """
+    host: str = ''
+    port: int = Field(default=587, ge=1, le=65535)
+    starttls: bool = True
+    username: str = ''
+    password: str = ''
+    sender: str = ''              # the From address; empty = the account that signs in
+    from_mailbox: str = ''        # a key of `mail.mailboxes` whose account and app password sign in
+    timeout_seconds: float = Field(default=30.0, gt=0)
+
+
 class AppConfig(BaseModel):
-    version: str = '0.3.3'
+    version: str = '0.3.4'
     schema_version: str = '1.0'
     # Human names for the journals this engine may write into, keyed by `journal_id` — the
     # 12-char fingerprint of the database's own `system_identifier` (ISSUE_9). Reported on
@@ -519,7 +674,11 @@ class AppConfig(BaseModel):
     source_health: SourceHealthConfig = Field(default_factory=SourceHealthConfig)
     diagnostics: DiagnosticsConfig = Field(default_factory=DiagnosticsConfig)
     stall_watchdog: StallWatchdogConfig = Field(default_factory=StallWatchdogConfig)
+    monitoring: MonitoringConfig = Field(default_factory=MonitoringConfig)
+    mail: MailConfig = Field(default_factory=MailConfig)
+    outbound_mail: OutboundMailConfig = Field(default_factory=OutboundMailConfig)
     telegram: TelegramConfig = Field(default_factory=TelegramConfig)
     weekly_report: WeeklyReportConfig = Field(default_factory=WeeklyReportConfig)
+    packages: PackagesConfig = Field(default_factory=PackagesConfig)
     # Per-report defaults a call may override (ISSUE_104) — see report_config_types.
     reports: ReportsConfig = Field(default_factory=ReportsConfig)

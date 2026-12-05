@@ -4,7 +4,10 @@ The unit answers one question: which code did THIS process import. Everything he
 ways that answer can go wrong — a deployment with no git at all, and a value that describes the
 working tree instead of the running process.
 """
+import platform
+import subprocess
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Optional
 
 import pytest
@@ -118,3 +121,64 @@ def test_a_missing_or_unreadable_auth_package_never_breaks_the_sample(
     _installed(monkeypatch, _Distribution('0.1.0', None))      # from an index: nothing editable
     info = build_info.sample_build_info('9.9.9')
     assert (info.auth_package_version, info.auth_package_editable) == ('0.1.0', False)
+
+
+def test_the_interpreter_version_is_reported() -> None:
+    # 2026-09-30: the dev container ran 3.14.7 and the live host 3.14.2, and nothing said so.
+    assert build_info.sample_build_info('0.3.3').python_version == platform.python_version()
+
+
+@pytest.mark.parametrize('version, implementation, expected', [
+    ((3, 14, 0), 'cpython', True),
+    ((3, 14, 2), 'cpython', True),                    # what the live host ran
+    ((3, 14, 4), 'cpython', True),
+    ((3, 14, 5), 'cpython', False),                   # the release that reverted it
+    ((3, 14, 7), 'cpython', False),
+    ((3, 13, 9), 'cpython', False),
+    ((3, 14, 2), 'pypy', False),
+])
+def test_the_incremental_gc_releases_are_recognised(version: tuple, implementation: str,
+                                                    expected: bool) -> None:
+    assert build_info.has_incremental_gc(version, implementation) is expected
+
+
+# --- the private configuration layer -------------------------------------------------------
+
+def _commit_repo(root: Path, content: str) -> str:
+    """A throwaway repository with one commit; returns its short hash."""
+    root.mkdir(parents=True, exist_ok=True)
+    git = ['git', '-C', str(root), '-c', 'user.name=t', '-c', 'user.email=t@example.test']
+    subprocess.run([*git, 'init', '-q'], check=True)
+    (root / 'f.txt').write_text(content, encoding='utf-8')
+    subprocess.run([*git, 'add', '.'], check=True)
+    subprocess.run([*git, 'commit', '-q', '-m', 'c'], check=True)
+    return subprocess.run([*git, 'rev-parse', '--short', 'HEAD'], check=True,
+                          capture_output=True, text=True).stdout.strip()
+
+
+def test_no_private_layer_reports_nulls(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(build_info, '_PRIVATE_ROOT', tmp_path / 'configs_private')
+    assert build_info._private_layer() == (None, None)
+
+
+def test_a_plain_private_directory_never_reports_the_public_commit(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The trap this guards: the layer lives INSIDE the public working tree, so `git -C` on a
+    # directory that is not its own repository answers for the public one. Reporting that hash as
+    # "private" would claim a version of our configuration that does not exist.
+    _commit_repo(tmp_path / 'public', 'public')
+    plain = tmp_path / 'public' / 'configs_private'
+    plain.mkdir()
+    monkeypatch.setattr(build_info, '_PRIVATE_ROOT', plain)
+    assert build_info._private_layer() == (None, None)
+
+
+def test_a_private_repository_reports_its_own_commit(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    public = _commit_repo(tmp_path / 'public', 'public')
+    private = _commit_repo(tmp_path / 'public' / 'configs_private', 'private')
+    monkeypatch.setattr(build_info, '_PRIVATE_ROOT', tmp_path / 'public' / 'configs_private')
+    commit, dirty = build_info._private_layer()
+    assert (commit, dirty) == (private, False)
+    assert commit != public
+

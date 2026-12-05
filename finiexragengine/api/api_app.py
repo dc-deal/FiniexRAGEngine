@@ -4,7 +4,9 @@ import logging
 import os
 import socket
 from contextlib import asynccontextmanager
-from typing import AsyncIterator, Callable, Dict, List, Optional
+from pathlib import Path
+from datetime import datetime, timezone
+from typing import Any, AsyncIterator, Awaitable, Callable, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, Depends, FastAPI
 from finiex_auth.bearer_auth import build_bearer_dependency
@@ -15,7 +17,10 @@ from finiex_auth.token_registry import TokenRegistry
 from finiexragengine.api.endpoints.archive_router import build_archive_router
 from finiexragengine.api.endpoints.build_router import build_build_router
 from finiexragengine.api.endpoints.envelopes_router import build_envelopes_router
-from finiexragengine.api.endpoints.health_router import build_health_router
+from finiexragengine.api.endpoints.health_router import (
+    build_health_router,
+    private_worker_aliases,
+)
 from finiexragengine.api.endpoints.report_router import build_report_router
 from finiexragengine.api.endpoints.pipelines_router import build_pipelines_router
 from finiexragengine.api.endpoints.sentiment_router import build_sentiment_router
@@ -25,6 +30,8 @@ from finiexragengine.api.token_loader import load_token_registry
 from finiexragengine.api.endpoints.config_router import build_config_router
 from finiexragengine.api.endpoints.dashboard_router import build_dashboard_router
 from finiexragengine.api.endpoints.diagnose_router import build_diagnose_router
+from finiexragengine.api.endpoints.mail_router import build_mail_router
+from finiexragengine.api.endpoints.package_router import build_package_routers, public_package_names
 from finiexragengine.configuration.abstract_config_view import AbstractConfigView
 from finiexragengine.configuration.app_config_manager import AppConfigManager
 from finiexragengine.configuration.app_config_view import AppConfigView
@@ -35,15 +42,21 @@ from finiexragengine.core.alerts.telegram_client import TelegramClient
 from finiexragengine.core.alerts.telegram_command_poller import TelegramCommandPoller
 from finiexragengine.core.alerts.telegram_weekly_format import render_weekly_messages
 from finiexragengine.core.alerts.weekly_scheduler import WeeklyScheduler
+from finiexragengine.core.digest.briefing_job import BriefingJob, build_briefing_job
 from finiexragengine.core.llm.provider_factory import build_provider
 from finiexragengine.core.observability.cost_recorder import CostRecorder
 from finiexragengine.core.observability.price_probe import drift_notice, probe_prices
 from finiexragengine.core.observability.price_probe_store import PriceProbeStore
 from finiexragengine.core.llm.model_catalog import verify_configured_models
+from finiexragengine.core.llm.model_profiles import ModelProfiles
+from finiexragengine.core.mail.mail_store import MailStore
 from finiexragengine.core.observability.budget_guard import BudgetGuard
 from finiexragengine.core.observability.build_info import sample_build_info
+from finiexragengine.core.observability.health_verdict import engine_problems
 from finiexragengine.core.observability.logging_setup import configure_logging
 from finiexragengine.core.observability.reports.weekly_report import collect_weekly_report
+from finiexragengine.core.observability.memory_census import MemoryCensus
+from finiexragengine.core.observability.outside_heartbeat import OutsideHeartbeat
 from finiexragengine.core.observability.resource_gauge import ResourceGauge
 from finiexragengine.core.observability.resource_sample_store import ResourceSampleStore
 from finiexragengine.core.observability.stall_watchdog import StallWatchdog
@@ -51,6 +64,10 @@ from finiexragengine.core.outcome.outcome_exporter import OutcomeArchiveExporter
 from finiexragengine.core.outcome.outcome_store import OutcomeStore
 from finiexragengine.core.outcome.stream_dispatcher import StreamDispatcher
 from finiexragengine.core.outcome.stream_replay import StreamReplay
+from finiexragengine.core.packages.package_ledger import PackageLedger
+from finiexragengine.core.packages.package_loop import PackageLoop, PackChildRunner
+from finiexragengine.core.packages.package_schedule import PackageSchedule
+from finiexragengine.core.packages.package_store import PackageStore
 from finiexragengine.core.pipeline.detection_preflight import log_detection_preflight
 from finiexragengine.core.pipeline.pipeline_assembler import PipelineAssembler
 from finiexragengine.core.pipeline.pipeline_registry import PipelineRegistry
@@ -61,6 +78,7 @@ from finiexragengine.core.ui.engine_stats import EngineStats
 from finiexragengine.core.ui.live_display import LiveDisplay
 from finiexragengine.exceptions.ragengine_errors import ConfigurationError
 from finiexragengine.types.config_types.app_config_types import ApiConfig, StreamConfig
+from finiexragengine.types.config_types.briefing_types import BriefingConfig
 
 logger = logging.getLogger(__name__)
 
@@ -136,7 +154,7 @@ def create_app(attach_runners: Optional[bool] = None,
     # here means a stray FINIEX_LIVE never suppresses the console without a dashboard to replace it.
     live_mode = (os.environ.get('FINIEX_LIVE') == '1'
                  and os.environ.get('FINIEX_WORKERS') == '1')
-    # Levelled logging per app config (CLAUDE.md): uvicorn only configures its own loggers —
+    # Levelled logging per app config (engineering_rules.md): uvicorn only configures its own loggers —
     # without this the workers' INFO pass lines (incl. spend, ISSUE_10) would be invisible.
     # configure_logging adds a console handler (unless live_mode) *and* a daily-rotating file so an
     # overnight worker run survives the scrollback (ISSUE_11), and quiets httpx's per-request noise.
@@ -191,9 +209,19 @@ def create_app(attach_runners: Optional[bool] = None,
     engine_stats: Optional[EngineStats] = None
     if start_workers:
         pipeline_ids = [pipeline.get_config().pipeline_id for pipeline in registry.list_pipelines()]
+        # The sets the supervisor will start a worker for: the pipelines' own plus every collect set
+        # (#137), so the dashboard pre-registers a row for each.
         source_set_ids = sorted({pipeline.get_config().source_set
-                                 for pipeline in registry.list_pipelines()})
-        engine_stats = EngineStats(source_set_ids=source_set_ids, pipeline_ids=pipeline_ids)
+                                 for pipeline in registry.list_pipelines()}
+                                | set(config_manager.build_source_set_registry().collect_set_ids()))
+        # One MAIL row per active e-mail source in a set that gets a worker (#138).
+        mail_source_ids = sorted(
+            source.source_id
+            for source_set in config_manager.build_source_set_registry().list_sets()
+            if source_set.source_set_id in source_set_ids
+            for source in source_set.active_sources() if source.type == 'email')
+        engine_stats = EngineStats(source_set_ids=source_set_ids, pipeline_ids=pipeline_ids,
+                                   mail_source_ids=mail_source_ids)
     if attach_runners:
         if not database_url:
             raise RuntimeError('attach_runners=True requires DATABASE_URL')
@@ -228,6 +256,9 @@ def create_app(attach_runners: Optional[bool] = None,
         # loudly here instead of failing a paid run later; an unreachable provider only
         # logs (the allowlist stays the hard gate).
         verify_configured_models(config_manager.get_config())
+        # How each eval model will be called (temperature, strict output), once per model.
+        ModelProfiles().announce(pipeline.get_config().llm.model
+                                 for pipeline in registry.list_pipelines())
         # Detection-threshold preflight (ISSUE_106) — the same idiom one domain over: the three
         # `DetectionConfig` thresholds only mean something relative to the feeds that actually run,
         # and nothing checked them until now. Warns, never refuses: an over-ambitious threshold is
@@ -273,6 +304,13 @@ def create_app(attach_runners: Optional[bool] = None,
     # process has nothing accumulating worth a fourteen-day series. The gauge disables itself when
     # psutil is missing, so a deploy that forgot `pip install` degrades instead of failing to boot.
     resource_gauge: Optional[ResourceGauge] = None
+    # Memory census (2026-09-30): built in every process, because `GET /v1/diagnose/memory` is worth
+    # answering even without workers; its tick-side half rides the gauge below. The collector hook
+    # is installed by the lifespan, not here, so an app that never starts (a test's TestClient
+    # without a context) leaves `gc.callbacks` untouched.
+    memory_census = MemoryCensus(
+        tracemalloc_frames=config_manager.get_config().diagnostics.tracemalloc_frames)
+    heartbeat: Optional[OutsideHeartbeat] = None
     if supervisor is not None:
         stall_watchdog = StallWatchdog(config_manager.get_config().stall_watchdog,
                                        supervisor.states)
@@ -282,8 +320,18 @@ def create_app(attach_runners: Optional[bool] = None,
                 database_url, retention_days=diagnostics.resource_retention_days)
                 if database_url else None),
             enabled=diagnostics.resource_gauge_enabled,
-            rss_warn_mb=diagnostics.resource_rss_warn_mb)
+            rss_warn_mb=diagnostics.resource_rss_warn_mb,
+            census=memory_census,
+            memory_log_minutes=diagnostics.memory_log_minutes,
+            gc_pause_warn_seconds=diagnostics.gc_pause_warn_seconds)
         stall_watchdog.set_gauge(resource_gauge)
+        # The outside check: only where workers run, because a ping vouches for the work, and only
+        # where this machine was given an address — a development machine has none.
+        monitoring = config_manager.get_config().monitoring
+        if monitoring.heartbeat_url:
+            heartbeat = OutsideHeartbeat(monitoring, lambda: engine_problems(
+                supervisor.states(), stall_watchdog.stalled_workers(),
+                run_lock.status()['held'] if run_lock is not None else None))
 
     # Operator alert surface (ISSUE_27): /report command loop + the weekly cron. Lives in
     # the API process like the workers (guaranteed event loop); pure store reads + a
@@ -292,6 +340,7 @@ def create_app(attach_runners: Optional[bool] = None,
     telegram_client: Optional[TelegramClient] = None
     command_poller: Optional[TelegramCommandPoller] = None
     weekly_scheduler: Optional[WeeklyScheduler] = None
+    weekly_jobs: Dict[str, Any] = {}
     telegram_cfg = config_manager.get_config().telegram
     weekly_cfg = config_manager.get_config().weekly_report
     if telegram_cfg.enabled:
@@ -351,8 +400,8 @@ def create_app(attach_runners: Optional[bool] = None,
 
             if weekly_cfg.enabled:
                 probe_cfg = config_manager.get_config().pricing.probe
-                weekly_scheduler = WeeklyScheduler(
-                    weekly_cfg, _send_weekly,
+                weekly_jobs = dict(
+                    config=weekly_cfg, send_weekly=_send_weekly,
                     probe_config=probe_cfg if probe_cfg.enabled else None,
                     run_probe=_run_price_probe if probe_cfg.enabled else None)
             # Give the watchdog a voice (ISSUE_75). Without Telegram it still detects and logs —
@@ -366,6 +415,39 @@ def create_app(attach_runners: Optional[bool] = None,
             # weekly report.
             if supervisor is not None:
                 supervisor.set_host_alert(telegram_client.send_message)
+
+    # The operator's briefing: one e-mail issue per enabled briefing on its own schedule, in the scheduler
+    # above but independent of Telegram. Only where the workers run — a paid call and a send belong to the one
+    # process that holds this journal's run lock, so a second, API-only process on the same journal never sends
+    # the same issue again. A briefing that does not assemble (no outbound account, a template missing, a model
+    # outside the allowlist) is reported and left out; it never stops the engine whose signals it reports on.
+    briefing_jobs: List[Tuple[BriefingConfig, Callable[[], Awaitable[None]]]] = []
+    if start_workers and database_url:
+        try:
+            briefings = config_manager.build_briefing_registry().list_briefings()
+        except ConfigurationError as exc:
+            logger.error('briefings not loaded — none scheduled: %s', exc)
+            briefings = []
+        for briefing in briefings:
+            if not briefing.enabled:
+                continue
+            try:
+                job = build_briefing_job(config_manager, database_url, briefing.briefing_id,
+                                         budget_guard=budget_guard)
+            except ConfigurationError as exc:
+                logger.error('briefing %s not scheduled: %s', briefing.briefing_id, exc)
+                continue
+            if job.sender is None or not briefing.recipients:
+                logger.warning('briefing %s enabled but %s — not scheduled', briefing.briefing_id,
+                               'outbound_mail is not configured' if job.sender is None else 'it has no recipients')
+                continue
+
+            async def _send_briefing(job: BriefingJob = job) -> None:
+                await asyncio.to_thread(job.run, datetime.now(timezone.utc), send=True)
+
+            briefing_jobs.append((briefing, _send_briefing))
+    if weekly_jobs or briefing_jobs:
+        weekly_scheduler = WeeklyScheduler(**weekly_jobs, briefings=briefing_jobs)
 
     # Live terminal dashboard (ISSUE_26): only when live mode won its guards in server_cli AND
     # workers run — it renders the workers' shared EngineStats plus the live BudgetGuard state on
@@ -409,13 +491,39 @@ def create_app(attach_runners: Optional[bool] = None,
 
         dashboard_provider = sample_engine_dashboard
 
+    # Signal packages (testingide#120): closed days of every pipeline, zipped weekly for the Testing IDE
+    # on the collector's contract. Only with a journal and `packages.enabled`. The engine keeps the
+    # clock and serves the files; every run is a child process (`package_loop`), so a run's memory is
+    # returned when it exits and a pass of the signal pipelines never waits behind it. Independent of
+    # Telegram, unlike the weekly report's scheduler — Telegram only carries the run report when set up.
+    packages_cfg = config_manager.get_config().packages
+    package_store: Optional[PackageStore] = None
+    package_ledger: Optional[PackageLedger] = None
+    package_schedule: Optional[PackageSchedule] = None
+    package_loop: Optional[PackageLoop] = None
+    package_runner: Optional[PackChildRunner] = None
+    if packages_cfg.enabled and database_url:
+        package_root = Path(packages_cfg.output_dir)
+        package_store, package_ledger = PackageStore(package_root), PackageLedger(package_root)
+        package_schedule = PackageSchedule(
+            package_root, packages_cfg,
+            lambda: sorted(pipeline.get_config().pipeline_id for pipeline in registry.list_pipelines()))
+        package_runner = PackChildRunner(packages_cfg.pack_timeout_seconds)
+        package_loop = PackageLoop(package_schedule, package_ledger, package_runner,
+                                   on_report=telegram_client.send_message if telegram_client else None)
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # The background heartbeat lives inside the server process: started once the
         # event loop exists, stopped on shutdown after in-flight passes finish.
         live_task: Optional[asyncio.Task] = None
         watchdog_task: Optional[asyncio.Task] = None
+        heartbeat_task: Optional[asyncio.Task] = None
         stream_task: Optional[asyncio.Task] = None
+        package_task: Optional[asyncio.Task] = None
+        # Before anything allocates in earnest: the collector hook times every pause from here on,
+        # and tracemalloc (when configured) only sees allocations made after it starts.
+        memory_census.install()
         # The dispatcher first: a subscriber attaching in the first milliseconds of the process must
         # find a tail already running, and it costs nothing when nobody is watching (a stream with no
         # subscriptions is not read at all).
@@ -427,6 +535,8 @@ def create_app(attach_runners: Optional[bool] = None,
         # passes is exactly as blinding as one on day nine.
         if stall_watchdog is not None:
             watchdog_task = asyncio.create_task(stall_watchdog.run(), name='stall-watchdog')
+        if heartbeat is not None:
+            heartbeat_task = asyncio.create_task(heartbeat.run(), name='outside-heartbeat')
         # The dashboard renders on its own task once the workers exist (ISSUE_26).
         if live_display is not None:
             live_task = asyncio.create_task(live_display.run(), name='live-display')
@@ -434,13 +544,32 @@ def create_app(attach_runners: Optional[bool] = None,
             await command_poller.start()
         if weekly_scheduler is not None:
             weekly_scheduler.start()
+        if package_loop is not None:
+            package_task = asyncio.create_task(package_loop.run(), name='package-loop')
         yield
+        # The package clock first: no run starts during the drain, and one in flight is stopped — it
+        # leaves a `.part` and a lock that the next run cleans up and takes over.
+        if package_loop is not None:
+            await package_loop.stop()
+            if package_runner is not None:
+                package_runner.terminate()
+            if package_task is not None:
+                package_task.cancel()
+                await asyncio.gather(package_task, return_exceptions=True)
         if weekly_scheduler is not None:
             weekly_scheduler.stop()
         if command_poller is not None:
             await command_poller.stop()
         if telegram_client is not None:
             await telegram_client.close()
+        # Silence from here on: the drain is not something to vouch for, and the outside check's
+        # grace period is what absorbs a restart. Cancelled, so a ping in flight cannot hold it up.
+        if heartbeat is not None:
+            await heartbeat.stop()
+            if heartbeat_task is not None:
+                heartbeat_task.cancel()
+                await asyncio.gather(heartbeat_task, return_exceptions=True)
+            await heartbeat.close()
         # Stop watching before the workers drain — an orderly shutdown is not a stall.
         if stall_watchdog is not None:
             await stall_watchdog.stop()
@@ -465,6 +594,7 @@ def create_app(attach_runners: Optional[bool] = None,
         # connection — which is the whole reason it is not a file.
         if run_lock is not None:
             run_lock.release()
+        memory_census.uninstall()
 
     # The interactive schema surfaces (ISSUE_98). FastAPI mounts them on the app itself, so the
     # protected router's dependency never sees them — passing None is the only way to keep them
@@ -491,28 +621,57 @@ def create_app(attach_runners: Optional[bool] = None,
     # of the two. `health_public: false` used to leave /health on the app regardless — public, and
     # *unthrottled*, because the rate limiter lives on the public wrapper. The flag documented as
     # "moves it behind the token" removed the only protection an anonymous caller met.
+    # Private pipelines and source sets keep their state on the public route but not their names
+    # (engineering_rules.md, "What gets published"): the aliases are fixed here, once, from the registries
+    # this process loaded.
+    worker_aliases = private_worker_aliases(
+        [pipeline.get_config().pipeline_id for pipeline in registry.list_pipelines()
+         if registry.is_private(pipeline.get_config().pipeline_id)],
+        [config.source_set_id for config in source_sets.list_sets()
+         if source_sets.is_private(config.source_set_id)] if source_sets is not None else [])
     health = build_health_router(config_manager, supervisor=supervisor,
                                  budget_guard=budget_guard, stall_watchdog=stall_watchdog,
                                  resource_gauge=resource_gauge, outcome_store=outcome_store,
                                  run_lock=run_lock,
-                                 stream_dispatcher=stream_dispatcher)
+                                 stream_dispatcher=stream_dispatcher,
+                                 public_worker_names=worker_aliases,
+                                 heartbeat=heartbeat)
     # Sampled once, here, so it describes the code THIS process imported rather than whatever the
     # working tree holds at request time (see `build_info.sample_build_info`). One sample, two
     # consumers: `/v1/build` and the dashboard snapshot's `engine_started_at` — so the uptime a
     # viewer draws and the start time this route reports cannot disagree.
     build = build_build_router(build_info)
     exempt = ((health, api_config.health_public), (build, api_config.build_info_public))
+    # The package routes: health and the schedule's view are open (a consumer's park check reads them,
+    # and they describe the service — private pipelines only by alias); the packages themselves are
+    # behind `packages` / `receipts` / `package_schedule`. Built here because they need the token registry.
+    # One registry, every user: the bearer dependency verifies against it, and each gated surface asks
+    # it what a verified consumer may read (ISSUE_104). Built here rather than inside the protected
+    # router so all see the identical object — a second load could disagree with the first about who
+    # exists.
+    tokens = load_token_registry(api_config.tokens)
+    package_public: List[APIRouter] = []
+    package_protected: List[APIRouter] = []
+    if (package_store is not None and package_ledger is not None and package_schedule is not None
+            and package_loop is not None):
+        loop = package_loop
+        open_packages, gated_packages = build_package_routers(
+            store=package_store, ledger=package_ledger, schedule=package_schedule, config=packages_cfg,
+            tokens=tokens, loop_status=loop.status,
+            heartbeat_status=lambda: _package_heartbeat(heartbeat),
+            packer={'program': 'finiex-rag-packages', 'version': build_info.version,
+                    'commit': build_info.commit, 'dirty': build_info.dirty},
+            public_names=public_package_names(
+                [pipeline.get_config().pipeline_id for pipeline in registry.list_pipelines()
+                 if registry.is_private(pipeline.get_config().pipeline_id)]))
+        package_public.append(open_packages)
+        package_protected.append(gated_packages)
     app.include_router(_build_public_router(
-        api_config, [router for router, is_public in exempt if is_public]))
+        api_config, [router for router, is_public in exempt if is_public] + package_public))
     # Diagnostic reports (ISSUE_104) — protected like everything else, and only where there is a
     # store to read: without a database the catalog has nothing to answer from, and a route that
     # can only 503 is worse than one that is honestly absent.
-    # One registry, two users: the bearer dependency verifies against it, and the report surface
-    # asks it what a verified consumer may read (ISSUE_104). Built here rather than inside the
-    # protected router so both see the identical object — a second load could disagree with the
-    # first about who exists.
-    tokens = load_token_registry(api_config.tokens)
-    protected_extra = [router for router, is_public in exempt if not is_public]
+    protected_extra = [router for router, is_public in exempt if not is_public] + package_protected
     if database_url:
         protected_extra.append(build_report_router(
             database_url, config_manager, tokens,
@@ -534,6 +693,11 @@ def create_app(attach_runners: Optional[bool] = None,
     if database_url:
         protected_extra.append(build_archive_router(
             OutcomeArchiveExporter(database_url), registry, build_grant_dependency(tokens)))
+        # The e-mail sources' live status (#138), behind `mail:status`. Configured mailboxes this
+        # process does not poll still answer their stored counts, marked `not_polled_here`.
+        protected_extra.append(build_mail_router(
+            tokens, sorted(config_manager.get_config().mail.mailboxes), MailStore(database_url),
+            supervisor.mail_statuses if supervisor is not None else (lambda: [])))
     app.include_router(_build_protected_router(
         registry, api_config, tokens, outcome_store=outcome_store,
         extra_routers=protected_extra,
@@ -552,9 +716,20 @@ def create_app(attach_runners: Optional[bool] = None,
         # The feed catalogue this process polls (2026-09-09) — the diagnose route resolves a
         # `source_id` against it, so a caller names a configured feed and never a URL.
         source_sets=source_sets,
+        # What `GET /v1/diagnose/memory` counts from (2026-09-30).
+        memory_census=memory_census,
         # The live state this process collects (ISSUE_126 Phase 2), or None when nothing does.
         dashboard_provider=dashboard_provider))
     return app
+
+
+def _package_heartbeat(heartbeat: Optional[OutsideHeartbeat]) -> Dict[str, Any]:
+    """The engine's outside heartbeat in the package health's shape (the collector's keys)."""
+    if heartbeat is None:
+        return {'enabled': False, 'sent': 0, 'withheld': 0, 'failed': 0}
+    status = heartbeat.status()
+    return {'enabled': True, 'sent': status.get('beats_sent'), 'withheld': status.get('beats_withheld'),
+            'failed': status.get('beats_failed')}
 
 
 def _build_config_views(config_manager: AppConfigManager,
@@ -604,7 +779,8 @@ def _build_protected_router(registry: PipelineRegistry,
                             log_file: Optional[str] = None,
                             config_views: Optional[Dict[str, AbstractConfigView]] = None,
                             source_sets: Optional[SourceSetRegistry] = None,
-                            dashboard_provider: Optional[Callable[[], DashboardSnapshot]] = None
+                            dashboard_provider: Optional[Callable[[], DashboardSnapshot]] = None,
+                            memory_census: Optional[MemoryCensus] = None
                             ) -> APIRouter:
     """Everything a token is required for — and everything added here later, automatically.
 
@@ -674,8 +850,9 @@ def _build_protected_router(registry: PipelineRegistry,
     protected.include_router(build_config_router(config_views or {}, tokens))
     # The feed doctor (2026-09-09), on its own grant surface. The first route that reaches
     # *outward* on request rather than reading the store — bounded to one named, configured feed
-    # per call, which is what keeps it a diagnostic instead of a proxy.
-    protected.include_router(build_diagnose_router(source_sets, tokens))
+    # per call, which is what keeps it a diagnostic instead of a proxy. Its second probe, the
+    # memory census (2026-09-30), reaches nothing outside the process.
+    protected.include_router(build_diagnose_router(source_sets, tokens, memory_census))
     # The live console's state (ISSUE_126 Phase 2), on its own grant surface. Mounted even without
     # a provider, for the same reason the config view is: a route that disappears with a boot mode
     # is a route the scope sweep cannot see. Without one it answers 503 and says why.

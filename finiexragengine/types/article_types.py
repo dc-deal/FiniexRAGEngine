@@ -16,7 +16,11 @@ from finiexragengine.types.outcome_types import RetrievalFunnel
 # a reader should not have to know which integer meant which window. Strict here at the producing
 # seam so a typo fails where it is written; the model field that stores it is a plain `str`, so an
 # archived envelope carrying a value a later version introduces still parses.
-RetrievalTier = Literal['recent', 'deep']
+# `aside`: an article the pipeline's anchor set apart into its own labelled section (retrieval.aside)
+# — kept as context, fenced so the prompt can say what it is.
+# `set_section`: an article from the one source set `retrieval.set_section` names, chosen by that
+# section's own query — a different ranking than every other tier, so the prompt fences it too.
+RetrievalTier = Literal['recent', 'deep', 'background', 'aside', 'set_section']
 RETRIEVAL_TIERS: Tuple[str, ...] = get_args(RetrievalTier)
 
 
@@ -93,6 +97,19 @@ class ScoredArticle:
     distance: float
     embedding: list[float]
     importance: int | None = None
+
+
+@dataclass
+class EmbeddedArticle:
+    """An article with its stored embedding — a read that starts from the article, not from a query.
+
+    Args:
+        article: The stored article.
+        embedding: Its stored embedding, so a neighbour search can start from it without embedding anything
+            again (the story matcher's read).
+    """
+    article: Article
+    embedding: list[float]
 
 
 @dataclass

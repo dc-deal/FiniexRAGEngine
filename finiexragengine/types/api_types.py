@@ -55,7 +55,11 @@ class ResourceInfo(BaseModel):
     disables it, and a platform that refuses a socket count (Windows) nulls that one field.
     """
     enabled: bool = True
+    # The working set on Windows (resident memory elsewhere) — trimmed by the OS under pressure.
     rss_mb: Optional[float] = None
+    # Private bytes: what the process has committed, resident or paged out (2026-09-30). Windows
+    # only; null elsewhere. When the two diverge, the machine is paging this process out.
+    private_mb: Optional[float] = None
     open_sockets: Optional[int] = None
     threads: Optional[int] = None
     sampled_at: Optional[str] = None
@@ -119,8 +123,20 @@ class DispatcherInfo(BaseModel):
 HEALTH_STATUSES: Tuple[str, ...] = ('ok', 'degraded')
 
 
+class HeartbeatInfo(BaseModel):
+    """What the outside check's sender did: the service sees only that pings arrived, so this says
+    why they stopped — an unhealthy engine withholds them, a broken path fails them. Never the address,
+    and never the reasons, which can name a private worker on this public route (the log has them)."""
+    state: str = 'starting'      # 'starting' | 'ok' | 'withheld' | 'failing'
+    interval_seconds: int = 0
+    beats_sent: int = 0
+    beats_withheld: int = 0
+    beats_failed: int = 0
+    last_sent_at: Optional[datetime] = None
+
+
 class HealthResponse(BaseModel):
-    # 'ok' | 'degraded'. A plain str with the domain kept as data (CLAUDE.md): a monitor polling
+    # 'ok' | 'degraded'. A plain str with the domain kept as data (engineering_rules.md): a monitor polling
     # this endpoint must keep parsing a value a later version introduces. It was a hardcoded 'ok'
     # until 2026-08-22 — including for the 37 hours an ingest worker lay dead, which is exactly the
     # window an external check exists to catch.
@@ -170,6 +186,9 @@ class HealthResponse(BaseModel):
     # The live stream's push path (ISSUE_9). Present whenever the transport is enabled — which is
     # independent of `--workers`, because the stream is a read surface over the journal.
     stream: Optional[DispatcherInfo] = None
+    # The outside check's sender (`monitoring`). Absent when this process pings nothing: no address configured, or
+    # a process without workers, which has no work whose health a ping could vouch for.
+    heartbeat: Optional[HeartbeatInfo] = None
 
 
 class PipelineInfo(BaseModel):
@@ -244,10 +263,19 @@ class BuildInfo(BaseModel):
     # in-place edit is plausible, and this is the difference between "which deploy is live" and
     # "...and has anyone touched it".
     dirty: Optional[bool] = None
+    # The private configuration layer (`configs_private/`, its own repository): which commit of OUR
+    # pipelines and prompts this process loaded. A hash says nothing about the contents, so it is as
+    # public as the main commit. `None` when the layer is not checked out as a repository here.
+    private_commit: Optional[str] = None
+    private_dirty: Optional[bool] = None
     # The shared auth package (`finiex_auth`) and whether it is an EDITABLE install — the dev state
     # in which a change is live with no pin, no bump and no commit. `None` when not installed.
     auth_package_version: Optional[str] = None
     auth_package_editable: Optional[bool] = None
+    # The interpreter this process runs on (2026-09-30). The dev container ran 3.14.7 while the
+    # live host ran 3.14.2 — whose incremental garbage collector let cyclic garbage pile up to 7 GB —
+    # and nothing reachable from here could tell the two apart. `platform.python_version()`.
+    python_version: Optional[str] = None
     # When this process started. Answers the question the hash cannot: did my restart take effect?
     started_at: datetime
 
@@ -467,3 +495,55 @@ class FeedDiagnosisResponse(BaseModel):
     # Fields whose text a credential pattern changed before it left the process. `head` is the
     # reason this list exists: it carries bytes the remote host wrote, not this engine.
     redacted: List[str] = Field(default_factory=list)
+
+
+class MemoryDiagnosisResponse(BaseModel):
+    """What this process holds, counted on request (2026-09-30).
+
+    `diagnosis` is untyped for the same reason `FeedDiagnosisResponse.diagnosis` is: it is
+    `MemoryDiagnosis` serialized by `utils.dataclass_json`, an internal diagnostic shape that must
+    stay free to change without every field of it becoming an API contract.
+    """
+    name: str
+    generated_at: datetime
+    diagnosis: Any
+
+
+class MailWindowInfo(BaseModel):
+    mails: int = 0
+    items: int = 0
+    rejected: int = 0
+
+
+class MailSourceInfo(BaseModel):
+    """One e-mail source (#138). No account and no address: what a mailbox is, not whose."""
+    source_id: str
+    state: str                      # 'waiting' | 'ok' | 'failing' | 'not_polled_here'
+    last_poll_at: Optional[datetime] = None
+    last_success_at: Optional[datetime] = None
+    failing_since: Optional[datetime] = None
+    failure: str = ''
+    extract_mode: str = 'live'      # 'manual': this source extracts only in a separate run
+    today: MailWindowInfo = MailWindowInfo()
+    week: MailWindowInfo = MailWindowInfo()
+    extract_backlog: int = 0
+
+
+class MailStatusResponse(BaseModel):
+    sources: List[MailSourceInfo] = []
+
+
+class MailSampleInfo(BaseModel):
+    """One extracted mail beside its source text (#138 addendum) — subscriber content, `mail:sample` only."""
+    message_id: str
+    subject: str = ''
+    sent_at: datetime
+    extract_version: int
+    text: str
+    stories: List[Dict[str, Any]] = []
+    dropped: List[str] = []
+
+
+class MailSampleResponse(BaseModel):
+    sender: str
+    mails: List[MailSampleInfo] = []

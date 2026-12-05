@@ -211,3 +211,69 @@ def test_health_says_degraded_when_a_worker_died() -> None:
     # And the healthy one is untouched — 'degraded' names the engine, the fields name the worker.
     assert next(w for w in body['workers']
                 if w['name'] == 'ingest:forex_news')['stopped_at'] is None
+
+
+def test_private_workers_appear_on_the_public_route_by_alias_only():
+    # The route is reachable without a token; a private pipeline's name — and the feeds its
+    # detail line can mention — are business logic. The state is not: a dead private worker
+    # still turns the verdict, and the stall list names it by the same alias.
+    from fastapi import FastAPI
+
+    from finiexragengine.api.endpoints.health_router import (
+        build_health_router,
+        private_worker_aliases,
+    )
+
+    public = WorkerState(name='eval:crypto_sentiment', kind='eval', interval_seconds=600,
+                         last_detail='scheduled · success')
+    private = WorkerState(name='eval:secret_view', kind='eval', interval_seconds=3600,
+                          last_detail='scheduled · success · fed by secret_feed')
+    private.stopped_at = datetime(2026, 10, 11, 12, 0, tzinfo=timezone.utc)
+
+    class _Supervisor:
+        def states(self) -> list:
+            return [public, private]
+
+    aliases = private_worker_aliases(['secret_view'], ['secret_news'])
+    assert aliases == {'eval:secret_view': 'eval:private-1', 'ingest:secret_news': 'ingest:private-1'}
+    app = FastAPI()
+    app.include_router(build_health_router(AppConfigManager(), supervisor=_Supervisor(),
+                                           public_worker_names=aliases))
+    body = TestClient(app).get('/v1/health').json()
+
+    names = [worker['name'] for worker in body['workers']]
+    assert names == ['eval:crypto_sentiment', 'eval:private-1']
+    assert 'secret' not in TestClient(app).get('/v1/health').text
+    assert body['workers'][0]['last_detail'] == 'scheduled · success'   # public ones untouched
+    assert body['status'] == 'degraded'                                 # the verdict still counts it
+
+
+
+def test_health_has_no_heartbeat_block_where_nothing_is_pinged(client: TestClient) -> None:
+    assert client.get('/v1/health').json()['heartbeat'] is None
+
+
+def test_health_says_what_the_outside_check_did_and_never_where_it_pings() -> None:
+    """The external service knows only that pings arrived; this block says why they stopped — and
+    the route is open, so neither the address nor the reasons may appear on it."""
+    import asyncio
+
+    import httpx
+    from fastapi import FastAPI
+
+    from finiexragengine.api.endpoints.health_router import build_health_router
+    from finiexragengine.core.observability.outside_heartbeat import OutsideHeartbeat
+    from finiexragengine.types.config_types.app_config_types import MonitoringConfig
+
+    transport = httpx.MockTransport(lambda request: httpx.Response(200))
+    heartbeat = OutsideHeartbeat(MonitoringConfig(heartbeat_url='https://ping.example/secret-address'),
+                                 lambda: ['eval:a_private_worker'],
+                                 httpx.AsyncClient(transport=transport))
+    asyncio.run(heartbeat.beat())
+    app = FastAPI()
+    app.include_router(build_health_router(AppConfigManager(), heartbeat=heartbeat))
+    response = TestClient(app).get('/v1/health')
+    block = response.json()['heartbeat']
+    assert (block['state'], block['beats_withheld'], block['beats_sent']) == ('withheld', 1, 0)
+    assert block['interval_seconds'] == 60
+    assert 'secret-address' not in response.text and 'a_private_worker' not in response.text

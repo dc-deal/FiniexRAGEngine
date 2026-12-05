@@ -1,15 +1,12 @@
-# CLAUDE.md — FiniexRAGEngine Project Rules
+# Engineering rules — FiniexRAGEngine
 
-**The project's engineering rulebook** — shared conventions and design decisions for
-FiniexRAGEngine, including how the codebase is built with an AI assistant. Public, so the
-workflow is transparent.
+The conventions and design decisions this engine is built by. Code comments and documentation cite
+this file by section (`engineering_rules.md`, "Code conventions", …).
 
-**Living document.** These rules grow as the build proceeds — when a convention, contract, or
-design decision is agreed during a session, record it here in the same change so it survives
-into the next session. Only codify what is actually decided; leave still-open recommendations out.
-
-**Changes to this file need sign-off.** Never edit CLAUDE.md unilaterally — present the proposed
-change to the operator and get explicit confirmation first; only then apply it.
+Until 2026-10-28 these sections were the public part of the project's rulebook, `CLAUDE.md`. The
+working rules for the AI assistant that pair-programs this codebase — how it plans, asks, reports and
+coordinates — now live in a private configuration beside the checkout; what a contributor needs to
+build on the engine stays here, unchanged in wording.
 
 ## AI-assisted development
 
@@ -17,60 +14,30 @@ This codebase is built pair-programming with an AI assistant (Claude Code, Anthr
 Opus/Fable). The tooling is openly acknowledged — nothing here is ghost-written and hidden;
 the product's own LLM usage (OpenAI API) is a core feature, described openly.
 
-Discipline: the assistant proposes and drafts; the human owns architecture and review;
-every change is committed manually after review.
+Discipline: the assistant proposes and drafts; the human owns architecture and review.
+Since 2026-12-05 the assistant commits and pushes finished, tested changes itself, and the human
+reviews the history rather than each change before it is committed; releases and tags stay the human's.
 
-## Working style
+## What gets published — the scaffolding, not the business logic
 
-- **State confidence, ask when low.** Communicate implementation confidence as a
-  percentage; when it is below ~95%, or a change is public-facing / hard to reverse,
-  ask focused, numbered questions before executing instead of guessing.
-- **Addressing.** The human is "the operator"; German (informal *du*) is fine in chat.
-  All artifacts — code, comments, docs, issues, commit messages, handover documents — stay
-  English. **The language of the conversation never sets the language of a file**, and a doc
-  written *for* the operator, about their own workflow, is still an artifact: a German chat about
-  a runbook produces an English runbook. That is where it slipped once.
-  **Gitignored is not an exemption.** `ISSUE_*.md`, `INTERNAL_*.md` and `HANDOFF_*.md` are
-  artifacts too — private, not exempt. Neither a file's audience nor its visibility changes its
-  language; only chat is German.
+This repository is public, and from 2026-10-11 it carries **the engine, not our use of it**.
 
-## Architecture planning
-
-Before committing to a design for a non-trivial feature or change:
-
-- **Check /app/.vscode/launch.json**
-  As a central launch library, it provides a quick overview of the project's most important capabilities from the operator's perspective. Every command listed here has its own purpose and justification. If something is not included, it may have been intentionally omitted for clarity and overview reasons. The `launch.json` is structured into sections. Make sure to extend the appropriate sections when adding new entries, and always consider the section headings and comments as guidance.
-- **Plan first, build second — the two-eyes principle.** Implementation starts only after
-  the operator has seen the plan. For an **issue-feature: always** — the operator may have
-  read the issue days ago; the plan re-anchors it. Small-but-real changes get a short pitch
-  in chat; anything bigger — and when in doubt — runs through **plan mode**. Only trivial
-  few-liners skip the step. Explicit skip: only when the operator explicitly says to
-  implement directly, without a plan. Explicit plan: when the operator asks for a plan,
-  plan mode runs regardless of size.
-- **A plan shows the target mechanics.** The anchor points (files/units to touch), the
-  architecture and conversion steps, how the design carries planned future issues — and
-  **exemplary target outputs** where they exist: a mock console output, a live-output line,
-  a DB row, an envelope/JSON fragment. Every plan ends with an **architecture confidence
-  in %**; below ~95% the plan asks **numbered questions** instead of guessing. Architecture
-  decisions that surface *mid-build* come back to the table, never silently into the diff.
-- **Look at the established systems.** Is there a comparable, mainstream system? Does it
-  hit the same problem, and how does it solve it? Present the industry/established approach
-  next to your own recommendation — not just an opinion.
-- **Look at existing modules.** Check whether a well-established Python package already
-  solves it well (or better) before hand-rolling. Adopt one only with a clear, lasting
-  reason; when you do, update `requirements.txt` in the same change.
-
-## Commit policy
-
-- **Never create git commits.** The operator commits manually after reviewing each change.
-- **Commit messages describe the change, not the tooling** — concise and imperative, no automated trailers.
-- **Every closing report ends with a proposed commit message**, ready to paste into
-  `git commit -m`: ONE short line, roughly 50–70 characters, naming what changed rather than
-  repeating the issue's title. Where the work splits into commits a reviewer would want apart — a
-  behaviour change sitting beside a rename, say — propose one line per commit and say which goes
-  first and why. **Never a `Co-Authored-By` trailer and never an AI attribution**: the workflow is
-  described openly at the top of this file, so it does not need signing into every commit. The
-  assistant proposes the text; the operator commits.
+- **Public — the scaffolding.** Engine code, diagnostics and reports, LLM model support (model
+  profiles, the allowlist, the price table), migrations, tests of mechanisms, docs of mechanisms —
+  and the **reference configuration** in `configs/` + `prompts/`: everything built up to 2026-10-11
+  (`crypto_sentiment`, `forex_macro_sentiment`, their prompts, source sets and calibration). It is a
+  complete, working system for a contributor who wants one out of the box, it stays public, and it
+  keeps being maintained in public, values included.
+- **Private — the business logic.** Every pipeline, prompt, source set and calibration result added
+  from now on lives in `configs_private/`: its own private git repository, identical on the dev box
+  and the server, never committed here.
+- **The test for a file:** would it tell a reader *what we read, how we read it, or what we act on* in
+  a private pipeline? Then it is private. The mechanism that makes it possible is public.
+- **Issues, roadmap and docs describe mechanisms and measurement methods** — never the name, prompt
+  content, feeds or tuned values of a private pipeline. Private work items live in the private
+  repository. The read surfaces serve private definitions to token holders like any other, so
+  `configs:*` and `reports:*` are granted to ourselves only; the public `/v1/health` names private
+  workers by a neutral alias.
 
 ## Versioning & releases
 
@@ -114,7 +81,9 @@ Before committing to a design for a non-trivial feature or change:
   **A red result is decided, never absorbed.** Each failure is either fixed before the tag or
   recorded as a named platform gap with its reason — a version that ships over an unexplained red
   is a version whose own evidence nobody read.
-- **The server deploy is stop → pull → `pip install -r requirements.txt` → migrate → start.** The
+- **The server deploy is stop → pull → `git -C configs_private pull` → `pip install -r
+  requirements.txt` → migrate → start.** The private pull is the business configuration's own
+  deploy; `/v1/build` reports `private_commit` beside `commit`, so both halves are checkable. The
   pip step arrived with `finiex_auth` and is not optional: a pull without it runs whatever package
   version happens to be installed, or none. `/v1/build` reports `auth_package_version` and
   `auth_package_editable`; an editable install in production is a finding.
@@ -134,7 +103,7 @@ returns a plausible number for a question that was about production.
 | Host | Linux container on the operator's laptop | Windows Server on a VPS, reached by RDP |
 | `outcomes` journal | a few hundred envelopes from test runs | the real series, weeks of continuous operation |
 | CPU | the laptop's | **4 vCPU** (AMD EPYC, virtualised — so steal time is possible and invisible from inside) |
-| RAM | the laptop's | **8 GB**, and ~5.6 of them in use before the engine's ~0.5 GB is counted |
+| RAM | the laptop's | **8 GB**, ~1.9 GB in use with a healthy engine (24 %, measured 2026-09-30 right after a restart). The earlier "~5.6 GB before the engine" was, in all likelihood, the leaking engine itself |
 | Disk | hundreds of GB free | **~149 GB total, and treated as scarce** |
 | Reachable from here | yes, directly | **read-only over HTTPS** (`/v1/*` with a token; `/health` + `/build` public) — no database, no shell |
 
@@ -144,6 +113,19 @@ between ("at 16 GB that is not a problem"). Four vCPUs matter for the same reaso
 are CPU-heavy (article normalisation and token counting over ~100–170 items every 15 s per set), so
 the machine's CPU graph shows regular bursts to 100 % that are the engine's own cadence rather than
 a fault. Re-measure before sizing anything; do not trust this paragraph over a fresh reading.
+
+**Memory is part of every standard check.** A remote health check reads `/v1/health`
+`resources.private_mb` beside `rss_mb` (on Windows `rss` is the working set the OS trims — when the
+two drift apart the machine is paging the engine out), the slope of the `[MEMORY]` lines over the
+last hours (`/v1/logs/engine`: `private` and `blocks`), any `[GC] … froze the process` warning, and
+`/v1/build` `python_version`. A healthy engine sits at roughly 200–250 MB and flat. On
+2026-09-27..30 it grew to 7.2 GB on an 8 GB machine and froze 10–18 min every ~6 h, unseen for three
+days: CPython 3.14.2's incremental GC plus one TLS context per feed poll, beside a smaller pgvector
+leak. `GET /v1/diagnose/memory` (grant `diagnose:memory`) answers *what* grew; its walk holds the
+GIL (`census_ms`), so it is asked, never polled. The case — timeline, the three causes, the
+instruments and what each was good for, the branches ruled out, and the verification — is
+`github_issues/root_internal_archive/INTERNAL_memory_growth_case_2026-09.md`; read it before
+diagnosing the next growth or freeze.
 
 **Since 2026-08-24 there is one exception, and it is narrow.** The live engine has a public TLS edge
 and per-consumer tokens (ISSUE_98), and the assistant holds its own (`claude-dev`, revocable without
@@ -233,7 +215,10 @@ project reported it on the bus twelve hours in. That is structural. `/v1/health`
 (#75) and the dead-worker check (#97) all run **inside the process**, so they go silent with the
 thing they measure; a dead engine does not answer `down`, it fails to answer, and nothing was
 asking. So **liveness is observed from outside the process or it is not observed** — an in-process
-alarm proposed for it is the same mistake a third time. The measured case, with the four-instrument
+alarm proposed for it is the same mistake a third time. Since 2026-10-31 that outside observer exists:
+a dead man's switch the engine pings while it is healthy (`docs/development/diagnostics.md`, "Is the
+engine still working at all?"). It says *that* the engine went silent, not why, and an outage shorter
+than the check's grace period raises nothing, so the holes table is still measured. The measured case, with the four-instrument
 timeline, 48,215 missed polls across 22 feeds and why the corpus hole is an exposure that cannot be
 counted, is `github_issues/root_internal_archive/INTERNAL_host_reset_2026-09-20.md`. One reading trap
 from it: the envelope series overstates an outage by one cadence interval, because it measures
@@ -256,85 +241,6 @@ serves any stretch of a pipeline's envelopes in bounded UTC windows (≤ 24 h, �
 need the server. There is no tunnel and no exposed database, and asking
 for either has costs the operator has already weighed — the edge that exists was built deliberately,
 route by route, and is not an opening to widen casually.
-
-## The container is disposable — its home is not
-
-**Never recommend or confirm a container rebuild without first checking the transcript backup, and
-say what you found.** `~/.claude/projects/` holds the session transcripts, and it lives inside the
-container: a rebuild deletes whatever is not on a volume or a bind mount — silently, irreversibly,
-and with no prompt.
-
-Two tiers exist here and only the first is automatic. `devhome:/root` is a named volume: it survives
-every rebuild, and dies with `docker compose down -v`. `.devcontainer/local/home-seed`, written by
-`backup_home.sh` and restored by `restore_home.sh` on container create, survives volume deletion —
-but is only ever as fresh as its last manual run.
-
-**This is a rule for the assistant, not documentation for the operator**, and that distinction is
-the whole point: nobody opens a rulebook at the moment they click rebuild, and a pre-rebuild
-instruction living in a script header is read by whoever is already looking at the script. The
-assistant is in the conversation when a rebuild comes up — usually because it proposed one — so that
-is where the check belongs. Report the seed's age and transcript count *before* the rebuild runs,
-not after.
-
-And prefer the mechanical fix to the reminder: a bind mount of `projects/` needs nothing remembered,
-which is the difference between a backup and an intention.
-
-## The cross-project bus is operator-initiated
-
-**Never read or write the bus unless the operator asks for it.** A shared folder mounted at `/bus`
-carries questions and answers between this project and its siblings, through `bus_*` tools from a
-client that lives on the bus itself. Its inbox is not something to check on your own initiative —
-not at session start, not in passing while looking for something else, and not because a question
-at hand happens to suit it.
-
-The reason is not tidiness. A message written to the bus lands in another project's inbox and is
-read by whoever works there, so sending one is an outward-facing act; reading one pulls another
-project's material into this conversation. Neither is a step taken to be helpful.
-
-**There is no mechanical gate, and that is a decision rather than an omission.** Two were built,
-both worked, and both were removed. A later session must not read their absence as an oversight and
-rebuild them, so the reasons are recorded here.
-
-A `permissions.ask` rule on the bus tool names fires correctly and costs nothing. It was removed
-anyway: the policy is that the rule above governs bus access by itself, and a prompt standing behind
-it invites the discipline to be delegated to a dialog box. The discipline is the whole protection.
-
-A PreToolUse hook covering the shell route also works — a `cat` on a message file raises a prompt
-that a tool-name rule cannot reach. It was removed because **a tool carrying a matching PreToolUse
-entry stops being auto-accepted**: a catch-all matcher does not add friction to bus access, it ends
-auto mode for every tool in every session, and it arrives disguised as "suddenly everything asks"
-rather than as a bus problem. Answering `permissionDecision: "allow"` for non-matching calls would
-restore auto mode and is worse — a hook that answers "allow" overrides the operator's other
-permission rules, including denials. A protection that suspends a larger protection is not one.
-
-There is likewise no SessionStart hook: one that prints the inbox at every start is precisely the
-unbidden read this rule forbids.
-
-So nothing stands between the assistant and that folder except the rule. Concretely: no unprompted
-read — not `bus_inbox`, not `bus_threads`, not a `cat` on a message file; no check "while I am
-here"; no poll because something might have arrived; no look at the start of a session or a task.
-No write without an explicit request. The failure mode to design against is a **read**, and it has
-already happened once.
-
-`bus_inbox` is never on its own evidence that nothing arrived — a `note` enters no inbox by design,
-which produced three false all-clears in one hour. Pair it with `bus_threads` and compare the count;
-report "nothing" only when both are empty. Client 1.1.0 appends that count itself, but only once a
-session has restarted: the stdio server imports the client at spawn and does not reload it.
-
-Adding `"disabledMcpjsonServers": ["finiex-bus"]` removes the tools from context altogether.
-
-## Session start
-
-Read first, in order:
-- The roadmap — GitHub issue #1 (`FiniexRAGEngine — Vision & Roadmap`).
-- The latest `HANDOFF_*.md` in the project root — current build state and next steps.
-  **A handoff is a snapshot, not a document.** It opens with the UTC timestamp it was written at and
-  the live commit it describes, so staleness is visible in one line — check that stamp against
-  `/v1/build` before trusting a number in it. The operator **deletes it once the new chat has taken
-  it in**, and that is deliberate: a handoff left lying around is read weeks later as if it were
-  current. Anything worth keeping for the record moves to `github_issues/root_internal_archive/`;
-  the project root holds only what is currently in play.
-- `docs/architecture/pipeline_engine_architecture.md` — how the engine is structured.
 
 ## Code conventions
 
@@ -413,15 +319,16 @@ Read first, in order:
 - **Custom exceptions** in `finiexragengine/exceptions/` (`*_errors.py`), rooted at `FiniexRagError`.
 - **Config managers** in `finiexragengine/configuration/`; instantiate and use directly.
   Config defaults must mirror the JSON config file exactly.
-- **Config truth is layered — and the factories are the only load paths.** Tracked `configs/`
-  carries the shared defaults; a gitignored `user_configs/` overlay (`app_config.json`,
-  `pipelines/*.json`, `source_sets/*.json`) deep-merges on top at load — secrets,
-  machine-specific switches, local experiments. Registries load **only** via
-  `AppConfigManager.build_pipeline_registry()` / `build_source_set_registry()` (raw
-  constructors are test-only) — a call site assembling its own registry silently drops
-  the override layer. Every applied override reports at startup, leaf by leaf
-  (`[OVERRIDE] …`, gated by `logging.warn_on_override`).
-  Details: `docs/development/user_configs_overrides.md`.
+- **Config truth is layered — and the factories are the only load paths.** Three layers, merged in
+  order: tracked `configs/` + `prompts/` (the public reference) → `configs_private/` (ours: overlays
+  onto the reference by file name, plus complete private pipelines, source sets and prompts; one
+  private git repo, identical on every machine) → gitignored `user_configs/` (per machine: switches
+  and secrets, unversioned). The same id defined in two files, or the same prompt version in two
+  layers, is a boot refusal, never a silent shadow. Registries load **only** via
+  `AppConfigManager.build_pipeline_registry()` / `build_source_set_registry()` (raw constructors are
+  test-only) — a call site assembling its own registry silently drops both overlay layers. Every
+  applied override reports at startup, leaf by leaf, per layer (`[OVERRIDE] …`, gated by
+  `logging.warn_on_override`). Details: `docs/development/user_configs_overrides.md`.
 - **CLI entry points** in `finiexragengine/cli/` — parameter reception only, no logic.
 - **Every start command is a module command**: `python -m finiexragengine.cli.server_cli`, never
   `python finiexragengine/cli/server_cli.py`. Running a file puts *that file's directory* on
@@ -679,7 +586,7 @@ come out negative was not a measurement.
   so the measurement is an analysis in the dev container — production has no price access and gets
   none.
 - **The bus is the channel of last resort**, for agreeing something with that project rather than
-  fetching a file — and it stays operator-initiated, exactly as its own section says.
+  fetching a file — and it stays operator-initiated.
 - **Results that touch the strategy stay private** (gitignored `experiments/private/`), even when the
   instrument that produced them is public.
 
@@ -693,6 +600,10 @@ instrument rather than in somebody's head:
 | 2026-08-01/02 → 08-09 | the feed-timeout freeze (#73/#74/#75) | **no envelopes at all.** The two projects' records differ at the edge: ours calls it a nine-day freeze from 08-01, the IDE's tick-side record says 08-02 → 08-09. A reading near that edge checks both |
 | 2026-09-08 → 09-17 | VPS lost DNS and outbound TCP several times a day | envelopes exist but ran on **partial retrieval** — degraded, not absent, which is the harder case: nothing is missing, the evidence is thinner |
 | 2026-09-20 19:40 → 09-21 08:39 | host reset, engine down **12 h 50 m** | ~77 envelopes missing per stream |
+| 2026-09-27 13:32 → 09-30 07:53 | engine froze 10–18 min every ~4.5–6 h (12 freezes ≥ 5 min: full GC over a paged-out heap), plus restarts 07:48–07:53 and 09:30–09:33 | missing envelopes in every freeze window; ingest paused, articles fetched late rather than lost |
+| 2026-10-10 10:10 → 10:32 | planned maintenance: Python 3.14.2 → 3.14.7, engine down 10:17–10:31. The reboot test before it (10:01–10:04) fell between two ticks and cost nothing | 2 envelopes missing per stream (the 10:20 and 10:30 ticks) |
+| 2026-10-18 13:14 → 13:33 | host reboot by Contabo — an urgent kernel patch on all VPS hosts, applied with host reboots and no individual notice (ticket DE-262381). Clean power-off; engine back as a service ~3 min after the VM | 2 envelopes missing per M10 stream (13:20, 13:30); no H1 slot lost |
+| 2026-10-20 04:21 → 04:37 | the same Contabo patch, this time a hard stop without shutdown; the run lock was re-claimed cleanly at boot | 1 envelope missing per M10 stream (04:30); no H1 slot lost |
 
 Two boundaries are about *fields* rather than data, and they bite the same way: the archive's
 integrity fields begin **2026-08-22**, and the bar archive has a quality step at **2026-09-15**
@@ -723,6 +634,8 @@ finiexragengine/        package root (no __init__.py)
   types/                @dataclass domain types + config_types/ (Pydantic)
   utils/                dependency-free helpers (pure functions, no engine imports)
 configs/                app_config.json + pipelines/*.json (constellations)
+configs_private/        private business configuration — own repo, gitignored here (pipelines/,
+                        source_sets/, prompts/, tests/)
 docs/                   architecture + guides
 tests/                  pytest suite — one folder per domain, mirroring the package
 ```
@@ -752,45 +665,6 @@ tests/                  pytest suite — one folder per domain, mirroring the pa
   suite with less coverage.
 - New behavior gets tests. New test suites get a doc note (`docs/testing.md`).
 
-## Issues
-
-- `ISSUE_*.md` in the project root are drafts for transfer to the issue tracker (gitignored).
-  Cross-reference related issues with a `**Related:**` line near the top.
-- **Draft → operator review → upload on OK.** New issue drafts land as `ISSUE_*.md` in the
-  project root; the operator reads them first. Only on explicit OK does the assistant create
-  them on GitHub (`gh issue create`, one at a time) — never push an issue to the tracker
-  unprompted. (The bulk re-import script is retired; issues are added individually now.)
-- **An upload is finished only when the draft is gone and the roadmap knows.** On the operator's OK:
-  create or patch on GitHub, **verify by re-reading what the tracker now holds** (a `200` is not
-  evidence that the body arrived intact), then **delete the root `ISSUE_*.md`**, refresh its
-  `github_issues/` snapshot, and **place the issue on roadmap #1 in the same step**. All of it is the
-  assistant's, not the operator's. A draft left in the root after upload is a second copy that drifts
-  from the tracker and is edited by whoever finds it first; an issue that exists only in the tracker
-  is invisible to the one document meant to show what is ahead.
-  **Place it where its reason lives** — beside the issue it completes, or inside the batch whose
-  theme it shares — never appended at the end, and never in a release whose theme it does not belong
-  to. An issue that *is* another issue's Definition-of-Done item cannot sit in a different release
-  than the issue it completes; if the draft's own milestone line says otherwise, the draft is what
-  gets corrected, before upload.
-- **Comments vs body:** additions to a **not-yet-begun** issue always go into the **body**
-  (the body stays the spec). Once implementation has started, progress, deviations and
-  decisions land as dated **implementation-notes comments** — effectively: comments only on
-  issues whose build has begun. The snapshot export includes comment threads; re-run it
-  before sessions that need fresh issue context.
-- Mention test + docs follow-ups at the bottom of an issue where relevant.
-- **List issues as a checklist, never a table:** `- [ ]` / `- [x]` + `#N` + a short description
-  — **not** the title (GitHub renders the title from the `#N` reference). The checkbox carries the
-  done state; do not add a separate "done"/status column or word.
-- **Never close/resolve issues.** The operator closes them at merge via `resolves #…`. The
-  assistant may tick the roadmap checkbox (`[x]`) to show progress, but must never run
-  `gh issue close` (or otherwise resolve an issue) — ticked ≠ closed; the issue stays open until merge.
-- Root-level gitignored working files (`INTERNAL_*.md`, `HANDOFF_*.md`, and any `ISSUE_*.md` that
-  was never uploaded) are the operator's scratch space; the **operator prunes them once processed**
-  (by processing status). An uploaded issue draft is not among them — the assistant removes that
-  one at upload, per the rule above. A missing
-  one means "done / transferred", not data loss — GitHub is the durable copy for issues. Do not
-  re-create a pruned file unless asked.
-
 ## Documentation
 
 - Docs in `docs/`. New structures/features get documented; review `README.md` per change.
@@ -803,7 +677,7 @@ tests/                  pytest suite — one folder per domain, mirroring the pa
 
 "Code done" is not "done". When a feature or fix is finished, walk these six and state
 what each needs (the operator decides and applies), and **end the report with a proposed commit
-message** — Commit policy above says what it has to look like:
+message** — one short line naming what changed:
 
 1. **Tests** — new behavior gets tests; changed behavior updates them.
 2. **Docs** — always review; new structures/features get documented, touched flows get

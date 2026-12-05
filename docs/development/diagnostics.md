@@ -242,9 +242,15 @@ file-descriptor ceiling whose failure mode looks exactly like twelve unreachable
 **Right now** — `GET /health`, served from the gauge's live sample, never from the table:
 
 ```json
-"resources": {"enabled": true, "rss_mb": 412.3, "open_sockets": 24, "threads": 31,
-              "sampled_at": "2026-08-19T10:23:04+00:00", "ceiling_mb": 0, "over_ceiling": false}
+"resources": {"enabled": true, "rss_mb": 412.3, "private_mb": 431.8, "open_sockets": 24,
+              "threads": 31, "sampled_at": "2026-08-19T10:23:04+00:00", "ceiling_mb": 0,
+              "over_ceiling": false}
 ```
+
+**On Windows `rss_mb` is the working set, and it lies under pressure.** The OS trims it when RAM runs
+short, so on 2026-09-30 it read 5.2 GB while the process held 7.2 GB committed. `private_mb` (private
+bytes, Windows only — `null` elsewhere) is the committed size; **when the two drift apart, the
+machine is paging the engine out.** The ceiling compares against `private_mb` where it exists.
 
 **Over time** — the weekly report's Storage section:
 
@@ -272,6 +278,7 @@ Raw series, when a week is not the right window:
 
 ```sql
 SELECT date_trunc('hour', ts) AS hour, round(avg(rss_mb)) AS rss_mb,
+       round(max(private_mb)) AS private_mb,        -- migration 018; null before it / off Windows
        max(open_sockets) AS sockets, max(threads) AS threads
   FROM resource_samples WHERE ts > now() - interval '3 days'
  GROUP BY 1 ORDER BY 1;
@@ -281,6 +288,73 @@ Sampled on the stall-watchdog tick (60s) — ~1.4k rows/day, retention
 `diagnostics.resource_retention_days` (14), pruned once per UTC day by the writer.
 `diagnostics.resource_rss_warn_mb` warns **once** when crossed and marks the live header;
 it ships at `0` (off) on purpose — the weekly line is what produces a real number to set it from.
+
+## What is the process holding — and did a collection just freeze it?
+
+The gauge says *whether* the engine grows. The memory census says **what** it holds and **what the
+garbage collector costs it** — the instrument that was missing on 2026-09-27..30, when the engine
+grew to 7.2 GB and froze for 10–18 minutes every ~6 hours, and the cause had to be found by reading
+code. It was two things at once: CPython 3.14.2's incremental garbage collector (reverted in 3.14.5)
+leaving cyclic garbage lying around, and feedparser building a fresh urllib opener per poll whose
+HTTPS handler created a new TLS context — ~0.5–0.9 MB of native memory per poll, invisible to the
+collector's object counts. A smaller, genuine leak sat beside it: pgvector registering its types on
+every connection, which psycopg keeps forever. All three are fixed; these are the instruments that
+would name the next one in minutes.
+
+**In the log, on the gauge's tick** — one line every `diagnostics.memory_log_minutes` (10):
+
+```
+[MEMORY] private 412 MB · rss 380 MB · blocks 2,210,456 · gc runs 9120/829/14 · longest pause 0.31 s · pg adapter classes 391 · threads 11
+```
+
+Read it as a pair of slopes over a few hours: **`blocks` rising with `private`** means Python objects
+accumulate (look at the census below); **`private` rising while `blocks` stays flat** means native
+memory does — what the TLS contexts were. `pg adapter classes` must stay flat; it grew by 8 per
+database connection while pgvector was registered per connection.
+
+**A frozen process now says so afterwards.** A collection holds the GIL, so nothing runs during it —
+the log used to show 18 minutes of silence. When one takes at least
+`diagnostics.gc_pause_warn_seconds` (5), the next tick logs:
+
+```
+[GC] generation 2 collection froze the process for 1020.0 s (collected 48213 objects) — every thread, the workers included, stood still for that long
+```
+
+A pause of seconds means the heap is being paged back in: look at `private_mb` against the
+machine's RAM. At boot, `[RUNTIME] python 3.14.x carries the incremental garbage collector …` warns
+on the releases that shipped it, and `/v1/build` reports `python_version`.
+
+**On request** — `GET /v1/diagnose/memory` (grant `diagnose:memory`):
+
+```json
+{"name": "memory", "generated_at": "2026-09-30T10:12:03Z", "diagnosis": {
+  "rss_mb": 380.1, "private_mb": 412.3, "gc_tracked_objects": 1204311, "census_ms": 412.7,
+  "live": {"ssl.SSLContext": 2, "urllib.request.OpenerDirector": 1,
+           "psycopg.Connection": 1, "threading.Thread": 11},
+  "top_types": [{"type_name": "builtins.dict", "count": 412003}, "…"],
+  "reading": {"allocated_blocks": 2210456, "gc_pending": [312, 4, 1], "threads": 11,
+              "pg_adapter_classes": 391, "generations": [{"generation": 2, "collections": 14,
+              "collected": 81233, "uncollectable": 0, "last_pause_ms": 288.1, "max_pause_ms": 310.4}]},
+  "tracemalloc_enabled": false}}
+```
+
+- **`live`** counts the objects this engine has leaked before, plus two that must stay flat. A
+  `ssl.SSLContext` count in the hundreds is the 2026-09-30 defect back.
+- **`top_types`** is every GC-tracked object by type — call it twice an hour apart and compare.
+- **`census_ms`** is what the walk cost. It holds the GIL for that long; it is a diagnostic, not a
+  poll target. At a healthy size it is well under a second.
+
+**For a hunt, turn on tracemalloc** in the server overlay (`user_configs/app_config.json`):
+
+```json
+{"diagnostics": {"tracemalloc_frames": 1}}
+```
+
+After a restart the same route adds `traced_top` (source lines by memory held) and
+**`traced_growth`** — per line, what grew since the previous call, with `traced_since` naming the
+snapshot it is measured against. Call it once, wait an hour, call it again: the top of
+`traced_growth` is the line that allocates what is never freed. It costs memory and CPU for the whole
+process lifetime (a warning says so at boot), so set it back to `0` once the hunt is over.
 
 ## Is the engine running right now — and how do I stop it?
 
@@ -342,6 +416,92 @@ python -m finiexragengine.cli.server_cli                  # API only: no passes,
 $0.03/hour). `/v1/health` reports `budget.day_spend_usd`; if it shows `soft_daily_usd: 0.0` there is
 **no cap configured** and the cost circuit breaker (ISSUE_47) will not engage.
 
+## Is the mail intake running?
+
+An e-mail source (#138) is visible in three places, from fast to deep:
+
+- the **MAIL** row of the live console — `ok`, a backlog, refusals this week, or `⚠ <failure> since HH:MM`;
+- `GET /v1/mail/status` (grant `mail:status`) — the same per source, from anywhere;
+- the report `mail_intake` (`python -m finiexragengine.cli.mail_intake_cli --since 30d`, or
+  `GET /v1/reports/mail_intake`) — per day of intake and source: seen, accepted, refused by reason
+  (sender / DMARC / size), stories, extract USD and seconds.
+
+**Working off a backlog without the service** (#138 addendum). With `mail.mailboxes.<id>.extract.mode:
+"manual"` the service takes mails in and delivers stories but extracts nothing; a separate run does, batch
+by batch, oldest first — `python -m finiexragengine.cli.email_extract_cli --source <id> --limit 10` (💸,
+refused while the mode is `live`). Each batch prints a census per sender. Before the next batch, judge it:
+the report `mail_extract_quality` (`mail_extract_quality_cli`, `GET /v1/reports/mail_extract_quality`)
+gives per sender — one sender is one newsletter format — stories per 1,000 words, empty extracts and the
+share of the extract's numbers found literally in the source; `GET /v1/mail/sample?sender=…` puts raw text
+beside the stories. A format that does badly gets a new instruction version before the next batch; once
+every format reads well, the mode goes back to `live`.
+
+Reading it: a **`dmarc` refusal** from an allowlisted sender means the sender changed how it signs or
+sends — check before widening anything. A **`sender` refusal** is the gate working (a forward, a new
+newsletter address not yet allowlisted). A **backlog that does not shrink** is the extract step failing
+(`extract failed` lines under `[MAIL]` in the log name the error); intake keeps running regardless. A
+**failing** source walks the quarantine ladder like a feed: a refused login is durable — the app
+password was revoked — and needs a new one in `user_configs`, not a restart.
+
+## Did the feeds have the newsletters' stories, and did the engine react?
+
+A curated newsletter is late but confirmed; the feeds are early but unfiltered. The report `story_matches`
+(`python -m finiexragengine.cli.story_matches_cli --since 14d`, or `GET /v1/reports/story_matches`, grant
+`reports:story_matches`) holds every newsletter story of the window against them
+(`docs/architecture/story_matching.md`):
+
+- per sender — stories, how many the feeds carried, how many a stream cited, the median lead in hours;
+- per story — the feed articles at or above the similarity threshold, when the feeds had it first, and the
+  engine's first reaction: `episode` (cited inside a breaking episode), `cited` (outside one) or `none`.
+
+Read-only and without spend: the stories are already articles with embeddings. The threshold is declared
+(`reports.story_matches.threshold`) and the head line says when it is not yet calibrated; `--json FILE`
+keeps every candidate with its similarity for the judged sample that calibrates it.
+
+## Did the briefing go out — and what did it say about the engine?
+
+Every briefing run logs one census line — `grep '\[BRIEFING\]'` in the engine log, or `GET /v1/logs?min_level=INFO` and look for it
+(`docs/architecture/briefing.md`):
+
+```
+[BRIEFING] daily 2026-12-01 · 38 stories · 5 top (4 on beat, 2 flagged) · 5 more · 2 tech · week ahead 9 ·
+6 episodes, 3 unconfirmed · 412 words · $0.0121 · match 41.2s · episodes 3.0s · week_ahead 0.4s · write 21.5s ·
+sent 1
+```
+
+The end of the line is the outcome:
+
+- `sent N`: delivered;
+- `preview only`;
+- `skipped: …`: already sent today, or no top story in the window — nothing was spent;
+- `NOT SENT: …`: the writing call failed, the prose ran past `refuse_over_words` twice, SMTP refused (named by
+  class and code only), or no outbound account is configured on this machine.
+
+The rendered issue is kept under `<output_dir>/<briefing_id>/issue_<date>_<time>.html` either way, its
+selection beside it as `.json` (why each story is in it), and the last sent issue date in `state.json`. At startup the engine logs `briefing <id> scheduled — next
+issue …`, or why it was not scheduled. `python -m finiexragengine.cli.briefing_cli --briefing <id>` renders
+the issue the next run would send (one paid call); its spend is in `cost_log` under section `briefing`.
+
+## Are the signal packages being made and fetched?
+
+The package service (`signal_packages.md`) answers in three places:
+
+- `GET /v1/packages/health` (open) — `ok` or `degraded` with reasons (`disk_low`, `receipt_overdue`,
+  `last_run_failed`, `last_run_refused`), the next weekly and special run, whether a run is in flight,
+  and each source's last run (private pipelines under their alias);
+- `GET /v1/packages?unacknowledged=true` (grant `packages`) — what is made and not yet confirmed;
+  `GET /v1/packages/ledger?package_id=…` — every step of one package: `packed`, each download with the
+  bytes it handed over, the receipt or why it was refused;
+- `python -m finiexragengine.cli.package_cli check` on the machine — mint, folder, free disk, and per
+  source its packages and last run.
+
+Reading it: **`receipt_overdue`** means the consumer has not confirmed a package for two weeks — ask
+there before touching anything here; the package waits, unchanged. **`last_run_refused`** names its reason
+in `last_run.json` (and on health): a disk below `min_free_percent`, no mint, a held lock — a lock
+held by a process that no longer exists is taken over by the next run on its own. **A `409` on a
+receipt** is the contract working: either the hash is not the package's, or the token never downloaded
+the whole zip (the ledger shows its `served` lines and their `bytes_sent`).
+
 ## Is the engine still working at all?
 
 The stall watchdog (ISSUE_75) answers this without being asked: no completed pass within
@@ -352,6 +512,22 @@ is the gap it closes.
 A standing stall keeps being announced, at a widening interval (1 h, then doubling to a 6 h
 ceiling). It used to be announced exactly once: on 2026-08-20 that single line, fifteen minutes in,
 was the only thing ever said about a worker that stayed dead for 37 hours.
+
+All of that runs inside the process and goes silent with it, so since 2026-10-31 the engine is also
+watched from outside: a dead man's switch at an external service, armed by `monitoring.heartbeat_url`
+in the machine's `user_configs/`. A ping goes out every `heartbeat_interval_seconds` from the event
+loop that carries the work, only while `/v1/health` would say `ok`, the first one after one interval.
+When the service reports silence, `heartbeat` in `/v1/health` says which silence it is:
+
+| `heartbeat` | Means | Look at |
+|---|---|---|
+| route does not answer | machine or process gone, or the event loop frozen | the host, then the log's last line |
+| `state: withheld`, `beats_withheld` growing | the engine is not healthy and said so | `[HEARTBEAT]` in the log names the reasons |
+| `state: failing`, `beats_failed` growing | the engine is fine, the path to the service is not | `[HEARTBEAT]` in the log names the failure |
+| `state: ok`, `last_sent_at` recent | pings are leaving; the question is on the service's side | the check's period and grace |
+
+The address is a credential: whoever holds it can report this engine healthy. It stands in no log line
+and no status, and `/v1/configs` masks it.
 
 To check by hand, the newest poll in the journal is the engine's pulse:
 
@@ -569,6 +745,14 @@ against it at random. Announce the new value and the first stamped `seq` per str
 
 **Never re-mint to "refresh" anything**: an identity that changes without a new deployment behind it
 is a discontinuity in someone else's series, reported for no event.
+
+**The same obligation covers an engine that cannot mint at all.** The Testing IDE admits our envelopes
+written *before* the mint under an attestation (2026-10-01): `crypto_sentiment` and
+`forex_macro_sentiment`, up to schema 2.0, count as production with the grade `attested`. Because
+`schema_version` stayed 2.0 across the mint, that claim cannot close itself — an **unstamped** 2.0 envelope
+written after it would fall under it too. Our boot guard makes that impossible for production; the case it
+cannot cover is **an engine older than 0.3.3 (no `instance_id`) writing these pipelines anywhere**. If that
+ever happens, tell the IDE on the bus (peer `testingide`) before its output can reach an import.
 
 What it cannot see: a **restore of the whole schema** carries the identity row with it, so a copy of
 production used as a test instance keeps production's `instance_id` until it is re-minted. No guard
@@ -793,8 +977,8 @@ database and no shell, and `POST /run` is not registered in production, so nothi
 
 | Route | Grant | Answers |
 |---|---|---|
-| `GET /v1/health` | *open* | alive, worker cadences and last runs, `journal_id` + `instance_id`, budget, stall state |
-| `GET /v1/build` | *open* | version, commit, dirty-at-startup, process start — **which code is actually running** |
+| `GET /v1/health` | *open* | alive, worker cadences and last runs, `journal_id` + `instance_id`, budget, stall state, what the outside check's sender did |
+| `GET /v1/build` | *open* | version, commit, dirty-at-startup, process start, interpreter version — **which code is actually running, on what** |
 | `GET /v1/pipelines` | `pipelines:<id>` | the constellations this token may see: symbols, trigger type, cadence — plus the stream settings |
 | `GET /v1/pipelines/{id}/latest` | `pipelines:<id>` | the newest persisted envelope, served from the store |
 | `GET /v1/pipelines/{id}/envelopes?since=&epoch=` | `pipelines:<id>` | a bounded range of that pipeline's series |
@@ -806,7 +990,11 @@ database and no shell, and `POST /run` is not registered in production, so nothi
 | `GET /v1/logs/{name}` | `logs:<name>` | the engine log over a **UTC** range, redacted (`engine` is the only stream) |
 | `GET /v1/configs` · `/{name}` | `configs:<name>` | the **effective** configuration this process runs — `app`, `pipelines`, `source_sets` — `user_configs/` included, credentials masked |
 | `GET /v1/dashboard/{name}` | `dashboard:<view>` | the live console's state as **one reading** — the stage rows, the breaking episodes, the activity feed and the verdicts behind them, stamped with the engine's own clock (`engine` is the only view). `503` when this process runs no workers: nothing is collecting, which is a different fact from nothing happening |
-| `GET /v1/diagnose/{name}` | `diagnose:<name>` | one **configured** feed, fetched and parsed live — the raw bytes that machine receives (`feed` is the only probe) |
+| `GET /v1/mail/{name}` | `mail:<name>` | `status`: each e-mail source (#138) — state, extract mode, last poll and success, failure and since when, mails/stories/refusals today and this week, extract backlog. No account, no address. A configured source this process does not poll answers its stored counts as `not_polled_here`. `sample` (`mail:sample`, a grant of its own): `?sender=…&n=…` — the raw text of a sender's newest extracted mails beside their stories; subscriber content, the judge's view of one newsletter format |
+| `GET /v1/packages/health` · `/v1/packages/schedule` | *open* | the signal packages' verdict and clock: reasons, next weekly and special run, a run in flight, each source's last run (private pipelines by alias); the weekly runs ahead, the special runs, the limits (`signal_packages.md`) |
+| `GET /v1/packages` · `/ledger` | `packages:<id>` | the packages this token may fetch (`?unacknowledged=true`), and every step of each — downloads with their bytes, receipts, refusals |
+| `GET /v1/packages/{id}` · `/{id}/zip` | `packages:<id>` | one package's manifest (with its receipt), and its zip (`Range` → 206) |
+| `GET /v1/diagnose/{name}` | `diagnose:<name>` | `feed`: one **configured** feed, fetched and parsed live — the raw bytes that machine receives. `memory`: what the process holds — GC pauses, top types, live counts, tracemalloc growth when enabled |
 
 Two things a reading has to respect. **A `403` is a grant, not a bug** — access is by name, so a
 surface added later is unreachable until someone writes it into a token; and a scoped caller gets
@@ -823,9 +1011,11 @@ and `instance_id` tells two *deployments* apart even when they share one.
 | `source_poll_log` | one row per poll attempt: duration, outcome, error type | `diagnostics.poll_log_retention_days` (14) |
 | `source_quarantine_log` | one row per quarantine episode / connectivity event: rung, cool-off, trigger, frozen timeline | forever (~1 MB/year) |
 | `resource_samples` | one row per watchdog tick: rss, sockets, threads | `diagnostics.resource_retention_days` (14) |
-| `cost_log` | one row per paid API call: tokens, USD, duration | forever (billing) |
+| `cost_log` | one row per API call attempt: tokens, USD, duration, `attempt`, `outcome` (failed attempts with NULL spend) | forever (billing) |
 | `outcomes` | every produced envelope | forever |
 | `articles` | the corpus + embed token counts + breaking flags | forever |
+| `mail_raw` | one row per mail an e-mail source took in (#138): sender, sending time, the gate's verdict, the visible text (none when refused) | forever; one mail by hand: `email_purge_cli` |
+| `mail_extracts` | one row per mail and extract version: the stories, tokens, USD, error, attempts, delivery | forever (with its mail) |
 
 `source_health` and `source_poll_log` are deliberately separate: health answers **"may we poll this
 feed"** on the hot path and must be correct, so it raises on failure; the journal answers **"how has

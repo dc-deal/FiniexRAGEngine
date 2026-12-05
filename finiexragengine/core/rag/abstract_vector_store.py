@@ -29,8 +29,11 @@ class AbstractVectorStore(ABC):
 
     @abstractmethod
     def query(self, vector: List[float], top_k: int, since: datetime,
-              min_importance: Optional[int] = None) -> List[ScoredArticle]:
-        """Return the most similar articles published at/after `since`.
+              min_importance: Optional[int] = None,
+              until: Optional[datetime] = None,
+              exclude_source_ids: Optional[Sequence[str]] = None,
+              only_source_ids: Optional[Sequence[str]] = None) -> List[ScoredArticle]:
+        """Return the most similar articles published at/after `since` (and before `until`).
 
         Args:
             vector: The query embedding.
@@ -39,6 +42,12 @@ class AbstractVectorStore(ABC):
                 are excluded so they do not dominate a current-state query (ISSUE_3).
             min_importance: If set, restrict to articles with `importance >= this`
                 (the deep/old tier of the two-tier retrieval policy, ISSUE_5).
+            until: If set, exclusive upper bound on `published_at` — the background section
+                stops where the recent window begins, so the two never return the same article.
+            exclude_source_ids: Articles from these sources are never returned — the sources of
+                `declared`-scope sets the reading pipeline is not on. None/empty = unfiltered.
+            only_source_ids: If set, ONLY articles from these sources are returned — the set
+                section's feeds. None = every source. Combines with `exclude_source_ids`.
 
         Returns:
             The matches as ScoredArticle (cosine distance + stored embedding +

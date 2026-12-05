@@ -1,7 +1,7 @@
 """Pipeline assembler — builds the per-pipeline object graph behind a PipelineRunner (ISSUE_7)."""
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Dict
+from typing import Dict, List, Optional
 
 from finiexragengine.configuration.app_config_manager import AppConfigManager
 from finiexragengine.configuration.config_fingerprint import compute_config_fingerprint
@@ -29,13 +29,20 @@ from finiexragengine.core.rag.query_vector_cache import QueryVectorCache
 from finiexragengine.core.rag.retriever import Retriever
 from finiexragengine.core.schema.identity_guard import verify_instance_identity
 from finiexragengine.core.schema.schema_guard import verify_schema_current
+from finiexragengine.core.mail.imap_mailbox import ImapMailbox
+from finiexragengine.core.mail.mail_extractor import MailExtractor
+from finiexragengine.core.mail.mail_store import MailStore
+from finiexragengine.core.mail.sender_gate import SenderGate
 from finiexragengine.core.sources.article_normalizer import ArticleNormalizer
+from finiexragengine.core.sources.email_source import EmailSource, parse_mailbox_url
 from finiexragengine.core.sources.source_factory import build_source
 from finiexragengine.exceptions.ragengine_errors import (
     ConfigurationError,
     FiniexRagError,
+    LLMError,
     VectorStoreError,
 )
+from finiexragengine.types.config_types.source_set_types import SourceConfig
 from finiexragengine.types.config_types.pipeline_config_types import PipelineConfig
 
 logger = logging.getLogger(__name__)
@@ -153,8 +160,18 @@ class PipelineAssembler:
         cache = QueryVectorCache(query_embedder, self._database_url,
                                  model=self._cfg.embedding.model,
                                  dimensions=self._cfg.embedding.dimensions)
-        retriever = Retriever(cache, store, config.retrieval)
-        prompt_builder = PromptBuilder(self._app.get_prompts_dir())
+        # Declared-scope sets of other pipelines stay out of this one's evidence (scope rule in
+        # SourceSetRegistry.excluded_source_ids) — filtered in the store's scan, every window.
+        # The set section reads one set's feeds alone; resolving them here also refuses a section
+        # that could only ever be empty (unknown set, another pipeline's declared set, no feed).
+        section = config.retrieval.set_section
+        section_ids = (self._source_sets.set_section_source_ids(section.source_set, config.source_set)
+                       if section is not None else None)
+        retriever = Retriever(cache, store, config.retrieval,
+                              exclude_source_ids=self._source_sets.excluded_source_ids(
+                                  config.source_set),
+                              set_section_source_ids=section_ids)
+        prompt_builder = PromptBuilder(self._app.get_prompt_dirs())
         # Provider seam: `llm.provider` names the implementation, the factory resolves
         # it — the assembler never hard-codes a provider class.
         provider = build_provider(self._cfg.llm, model, cost_recorder=self._recorder,
@@ -260,9 +277,11 @@ class PipelineAssembler:
         # the query counted the whole corpus, so a macro story carried by another set inflated this
         # set's cluster size against this set's thresholds. `active_sources()` is the one definition
         # of what runs, the same one the ingestor and `SourceReach` read.
-        detector = BreakingDetector(
+        # A collect set (#137) gets none: there is no pipeline to wake, and a detector calibrated on
+        # nobody's evidence would write importance flags into the shared corpus for nothing.
+        detector = (None if source_set.scope == 'collect' else BreakingDetector(
             store, source_set.detection,
-            source_ids={source.source_id for source in source_set.active_sources()})
+            source_ids={source.source_id for source in source_set.active_sources()}))
         # Source health (ISSUE_11): every poll is recorded; a persistently failing feed is flagged
         # and quarantined. One store per ingestor (long-lived on the worker → in-memory quarantine).
         health_store = SourceHealthStore(self._database_url, self._cfg.source_health)
@@ -280,14 +299,69 @@ class PipelineAssembler:
         normalizer = ArticleNormalizer(self._cfg.ingest.text_normalizer)
         # A disabled source is never built, so it is never polled and produces no health event —
         # the same "defined but toggled off" semantics a disabled model variant has.
-        return Ingestor([build_source(source, source_set.fetch_timeout_seconds, normalizer)
+        return Ingestor([self.build_email_source(source, normalizer) if source.type == 'email'
+                         else build_source(source, source_set.fetch_timeout_seconds, normalizer)
                          for source in source_set.active_sources()],
                         news_embedder, store, breaking_detector=detector,
                         health_store=health_store, source_set_id=source_set_id,
                         poll_log=poll_log, fetch_workers=source_set.fetch_workers)
 
+    def build_email_source(self, source: SourceConfig,
+                           normalizer: Optional[ArticleNormalizer] = None) -> EmailSource:
+        """An e-mail source (#138) with its mailbox, sender gate, store and extract step.
+
+        Its settings live in `mail.mailboxes.<source_id>` rather than on the source, because a field on
+        `SourceConfig` would enter every pipeline's fingerprint. Everything that can be wrong is refused
+        here, at assembly: no mailbox block, no credentials, no allowlisted sender, no provider name to
+        read the verdict of, a model outside `llm.allowed_models`, an unknown extract instruction.
+        """
+        mailbox_config = self._cfg.mail.mailboxes.get(source.source_id)
+        if mailbox_config is None:
+            raise ConfigurationError(
+                f"email source '{source.source_id}' has no `mail.mailboxes.{source.source_id}` block")
+        missing = [name for name, value in (('account', mailbox_config.account),
+                                            ('app_password', mailbox_config.app_password),
+                                            ('authserv_id', mailbox_config.authserv_id))
+                   if not value.strip()]
+        if missing or not mailbox_config.senders:
+            raise ConfigurationError(
+                f"email source '{source.source_id}': `mail.mailboxes.{source.source_id}` needs "
+                + ', '.join(missing + ([] if mailbox_config.senders else ['senders']))
+                + ' (credentials in the machine\'s user_configs/app_config.json)')
+        extractor = self.build_mail_extractor(source.source_id)
+        try:
+            host, port, folder = parse_mailbox_url(source.url)
+        except ValueError as exc:
+            raise ConfigurationError(f"email source '{source.source_id}': {exc}") from exc
+        return EmailSource(
+            source, mailbox_config,
+            ImapMailbox(host, port, folder, mailbox_config.account, mailbox_config.app_password,
+                        mailbox_config.timeout_seconds),
+            folder, MailStore(self._database_url),
+            SenderGate(mailbox_config.senders, mailbox_config.authserv_id,
+                       mailbox_config.max_mail_bytes),
+            extractor, normalizer)
+
+    def build_mail_extractor(self, source_id: str) -> MailExtractor:
+        """The extract step of one e-mail source — for the source itself and for a separate run
+        (`email_extract_cli`), so both use one model check, one provider and one instruction."""
+        mailbox_config = self._cfg.mail.mailboxes.get(source_id)
+        if mailbox_config is None:
+            raise ConfigurationError(f"email source '{source_id}' has no `mail.mailboxes.{source_id}` block")
+        extract = mailbox_config.extract
+        allowed = self._cfg.llm.allowed_models
+        if allowed and extract.model not in allowed:
+            raise ConfigurationError(
+                f"email source '{source_id}': extract model '{extract.model}' is not in "
+                f'llm.allowed_models {allowed}')
+        provider = build_provider(self._cfg.llm, extract.model, cost_recorder=self._recorder,
+                                  section='mail_extract', pipeline_id=source_id,
+                                  budget_guard=self._budget_guard)
+        return MailExtractor(provider, PromptBuilder(self._app.get_prompt_dirs()), extract,
+                             self._cfg.pricing.models.get(extract.model))
+
     def build_runner(self, config: PipelineConfig,
-                     include_ingest: bool = True) -> PipelineRunner:
+                     include_ingest: bool = True, private: bool = False) -> PipelineRunner:
         """Assemble one pipeline's full graph; billing sections per paid caller.
 
         `include_ingest=False` is worker mode (ISSUE_10): acquisition belongs to the
@@ -302,6 +376,11 @@ class PipelineAssembler:
         # per pipeline at boot costs one query each.
         self._reconcile_stream(config.pipeline_id)
         source_set = self._source_sets.get(config.source_set)   # fail-fast reference check
+        if source_set.scope == 'collect':
+            raise ConfigurationError(
+                f"pipeline '{config.pipeline_id}': source_set '{config.source_set}' is a collect set — "
+                'it is ingested to be kept and read by no pipeline; a set a pipeline is on is not a '
+                'collect set (#137)')
         ingestor = (self.build_ingestor(config.source_set, billing_label=config.pipeline_id)
                     if include_ingest else None)
         evaluator = self.build_evaluator(config)
@@ -313,8 +392,16 @@ class PipelineAssembler:
                                    SourceHealthStore(self._database_url, self._cfg.source_health))
         # The prompt fingerprint is resolved once here (ISSUE_33) — the runner stamps it
         # on every envelope, valid even for a pass where all evals fail.
-        prompt_builder = PromptBuilder(self._app.get_prompts_dir())
-        prompt_metadata = prompt_builder.metadata(config.prompt.name, config.prompt.version)
+        prompt_builder = PromptBuilder(self._app.get_prompt_dirs())
+        try:
+            prompt_metadata = prompt_builder.metadata(config.prompt.name, config.prompt.version)
+        except LLMError as exc:
+            # A missing template is a configuration refusal (exit 2), not a crash to restart: the
+            # likely cause is a private layer that is not checked out or not pulled on this machine,
+            # and no retry fixes that.
+            raise ConfigurationError(
+                f'{config.pipeline_id}: {exc} — is the private layer (configs_private/) checked '
+                'out and pulled?') from exc
         # The configuration fingerprint takes the identical path (ISSUE_85): resolved once from
         # the MERGED config plus the RESOLVED source set, registered with its canonical payload,
         # then carried. It describes the configuration this process loaded — a later edit to a
@@ -330,9 +417,11 @@ class PipelineAssembler:
         # follows from it. `(new)` says this start breaks the comparable series — the marker that
         # was missing when the symbol set grew on 2026-07-24. The reason carries what `(new)` cannot:
         # it is False for a known fingerprint, which is exactly what a rollback is.
-        logger.info('[CONFIG] %s · source_set %s · config_fingerprint %s%s · %s',
+        # `· private` marks a stream defined by the private layer: the boot log says which streams
+        # are the public reference and which are ours, without anyone opening a directory.
+        logger.info('[CONFIG] %s · source_set %s · config_fingerprint %s%s · %s%s',
                     config.pipeline_id, source_set.source_set_id, fingerprint.value,
-                    ' (new)' if first_seen else '', reason)
+                    ' (new)' if first_seen else '', reason, ' · private' if private else '')
         return PipelineRunner(config, ingestor, evaluator, prompt_metadata,
                               llm_model=config.llm.model, cost_recorder=self._recorder,
                               outcome_store=self._outcome_store,
@@ -347,8 +436,66 @@ class PipelineAssembler:
         a second call site.
         """
         for pipeline in registry.list_pipelines():
-            pipeline.set_runner(self.build_runner(pipeline.get_config(),
-                                                  include_ingest=include_ingest))
+            config = pipeline.get_config()
+            pipeline.set_runner(self.build_runner(
+                config, include_ingest=include_ingest,
+                private=registry.is_private(config.pipeline_id)))
+        self._announce_scopes(registry)
+        self._announce_set_sections(registry)
+
+    def _announce_scopes(self, registry: PipelineRegistry) -> None:
+        """One `[SCOPE]` line per declared or collect set: who may read it, said where it is decided.
+
+        A declared set no pipeline is on is announced as such — it is ingested by nobody (ingest
+        workers follow the pipelines' `source_set`) and read by nobody, which is a configuration
+        that does nothing and should not look like one that does. A collect set (#137) is the
+        deliberate form of "read by nobody": it has a worker of its own, so it is ingested.
+        """
+        readers: Dict[str, List[str]] = {}
+        for pipeline in registry.list_pipelines():
+            config = pipeline.get_config()
+            readers.setdefault(config.source_set, []).append(config.pipeline_id)
+        for source_set in self._source_sets.list_sets():
+            if source_set.scope == 'collect':
+                logger.info('[SCOPE] %s · collect · %d active feeds · ingested, read by no pipeline '
+                            '· breaking detection off', source_set.source_set_id,
+                            len(source_set.active_sources()))
+                continue
+            if source_set.scope != 'declared':
+                continue
+            on_set = readers.get(source_set.source_set_id, [])
+            label = source_set.source_set_id
+            if not on_set:
+                logger.warning('[SCOPE] %s · declared · %d active feeds · no pipeline is on it — '
+                               'ingested by none, read by none', label,
+                               len(source_set.active_sources()))
+                continue
+            logger.info('[SCOPE] %s · declared · %d active feeds · readable by %d pipeline(s), '
+                        'excluded from every other', label, len(source_set.active_sources()),
+                        len(on_set))
+
+    def _announce_set_sections(self, registry: PipelineRegistry) -> None:
+        """One `[SECTION]` line per pipeline with a set section — or a refusal if it cannot fill.
+
+        Ingest workers follow the pipelines' `source_set`, so a set no pipeline is on is never
+        polled: a section drawing from it would stay empty on every pass while looking configured.
+        That needs the whole registry, which is why it is checked here and not per evaluator.
+        """
+        on_a_pipeline = {pipeline.get_config().source_set for pipeline in registry.list_pipelines()}
+        for pipeline in registry.list_pipelines():
+            config = pipeline.get_config()
+            section = config.retrieval.set_section
+            if section is None:
+                continue
+            if section.source_set not in on_a_pipeline:
+                raise ConfigurationError(
+                    f"{config.pipeline_id}: retrieval.set_section.source_set '{section.source_set}' "
+                    'is on no pipeline, so it is never ingested — the section could only ever be '
+                    'empty')
+            feeds = self._source_sets.set_section_source_ids(section.source_set, config.source_set)
+            floor = section.floor_distance if section.floor_distance is not None else 'none'
+            logger.info('[SECTION] %s · set_section from %s · %d active feeds · top_k %d · floor %s',
+                        config.pipeline_id, section.source_set, len(feeds), section.top_k, floor)
 
     def _reconcile_stream(self, pipeline_id: str) -> None:
         """Bump this stream's epoch if its series was rewound; never fatal.

@@ -22,7 +22,9 @@ CLUSTER_UNITS: Tuple[str, ...] = get_args(ClusterUnit)
 class SourceConfig(BaseModel):
     """One feed inside a source-set (moved here from the constellation, ISSUE_10)."""
     source_id: str
-    type: Literal['rss', 'blog', 'socket', 'api'] = 'rss'
+    # 'email' (#138): a mailbox read over IMAP; its settings live in the app config's `mail.mailboxes`
+    # keyed by this `source_id`, because any field added here enters every pipeline's fingerprint.
+    type: Literal['rss', 'blog', 'socket', 'api', 'email'] = 'rss'
     url: str
     weight: float = 1.0          # source trust / weight (ISSUE_5)
     # Declared but switched off: the feed keeps its entry (url, weight, comment) and is never
@@ -149,8 +151,23 @@ class DetectionConfig(BaseModel):
     keywords: List[str] = Field(default_factory=list)
 
 
+# Who may retrieve a set's articles. Retrieval is corpus-wide by default — every pipeline reads every
+# set's articles — so a feed added to any set changes what every pipeline can read without moving their
+# fingerprints. A `declared` set is read only by the pipelines whose `source_set` it is: a new line can
+# widen its own corpus without reaching into anyone else's evidence. None = shared (the default).
+# A `collect` set (#137) is ingested by a worker of its own and read by no pipeline at all: a source is
+# kept from the day it is worth keeping, months before any measurement asks whether it adds anything,
+# without entering a single pipeline's evidence or fingerprint.
+SourceSetScope = Literal['declared', 'collect']
+SOURCE_SET_SCOPES: Tuple[str, ...] = get_args(SourceSetScope)
+
+
 class SourceSetConfig(BaseModel):
     source_set_id: str
+    # None = shared with every pipeline (how every set worked before scopes existed, and why the
+    # fingerprint omits it while unset); 'declared' = only pipelines on this set retrieve its articles;
+    # 'collect' = ingested, retrieved by no pipeline, and no pipeline may be on it (#137).
+    scope: Optional[SourceSetScope] = None
     # NOTE: `sources` is the declared catalogue; `active_sources()` below is what actually runs.
     # Ingest cadence — deliberately faster than eval (RSS windows slide; a missed
     # article is gone forever) and LLM-free, so frequent is cheap. For near-continuous

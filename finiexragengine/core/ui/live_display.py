@@ -36,6 +36,7 @@ from finiexragengine.core.ui.engine_stats import (
     EngineStats,
     IngestSnapshot,
     LlmSnapshot,
+    MailSnapshot,
     RetrievalSnapshot,
     SourcesSnapshot,
 )
@@ -293,6 +294,11 @@ class LiveDisplay:
         self._keyed_rows(table, now, 'RETRIEVAL', self._stats.retrieval(),
                          self._retrieval_detail, 'eval')
         self._keyed_rows(table, now, 'LLM', self._stats.llm(), self._llm_detail, 'eval')
+        # MAIL rows only where e-mail sources exist (#138) — an engine without one shows no idle line.
+        mail = self._stats.mail()
+        if mail:
+            self._keyed_rows(table, now, 'MAIL', mail,
+                             lambda snapshot: self._mail_detail(snapshot, now), 'mail')
         # BUDGET + BREAKING are engine-wide (no per-worker id column).
         table.add_row('BUDGET', '', self._budget_last(), self._budget_detail())
         table.add_row('BREAKING', '', _last(now, self._stats.breaking().last),
@@ -341,6 +347,9 @@ class LiveDisplay:
         healthy = not snapshot.deviations and snapshot.host_backoff_until is None
         head = Text(f'{snapshot.ok}/{snapshot.total} ok',
                     style='green' if healthy else 'yellow')
+        # Feeds held back by their own poll floor: stated, never counted as a shortfall.
+        if snapshot.not_due:
+            head.append(f' · {snapshot.not_due} not due', style='dim')
         # A set-wide connectivity failure replaces the per-feed list rather than joining it
         # (ISSUE_84): naming every blameless feed is the noise the guard exists to remove, and
         # the operator needs to be sent to the host, not to the feeds.
@@ -375,6 +384,28 @@ class LiveDisplay:
         return text
 
     @staticmethod
+    def _mail_detail(snapshot: Optional[MailSnapshot], now: datetime) -> Text:
+        if snapshot is None:
+            return Text('—', style='dim')
+        text = Text(f'{snapshot.account} · ' if snapshot.account else '')
+        text.append(f'today {snapshot.today_mails} mails → {snapshot.today_items} items · '
+                    f'week {snapshot.week_mails} → {snapshot.week_items}')
+        if snapshot.backlog:
+            # In manual mode a backlog is the plan, not a stall: a separate run works it off.
+            text.append(f' · backlog {snapshot.backlog}',
+                        style='dim' if snapshot.extract_mode == 'manual' else 'yellow')
+        if snapshot.extract_mode == 'manual':
+            text.append(' · extract manual', style='dim')
+        if snapshot.week_rejected:
+            text.append(f' · {snapshot.week_rejected} rejected', style='yellow')
+        if snapshot.state == 'failing':
+            since = (f' since {snapshot.failing_since:%H:%M}' if snapshot.failing_since else '')
+            text.append(f' · ⚠ {snapshot.failure}{since}', style='red')
+        elif snapshot.state == 'ok':
+            text.append(' · ok', style='green')
+        return text
+
+    @staticmethod
     def _retrieval_detail(snapshot: Optional[RetrievalSnapshot]) -> Text:
         if snapshot is None:
             return Text('—', style='dim')
@@ -387,7 +418,14 @@ class LiveDisplay:
         # Spend + the per-symbol signals, with fanned same-base symbols merged into one chip
         # (ETH·USD/EUR:HOLD, ISSUE_70); when grouping shrank the calls below the symbol count, say so
         # (`N sym / M calls`) so the consolidation is visible, not hidden behind row-count parity.
-        summary = f'{snapshot.tokens} tok · ${snapshot.cost_usd:.6f} · {snapshot.duration_ms:.0f}ms'
+        # The series identity first — model, prompt version, the fingerprint's first eight characters —
+        # each only when the producer reports it, so an older engine renders as it always did.
+        identity = [part for part in (
+            snapshot.model,
+            f'prompt {snapshot.prompt_version}' if snapshot.prompt_version else '',
+            f'fp {snapshot.config_fingerprint[:8]}' if snapshot.config_fingerprint else '') if part]
+        summary = ' · '.join(identity + [f'{snapshot.tokens} tok', f'${snapshot.cost_usd:.6f}',
+                                         f'{snapshot.duration_ms:.0f}ms'])
         if snapshot.calls and snapshot.calls < len(snapshot.signals):
             summary += f' · {len(snapshot.signals)} sym / {snapshot.calls} calls'
         chips = _merge_signal_chips(snapshot.signals)

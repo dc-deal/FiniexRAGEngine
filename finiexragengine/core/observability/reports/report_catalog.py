@@ -8,7 +8,7 @@ and two assemblies of one thing drift: ISSUE_82 spent weeks with two episode gro
 supposed to agree and quietly did not.
 
 So the assembly lives here, once, and both surfaces call it. The CLIs keep their `format_*`
-rendering and lose the resolution — which also returns them to what CLAUDE.md says a CLI is,
+rendering and lose the resolution — which also returns them to what engineering_rules.md says a CLI is,
 parameter reception with no logic in it.
 
 **Every entry is a read.** `build_coverage_report` is deliberately absent and must stay absent: it
@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from finiexragengine.configuration.app_config_manager import AppConfigManager
+from finiexragengine.core.digest.story_matcher import split_sources
 from finiexragengine.core.observability.reports.breaking_report import build_breaking_report
 from finiexragengine.core.observability.reports.cost_report import (
     EvalPipelineInfo,
@@ -63,6 +64,12 @@ from finiexragengine.core.observability.reports.source_health_report import (
 from finiexragengine.core.observability.reports.source_latency_report import (
     build_source_latency_report,
 )
+from finiexragengine.core.observability.reports.mail_extract_quality_report import (
+    build_mail_extract_quality_report,
+)
+from finiexragengine.core.observability.reports.mail_intake_report import build_mail_intake_report
+from finiexragengine.core.observability.reports.story_matches_report import build_story_matches_report
+from finiexragengine.core.rag.pgvector_store import PgVectorStore
 from finiexragengine.core.observability.reports.source_quarantine_report import (
     build_quarantine_episode,
     build_source_quarantine_report,
@@ -247,6 +254,33 @@ def _build_source_quarantine(database_url: str, manager: AppConfigManager,
         database_url, params.source_id, params.since,
         since_label=params.window_label or '30d',
         ladder_reset_hours=manager.get_config().source_health.ladder_reset_hours)
+
+
+def _build_mail_intake(database_url: str, manager: AppConfigManager, params: ReportParams) -> Any:
+    return build_mail_intake_report(database_url, params.since,
+                                    since_label=params.window_label or '30d')
+
+
+def _build_story_matches(database_url: str, manager: AppConfigManager, params: ReportParams) -> Any:
+    """Newsletter stories against every other enabled feed (`story_matcher.split_sources`)."""
+    config = manager.get_config()
+    mail_ids, feed_ids = split_sources(manager.build_source_set_registry().list_sets())
+    store = PgVectorStore(config.vector_store, database_url, dimensions=config.embedding.dimensions,
+                          embedding_model=config.embedding.model)
+    # A call that resolved nothing (the catalog's own build check) reads the configured values.
+    declared = config.reports.story_matches
+    options = params.options
+    return build_story_matches_report(
+        database_url, store, mail_source_ids=mail_ids, feed_source_ids=feed_ids,
+        since=params.since, threshold=float(options.get('threshold', declared.threshold)),
+        top_k=int(options.get('top_k', declared.top_k)), hours=int(options.get('hours', declared.hours)),
+        since_label=params.window_label or '14d')
+
+
+def _build_mail_extract_quality(database_url: str, manager: AppConfigManager,
+                                params: ReportParams) -> Any:
+    return build_mail_extract_quality_report(database_url, params.since,
+                                             since_label=params.window_label or '30d')
 
 
 def _build_quarantine_episode(database_url: str, manager: AppConfigManager,
@@ -510,6 +544,25 @@ _CATALOG: Dict[str, ReportSpec] = {
         defaults=lambda config: {'window': config.source_quarantine.window},
         summary="One feed's quarantine episodes in the window, priced against its own poll cadence "
                 '— which feeds fail repeatedly, and at which rung of the cool-off ladder.'),
+    'mail_intake': ReportSpec(
+        build=_build_mail_intake, params=('window',),
+        defaults=lambda config: {'window': config.mail_intake.window},
+        summary='What the e-mail sources took in per day: mails seen, accepted and refused by reason, '
+                'the stories their extracts produced, and what the extracts cost.'),
+    'story_matches': ReportSpec(
+        build=_build_story_matches, params=('window', 'threshold'),
+        defaults=lambda config: {'window': config.story_matches.window,
+                                 'threshold': config.story_matches.threshold,
+                                 'top_k': config.story_matches.top_k,
+                                 'hours': config.story_matches.hours},
+        summary='Every newsletter story of the window against the fast feeds: its nearest articles, '
+                'which count as the same story at the threshold, how many hours the feeds had it first, '
+                'and whether the engine cited it — inside a breaking episode or not. No spend.'),
+    'mail_extract_quality': ReportSpec(
+        build=_build_mail_extract_quality, params=('window',),
+        defaults=lambda config: {'window': config.mail_extract_quality.window},
+        summary='How well each newsletter format was extracted: stories per 1,000 words, the share of '
+                'numbers found literally in the source, empty extracts, failures and cost.'),
     'source_quarantine_episode': ReportSpec(
         build=_build_quarantine_episode, params=('source_id', 'episode_start'),
         required=('source_id', 'episode_start'),

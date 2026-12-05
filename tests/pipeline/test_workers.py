@@ -86,7 +86,14 @@ def test_trigger_stop_interrupts_the_wait():
 
 # --- workers: pass logging, resilience ------------------------------------------------
 
-class _FakeIngestor:
+class _NoMailSources:
+    """An ingestor double without e-mail sources (#138) — the worker asks every ingestor for them."""
+
+    def mail_statuses(self) -> list:
+        return []
+
+
+class _FakeIngestor(_NoMailSources):
     def __init__(self, exc=None):
         self.runs = 0
         self._exc = exc
@@ -139,7 +146,7 @@ def test_failing_pass_never_kills_the_loop():
 # --- ISSUE_74: isolation + the pass deadline ------------------------------------------
 
 
-class _BlockingIngestor:
+class _BlockingIngestor(_NoMailSources):
     """Its pass never returns promptly — the 2026-08-01 shape (a hung TLS handshake)."""
     def __init__(self, block_seconds: float):
         self.runs = 0
@@ -241,6 +248,27 @@ def test_eval_worker_runs_pipeline_and_tracks_state():
     assert state.last_detail.startswith('scheduled · ')
 
 
+def test_the_live_llm_row_carries_the_series_identity_of_the_pass():
+    class _Fingerprinted(_FakePipeline):
+        def run(self, reason) -> PipelineRunResult:
+            result = super().run(reason)
+            result.envelope.config_fingerprint = '134da80b17e3'
+            return result
+
+    stats = EngineStats(pipeline_ids=['p'])
+
+    async def _scenario():
+        worker = EvalWorker(_Fingerprinted(), IntervalTrigger(0.005), engine_stats=stats)
+        task = asyncio.create_task(worker.start())
+        await _until(lambda: stats.llm().get('p') is not None)
+        await worker.stop()
+        await task
+
+    _run(_scenario())
+    row = stats.llm()['p']
+    assert (row.model, row.prompt_version, row.config_fingerprint) == ('gpt-4o-mini', '2', '134da80b17e3')
+
+
 # --- supervisor build (uses the real registries over tmp configs) ---------------------
 
 def test_supervisor_builds_one_ingest_per_referenced_set_and_one_eval_per_stream(
@@ -268,9 +296,12 @@ def test_supervisor_builds_one_ingest_per_referenced_set_and_one_eval_per_stream
 
     class _FakeSets:
         def get(self, source_set_id):
-            assert source_set_id == 'crypto_news'
             return SourceSetConfig(**json.loads(
-                (tmp_path / 'sets' / 'crypto_news.json').read_text()))
+                (tmp_path / 'sets' / f'{source_set_id}.json').read_text()))
+
+        def collect_set_ids(self):
+            return sorted(path.stem for path in (tmp_path / 'sets').glob('*.json')
+                          if json.loads(path.read_text()).get('scope') == 'collect')
 
     class _FakeAssembler:
         def get_source_sets(self):
@@ -300,6 +331,58 @@ def test_supervisor_builds_one_ingest_per_referenced_set_and_one_eval_per_stream
     # Eval cadence is a bar-close timeframe; interval_seconds is derived (M10 = 600s).
     assert by_name['eval:crypto_sentiment'].timeframe == 'M10'
     assert by_name['eval:crypto_sentiment'].interval_seconds == 600
+
+
+def test_supervisor_starts_a_worker_for_a_collect_set_no_pipeline_is_on(tmp_path):
+    # #137: the pipelines' sets get workers as before, and a collect set gets one of its own.
+    (tmp_path / 'sets').mkdir()
+    for set_id, scope in (('crypto_news', None), ('research_feeds', 'collect')):
+        data = {'source_set_id': set_id, 'trigger': {'type': 'interval', 'interval_seconds': 300},
+                'sources': [{'source_id': f'{set_id}_1', 'url': 'https://example.test'}]}
+        if scope:
+            data['scope'] = scope
+        (tmp_path / 'sets' / f'{set_id}.json').write_text(json.dumps(data))
+    (tmp_path / 'pipes').mkdir()
+    (tmp_path / 'pipes' / 'crypto.json').write_text(json.dumps({
+        'pipeline_id': 'crypto_sentiment', 'outcome_type': 'sentiment_fear_greed',
+        'market': 'crypto', 'symbols': [{'key': 'BTCUSD', 'base': 'BTC', 'quote': 'USD'}],
+        'source_set': 'crypto_news', 'trigger': {'type': 'interval', 'timeframe': 'M10'},
+        'llm': {'model': 'gpt-4o-mini'}}))
+
+    from finiexragengine.core.pipeline.pipeline_registry import PipelineRegistry
+    from finiexragengine.core.pipeline.worker_supervisor import WorkerSupervisor
+
+    registry = PipelineRegistry(tmp_path / 'pipes')
+    registry.load()
+    built: List[str] = []
+
+    class _FakeSets:
+        def get(self, source_set_id):
+            return SourceSetConfig(**json.loads((tmp_path / 'sets' / f'{source_set_id}.json').read_text()))
+
+        def collect_set_ids(self):
+            return ['research_feeds']
+
+    class _FakeAssembler:
+        def get_source_sets(self):
+            return _FakeSets()
+
+        def build_ingestor(self, source_set_id, billing_label=''):
+            built.append(source_set_id)
+            return _FakeIngestor()
+
+        def get_cost_recorder(self):
+            return None
+
+        def get_episode_tracker(self, config):
+            return BreakingEpisodeTracker()
+
+    async def _scenario():
+        return WorkerSupervisor(_FakeAssembler(), registry).states()
+
+    names = sorted(state.name for state in _run(_scenario()))
+    assert names == ['eval:crypto_sentiment', 'ingest:crypto_news', 'ingest:research_feeds']
+    assert built == ['crypto_news', 'research_feeds']
 
 
 def test_supervisor_refuses_unknown_trigger_type():
@@ -427,7 +510,7 @@ def test_an_orderly_shutdown_is_not_reported_as_a_death():
 # --- 2026-09-08: an unreachable embedding provider is degraded, not invisible -------------------
 
 
-class _EmbedFailedIngestor:
+class _EmbedFailedIngestor(_NoMailSources):
     """A pass that fetched, could not embed, and said so on its result rather than raising."""
     def __init__(self):
         self.runs = 0
@@ -464,7 +547,7 @@ def test_a_pass_that_could_not_embed_says_so_on_its_own_line():
 # --- 2026-09-08: the back-off must not also be a blind spot -------------------------------------
 
 
-class _BackedOffIngestor:
+class _BackedOffIngestor(_NoMailSources):
     """A pass the host back-off skipped entirely — polls nothing, fetches nothing."""
     def __init__(self, backed_off: bool = True):
         self.runs = 0
@@ -554,7 +637,7 @@ def test_the_probe_can_be_switched_off(caplog, monkeypatch):
 # --- 2026-09-14: a flag reaches the screen as a sentence, not only as a counter (ISSUE_26) -------
 
 
-class _FlaggingIngestor:
+class _FlaggingIngestor(_NoMailSources):
     """A pass that flagged two HIGH candidates — one per path, as a mixed pass really arrives."""
     def __init__(self):
         self.runs = 0
@@ -590,3 +673,32 @@ def test_a_flagging_pass_writes_one_activity_line_naming_the_term_and_the_feed()
     assert breaking_lines[0] == ('crypto_news · keywords fomc statement · fed_press (+1 more) · '
                                  'Federal Reserve issues FOMC statement')
     assert stats.breaking().by_trigger == {'keyword': ingestor.runs, 'cluster': ingestor.runs}
+
+
+class _FloorIngestor(_NoMailSources):
+    """A healthy pass where one feed was held back by its own poll floor — the 2026-09-23 shape."""
+    def __init__(self):
+        self.runs = 0
+
+    def run(self) -> IngestResult:
+        self.runs += 1
+        return IngestResult(fetched=10, polls=[SourcePoll(f'feed{n}', 'ok') for n in range(10)]
+                            + [SourcePoll('thedefiant', 'floor_skipped', detail='poll floor')])
+
+
+def test_a_feed_held_back_by_its_poll_floor_is_not_in_the_denominator():
+    ingestor = _FloorIngestor()
+    stats = EngineStats(source_set_ids=['crypto_news'])
+
+    async def _scenario():
+        worker = IngestWorker(_SET, ingestor, IntervalTrigger(0.005), 300, engine_stats=stats)
+        task = asyncio.create_task(worker.start())
+        await _until(lambda: ingestor.runs >= 1)
+        await worker.stop()
+        await task
+
+    _run(_scenario())
+    snapshot = stats.sources()['crypto_news']
+    assert (snapshot.ok, snapshot.total, snapshot.not_due) == (10, 10, 1)
+    assert snapshot.deviations == []                          # healthy, and it says so
+

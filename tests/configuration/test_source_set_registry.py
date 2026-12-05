@@ -139,3 +139,87 @@ def test_registry_without_an_override_dir_at_all(tmp_path):
     registry = SourceSetRegistry(tmp_path)
     registry.load()
     assert len(registry.get('crypto_news').active_sources()) == 2
+
+
+# --- scope: who may retrieve a set's articles -----------------------------------------------
+
+def _set(set_id: str, *feeds: str, scope: str = None, off: tuple = ()) -> dict:
+    data = {'source_set_id': set_id,
+            'sources': [{'source_id': feed, 'type': 'rss', 'url': f'https://{feed}.test/rss',
+                         'enabled': feed not in off} for feed in feeds]}
+    if scope:
+        data['scope'] = scope
+    return data
+
+
+def test_a_declared_set_is_hidden_from_every_other_set_and_open_to_its_own(tmp_path):
+    registry = _registry(tmp_path, _set('crypto_news', 'coindesk'), _set('forex_news', 'ecb'),
+                         _set('world_news', 'bbc', 'guardian', scope='declared'))
+    assert registry.excluded_source_ids('crypto_news') == ['bbc', 'guardian']
+    assert registry.excluded_source_ids('forex_news') == ['bbc', 'guardian']
+    assert registry.excluded_source_ids('world_news') == []          # its own pipelines read it
+
+
+def test_a_feed_also_active_in_a_shared_set_stays_visible(tmp_path):
+    # The shared set publishes it to everyone by its own terms; the declared set cannot take that back.
+    registry = _registry(tmp_path, _set('forex_news', 'fed_press'),
+                         _set('world_news', 'bbc', 'fed_press', scope='declared'))
+    assert registry.excluded_source_ids('forex_news') == ['bbc']
+
+
+def test_a_disabled_feed_has_nothing_to_hide(tmp_path):
+    registry = _registry(tmp_path, _set('crypto_news', 'coindesk'),
+                         _set('world_news', 'bbc', 'yahoo', scope='declared', off=('yahoo',)))
+    assert registry.excluded_source_ids('crypto_news') == ['bbc']
+
+
+def test_without_declared_sets_nothing_is_excluded(tmp_path):
+    registry = _registry(tmp_path, _set('crypto_news', 'coindesk'), _set('forex_news', 'ecb'))
+    assert registry.excluded_source_ids('crypto_news') == []
+
+
+def test_a_set_section_reads_its_own_declared_set_and_any_shared_one(tmp_path):
+    registry = _registry(tmp_path, _set('crypto_news', 'coindesk', 'cointelegraph'),
+                         _set('general_news', 'feed_b', 'feed_a', 'feed_c', scope='declared', off=('feed_c',)))
+    assert registry.set_section_source_ids('general_news', 'general_news') == ['feed_a', 'feed_b']
+    assert registry.set_section_source_ids('crypto_news', 'general_news') == [
+        'coindesk', 'cointelegraph']
+
+
+def test_another_pipelines_declared_set_is_refused_as_a_section(tmp_path):
+    registry = _registry(tmp_path, _set('crypto_news', 'coindesk'),
+                         _set('general_news', 'feed_a', scope='declared'))
+    with pytest.raises(ConfigurationError, match='declared-scope'):
+        registry.set_section_source_ids('general_news', 'crypto_news')
+
+
+def test_a_section_set_without_an_active_feed_or_unknown_is_refused(tmp_path):
+    registry = _registry(tmp_path, _set('crypto_news', 'coindesk'),
+                         _set('quiet', 'only', off=('only',)))
+    with pytest.raises(ConfigurationError, match='no active feed'):
+        registry.set_section_source_ids('quiet', 'crypto_news')
+    with pytest.raises(ConfigurationError, match='unknown source_set'):
+        registry.set_section_source_ids('nowhere', 'crypto_news')
+
+
+def test_a_collect_set_is_hidden_from_every_set(tmp_path):
+    # No pipeline may be on a collect set (#137), so there is no reader it is open to.
+    registry = _registry(tmp_path, _set('crypto_news', 'coindesk'),
+                         _set('world_news', 'bbc', scope='declared'),
+                         _set('research_feeds', 'feed_a', 'feed_b', scope='collect', off=('feed_b',)))
+    assert registry.collect_set_ids() == ['research_feeds']
+    assert registry.excluded_source_ids('crypto_news') == ['bbc', 'feed_a']
+    assert registry.excluded_source_ids('world_news') == ['feed_a']
+    assert registry.excluded_source_ids('research_feeds') == ['bbc', 'feed_a']
+
+
+def test_a_collect_set_is_refused_as_a_section(tmp_path):
+    registry = _registry(tmp_path, _set('crypto_news', 'coindesk'),
+                         _set('research_feeds', 'feed_a', scope='collect'))
+    with pytest.raises(ConfigurationError, match='collect set'):
+        registry.set_section_source_ids('research_feeds', 'crypto_news')
+
+
+def test_an_unknown_scope_is_refused_at_load(tmp_path):
+    with pytest.raises(ConfigurationError, match='scope'):
+        _registry(tmp_path, _set('world_news', 'bbc', scope='private'))

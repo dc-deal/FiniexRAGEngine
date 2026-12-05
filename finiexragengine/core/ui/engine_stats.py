@@ -29,7 +29,7 @@ from typing import Deque, Dict, List, Optional, Tuple
 
 # --- per-stage snapshots -------------------------------------------------------------------
 # Built and consumed inside the display domain (the worker fills them, the renderer reads them),
-# so they live with this module rather than in types/ (CLAUDE.md: a self-contained shape stays
+# so they live with this module rather than in types/ (engineering_rules.md: a self-contained shape stays
 # with its unit). Frozen = the immutability the lock-free swap relies on. Every row carries a
 # `last` so the blindness test works: a dead engine shows as all ages growing together — absence
 # becomes visible because it *ages*, not because a line goes missing.
@@ -39,7 +39,11 @@ class SourcesSnapshot:
     """SOURCES row — liveness of the feed fetches (state, not history: ~56/min)."""
     last: datetime
     ok: int                                      # sources that polled ok this pass
-    total: int                                   # sources the pass considered
+    total: int                                   # sources that were DUE this pass (not_due excluded)
+    # Feeds deliberately not polled yet because their own `poll_interval_seconds` floor had not
+    # elapsed. Out of the denominator: counted in, a healthy pass read `10/11 ok` and sent the
+    # operator looking for a fault that was the poll floor working (2026-09-23).
+    not_due: int = 0
     deviations: List[str] = field(default_factory=list)   # named problem feeds only (exception density)
     # Set-wide connectivity back-off (ISSUE_84). When set, the whole set is paused because the
     # local connectivity failed — which is a different sentence from "these feeds are broken",
@@ -85,6 +89,33 @@ class LlmSnapshot:
     # the display merges fanned same-query symbols by (ISSUE_70); base is for the merged chip label.
     signals: List[Tuple[str, str, str, str]] = field(default_factory=list)
     calls: int = 0                          # LLM analysis units (unique queries); < len(signals) if grouped
+    # What produced the pass — the three values that define a stream's series, so a console shows a
+    # boundary the moment it happens instead of only in the envelopes. Empty = a producer older than
+    # the fields (a viewer reading an older engine keeps rendering, just without them).
+    model: str = ''
+    prompt_version: str = ''
+    config_fingerprint: str = ''
+
+
+@dataclass(frozen=True)
+class MailSnapshot:
+    """MAIL row (#138) — one e-mail source: whose mailbox, how its intake and extract went.
+
+    The account is shortened before it gets here (`bot@…`): this row is the operator's, and a
+    dashboard route serves it to grant holders only, but the full address has no business on a screen.
+    """
+    last: datetime
+    account: str = ''
+    state: str = 'waiting'                       # 'waiting' | 'ok' | 'failing'
+    today_mails: int = 0
+    today_items: int = 0
+    week_mails: int = 0
+    week_items: int = 0
+    week_rejected: int = 0
+    backlog: int = 0
+    failure: str = ''
+    failing_since: Optional[datetime] = None
+    extract_mode: str = 'live'                   # 'manual': extraction runs outside the service
 
 
 @dataclass(frozen=True)
@@ -143,7 +174,7 @@ class EngineStats:
     keyed by pipeline id — because N ingest + M eval workers run concurrently and a single slot
     per stage would let them clobber each other (last-writer-wins). Plus a bounded activity deque.
     The BUDGET row is not held here: it is read live from the `BudgetGuard` at render time, which
-    is already a queryable source (CLAUDE.md — report from the live source, do not duplicate).
+    is already a queryable source (engineering_rules.md — report from the live source, do not duplicate).
 
     Keys are **pre-registered** from the known worker ids, so the dicts never resize after
     construction — a worker only ever reassigns its own key (atomic under the GIL). That keeps the
@@ -153,6 +184,7 @@ class EngineStats:
 
     def __init__(self, *, source_set_ids: Optional[List[str]] = None,
                  pipeline_ids: Optional[List[str]] = None,
+                 mail_source_ids: Optional[List[str]] = None,
                  max_events: int = 200) -> None:
         # Pre-register every worker's key with a None snapshot — the renderer shows a dim idle row
         # until that worker's first pass fills it. Insertion order = display order.
@@ -164,6 +196,9 @@ class EngineStats:
             pipeline_id: None for pipeline_id in (pipeline_ids or [])}
         self._llm: Dict[str, Optional[LlmSnapshot]] = {
             pipeline_id: None for pipeline_id in (pipeline_ids or [])}
+        # One MAIL row per e-mail source (#138), keyed by its source id — none without mail sources.
+        self._mail: Dict[str, Optional[MailSnapshot]] = {
+            source_id: None for source_id in (mail_source_ids or [])}
         # Breaking is session-cumulative and engine-wide (detected by any ingest, confirmed by any
         # eval) — one global row, not per worker. Starts at zero, never None.
         self._breaking: BreakingSnapshot = BreakingSnapshot(last=None, detected=0, confirmed=0)
@@ -189,6 +224,10 @@ class EngineStats:
 
     def set_llm(self, pipeline_id: str, snapshot: LlmSnapshot) -> None:
         self._llm[pipeline_id] = snapshot
+
+    def set_mail(self, source_id: str, snapshot: MailSnapshot) -> None:
+        if source_id in self._mail:          # pre-registered keys only — the render loop never sees a resize
+            self._mail[source_id] = snapshot
 
     def add_breaking_detected(self, count: int, *, at: datetime,
                               by_trigger: Optional[Dict[str, int]] = None) -> None:
@@ -282,6 +321,9 @@ class EngineStats:
 
     def llm(self) -> Dict[str, Optional[LlmSnapshot]]:
         return self._llm
+
+    def mail(self) -> Dict[str, Optional[MailSnapshot]]:
+        return self._mail
 
     def breaking(self) -> BreakingSnapshot:
         return self._breaking

@@ -56,6 +56,25 @@ class SourceQuarantineReportConfig(BaseModel):
     window: str = '30d'
 
 
+class MailIntakeReportConfig(BaseModel):
+    # A month: refusals are rare events, and a week would hide a sender that changed slowly.
+    window: str = '30d'
+
+
+class MailExtractQualityReportConfig(BaseModel):
+    window: str = '30d'
+
+
+class StoryMatchesReportConfig(BaseModel):
+    """The story matcher's report (the operator's briefing, step 1)."""
+    window: str = '14d'
+    # Similarity (1 − cosine distance) at or above which a feed article counts as the same story. Declared,
+    # not inferred: a judged sample fixes it, and until then the report says it is uncalibrated.
+    threshold: float = Field(default=0.6, ge=0.0, le=1.0)
+    top_k: int = Field(default=3, ge=1, le=20)        # candidates per story — what a judge looks at
+    hours: int = Field(default=24, ge=1, le=168)      # the window either side of the newsletter's sending time
+
+
 class BreakingReportConfig(BaseModel):
     window: str = '7d'
 
@@ -188,6 +207,10 @@ class ReportsConfig(BaseModel):
     source_quarantine: SourceQuarantineReportConfig = Field(
         default_factory=SourceQuarantineReportConfig)
     breaking: BreakingReportConfig = Field(default_factory=BreakingReportConfig)
+    mail_intake: MailIntakeReportConfig = Field(default_factory=MailIntakeReportConfig)
+    mail_extract_quality: MailExtractQualityReportConfig = Field(
+        default_factory=MailExtractQualityReportConfig)
+    story_matches: StoryMatchesReportConfig = Field(default_factory=StoryMatchesReportConfig)
     breaking_timeline: BreakingTimelineReportConfig = Field(
         default_factory=BreakingTimelineReportConfig)
     prompt_drift: PromptDriftReportConfig = Field(default_factory=PromptDriftReportConfig)

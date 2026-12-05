@@ -12,6 +12,10 @@ logger = logging.getLogger(__name__)
 # Section title + model dict — one entry per stage in `check_configured_models`.
 CheckSection = Tuple[str, Dict[str, bool]]
 
+# `models.list` is a free, small call; without a bound it ran with the SDK default — 600 s per
+# attempt, three attempts — so a stalled provider could hold the boot check for ~30 minutes.
+_LIST_TIMEOUT_SECONDS = 15.0
+
 
 class ModelCatalog:
     """Queries one provider endpoint's available models and checks configured ids.
@@ -37,7 +41,9 @@ class ModelCatalog:
         if self._available is None:
             try:
                 if self._client is None:
-                    self._client = OpenAI(base_url=self._base_url)
+                    # Bounded, and not retried: the check is soft — a miss logs and boot goes on.
+                    self._client = OpenAI(base_url=self._base_url, timeout=_LIST_TIMEOUT_SECONDS,
+                                          max_retries=0)
                 self._available = {model.id for model in self._client.models.list()}
             except OpenAIError as exc:
                 raise LLMApiError(f'model list unavailable: {exc}') from exc
@@ -123,14 +129,19 @@ def verify_configured_models(config: AppConfig) -> bool:
 
 
 def format_model_check(sections: List[CheckSection], used_by: Dict[str, List[str]],
-                       endpoint: str) -> str:
-    """Render the staged check as the console pattern table (models CLI)."""
-    divider = '-' * 78
+                       endpoint: str, profiles: Optional[Dict[str, str]] = None) -> str:
+    """Render the staged check as the console pattern table (models CLI).
+
+    `profiles` maps an eval model to how it is called (`ModelProfile.describe`); a model without
+    one (the embedding model) shows `-`.
+    """
+    profiles = profiles or {}
+    divider = '-' * 114
     lines = [
         'Model Check',
         f'endpoint: {endpoint}',
         divider,
-        f'{"model":44} {"available":>9}  used by',
+        f'{"model":30} {"available":>9}  {"profile":56}  used by',
         divider,
     ]
     total = 0
@@ -143,7 +154,8 @@ def format_model_check(sections: List[CheckSection], used_by: Dict[str, List[str
                 missing.append(model)
             status = 'yes' if available else 'MISSING'
             pipelines = ', '.join(used_by.get(model, [])) or '-'
-            lines.append(f'  {model:42} {status:>9}  {pipelines}')
+            profile = profiles.get(model, '-')
+            lines.append(f'  {model:28} {status:>9}  {profile:56}  {pipelines}')
     lines.append(divider)
     lines.append(f'{total} models checked · '
                  + (f'{len(missing)} MISSING: {", ".join(missing)}' if missing else 'all available'))

@@ -1,12 +1,12 @@
 """Which configuration leaves may be published, decided per field rather than guessed (2026-09-08).
 
 `GET /v1/configs/{name}` serves the effective configuration so a remote diagnosis can read what a
-machine actually runs. The config objects carry three credentials, and the interesting part is how
+machine actually runs. The config objects carry six credentials, and the interesting part is how
 few: `DATABASE_URL` and `OPENAI_API_KEY` are environment variables and were never in these models
 at all, so the surface is small and enumerable rather than open-ended.
 
 **A string is published because its name is written down here.** That is this codebase's own access
-rule (`CLAUDE.md`: granted by name, never by omission) applied to a second surface. The failure mode
+rule (`engineering_rules.md`: granted by name, never by omission) applied to a second surface. The failure mode
 of the alternative — a denylist of secret-looking names — is a field nobody re-read: Spring Boot
 Actuator's default sanitiser (`password|secret|key|token|…`) would mask `bot_token` and publish
 `chat_id`, because it is a heuristic about names rather than a decision about fields.
@@ -30,12 +30,18 @@ LeafClass = Literal['public', 'sensitive', 'unclassified']
 # (`sources.0`). Concrete paths carry the real key; patterns carry the star.
 _WILDCARD = '*'
 
-# --- the three that must never leave the process ------------------------------------------------
+# --- the six that must never leave the process --------------------------------------------------
 SENSITIVE_PATHS: Tuple[str, ...] = (
     'api.tokens.*.token',        # the bearer tokens themselves
     'telegram.bot_token',        # the bot's identity — anyone holding it can post as the engine
     'telegram.chat_id',          # the one chat the bot serves; a target, not a credential, but
                                  # publishing it invites exactly one kind of nuisance
+    'monitoring.heartbeat_url',  # whoever holds it can report this engine healthy to the outside
+    'mail.mailboxes.*.account',       # the bot's mailbox (#138): a target, like `chat_id`
+    'mail.mailboxes.*.app_password',  # reads that mailbox
+    'outbound_mail.username',         # the account that sends (the briefing)
+    'outbound_mail.password',         # sends as that account
+    'outbound_mail.sender',           # an address — a target, like `chat_id`
 )
 
 # --- everything else, one line per string leaf, classified by hand -------------------------------
@@ -71,6 +77,11 @@ PUBLIC_PATHS: Tuple[str, ...] = (
     'weekly_report.day_of_week',
     'weekly_report.timezone',
     'weekly_report.export_dir',
+    # Signal packages: a folder, a weekday, and the token NAMES whose receipts are rehearsals — a name
+    # is not a credential (the configs route lists token names the same way).
+    'packages.output_dir',
+    'packages.weekday',
+    'packages.dev_consumers.*',
     # The connectivity probe's targets (2026-09-08) — a public DNS name and a literal address the
     # engine dials during an outage. Publishing them is the point: a reader has to know WHICH
     # destination a probe verdict is about before the verdict means anything.
@@ -79,6 +90,9 @@ PUBLIC_PATHS: Tuple[str, ...] = (
     # app: per-report defaults (ISSUE_104) — window strings, one per report
     'reports.source_latency.window',
     'reports.source_quarantine.window',
+    'reports.mail_intake.window',
+    'reports.mail_extract_quality.window',
+    'reports.story_matches.window',
     'reports.breaking.window',
     'reports.breaking_timeline.window',
     'reports.prompt_drift.window',
@@ -95,6 +109,17 @@ PUBLIC_PATHS: Tuple[str, ...] = (
     'pricing.probe.model',
     'pricing.probe.day_of_week',
     'pricing.probe.timezone',
+    # app: the e-mail sources' non-secret settings (#138) — who may send, whose verdict counts, how
+    # mails are extracted. Publishing them is what lets a reader see why a mail was accepted.
+    'mail.mailboxes.*.authserv_id',
+    'mail.mailboxes.*.senders.*',
+    'mail.mailboxes.*.extract.model',
+    'mail.mailboxes.*.extract.prompt_name',
+    'mail.mailboxes.*.extract.mode',
+    # app: outbound mail's non-secret settings (the briefing) — which server, and which mailbox's
+    # credentials sign in; the credentials and addresses themselves are sensitive above.
+    'outbound_mail.host',
+    'outbound_mail.from_mailbox',
     # pipeline: what it is and what it evaluates
     'pipeline_id',
     'outcome_type',
@@ -106,6 +131,10 @@ PUBLIC_PATHS: Tuple[str, ...] = (
     'symbols.*.base',
     'symbols.*.quote',
     'symbols.*.query',
+    'retrieval.aside.anchor',           # query texts, like `symbols.*.query`: what a pipeline
+    'retrieval.aside.counter_anchor',   # retrieves by, never a credential
+    'retrieval.set_section.source_set',
+    'retrieval.set_section.query',
     'prompt.name',
     'prompt.version',
     'llm.model',
@@ -115,6 +144,7 @@ PUBLIC_PATHS: Tuple[str, ...] = (
     'trigger.timeframe',
     # source set: the catalogue itself
     'source_set_id',
+    'scope',
     'detection.cluster_unit',
     'detection.keywords.*',
     'sources.*.source_id',

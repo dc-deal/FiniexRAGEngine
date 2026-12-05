@@ -1,0 +1,354 @@
+"""One briefing run — select, write, render, send — and its census (the operator's briefing, step 2).
+
+A run covers the window from the briefing's previous scheduled slot to now, so Monday's issue holds the weekend
+when Sunday has no slot. It reads:
+
+- the newsletter stories of the window, matched against the fast feeds and the engine's citations
+  (`story_matcher.py`), and chosen by rule (`briefing_selector.py`);
+- every breaking episode that opened in the window, for the check section;
+- the newest week-ahead issue of the last seven days — its dated items, and for each the stories of the window
+  that followed it (a story at or above the match threshold), with the newsletter and the day that reported it.
+  Its preview is printed only in the first issue after it arrived, and in that issue nothing is looked for as a
+  follow-up: the same day's newsletters preview its items, and a preview is not an outcome. Later issues show the
+  day's items and what came of the past ones.
+
+Then one paid call writes the prose, the renderer builds the mail, and the sender delivers it. **An issue always
+goes out**: a story the answer left out is shown with its own headline and facts, an answer over the word limit
+twice is sent in its shorter version, a call that fails twice leaves an issue of headlines and facts, and a window
+without a newsletter story sends what it has with a line saying so — the census notes each of these. The rendered issue
+and its selection (why each story is in it) are kept under `<output_dir>/<briefing_id>/` whether or not it went
+out, and the issue date of the last send is recorded there: a restart inside the slot, or a second run the same day, does not send it twice.
+
+The run never raises into the scheduler on a writing or sending failure — the result says what happened, and a
+census line is logged either way.
+"""
+import json
+import logging
+from dataclasses import asdict, replace
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any, Callable, Iterator, List, Optional, Sequence, Tuple
+from zoneinfo import ZoneInfo
+
+from finiexragengine.configuration.app_config_manager import AppConfigManager
+from finiexragengine.core.digest.briefing_renderer import issue_date, render_issue
+from finiexragengine.core.digest.briefing_selector import (
+    collect_episodes,
+    mark_confirmed,
+    previous_slot,
+    select_sections,
+    short_date,
+)
+from finiexragengine.core.digest.briefing_writer import BriefingWriter, complete_text
+from finiexragengine.core.digest.mail_sender import MailSender, resolve_account
+from finiexragengine.core.digest.story_matcher import (
+    StoryMatcher,
+    envelope_rows,
+    latest_versions,
+    mail_message_id,
+    split_sources,
+)
+from finiexragengine.core.llm.prompt_builder import PromptBuilder
+from finiexragengine.core.llm.provider_factory import build_provider
+from finiexragengine.core.mail.mail_store import MailStore
+from finiexragengine.core.observability.budget_guard import BudgetGuard
+from finiexragengine.core.observability.cost_recorder import CostRecorder
+from finiexragengine.core.observability.stage_timer import StageTimer
+from finiexragengine.core.rag.pgvector_store import PgVectorStore
+from finiexragengine.exceptions.ragengine_errors import BudgetExceededError, ConfigurationError, LLMError
+from finiexragengine.types.config_types.briefing_types import BriefingConfig
+from finiexragengine.types.digest_types import (
+    BriefingIssue,
+    BriefingRunResult,
+    BriefingSelection,
+    FollowUp,
+    WeekAheadItem,
+    WrittenBriefing,
+)
+
+logger = logging.getLogger(__name__)
+
+# How far back the current week-ahead issue is looked for: one a week arrives, so a week covers it.
+_WEEK_AHEAD_LOOKBACK = timedelta(days=7)
+# A story's articles carry the mail's sending time; read a little either side and keep the one mail by its id.
+_SAME_MAIL_SLACK = timedelta(hours=1)
+# The nearest stories of the window looked at per week-ahead item, and how much of each follow-up the writer reads.
+_FOLLOW_UP_TOP_K = 3
+_FOLLOW_UP_CHARS = 200
+# Writing attempts: an answer that runs over the refusal limit or misses an item is written once more.
+_WRITE_ATTEMPTS = 2
+
+EnvelopeReader = Callable[[str, datetime, datetime], Iterator[Tuple[str, Any]]]
+
+
+class BriefingState:
+    """The issue date of the last send, in `<dir>/state.json` — one small file, written whole."""
+
+    def __init__(self, directory: Path) -> None:
+        self._path = directory / 'state.json'
+
+    def last_issue(self) -> Optional[str]:
+        try:
+            return json.loads(self._path.read_text(encoding='utf-8')).get('last_issue')
+        except (OSError, ValueError):
+            return None
+
+    def record(self, issue: str, sent_at: datetime) -> None:
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = self._path.with_suffix('.tmp')
+        temporary.write_text(json.dumps({'last_issue': issue, 'sent_at': sent_at.isoformat()}), encoding='utf-8')
+        temporary.replace(self._path)
+
+
+class BriefingJob:
+    """Composes and sends one briefing's issue."""
+
+    def __init__(self, config: BriefingConfig, *, database_url: str, store: PgVectorStore,
+                 mail_store: MailStore, feed_source_ids: Sequence[str], writer: BriefingWriter,
+                 sender: Optional[MailSender], envelope_reader: EnvelopeReader = envelope_rows) -> None:
+        self._config = config
+        self._database_url = database_url
+        self._store = store
+        self._mail = mail_store
+        self._feeds = list(feed_source_ids)
+        self._writer = writer
+        self._sender = sender
+        self._envelopes = envelope_reader
+        self._directory = Path(config.output_dir) / config.briefing_id
+        self._state = BriefingState(self._directory)
+
+    @property
+    def config(self) -> BriefingConfig:
+        return self._config
+
+    @property
+    def sender(self) -> Optional[MailSender]:
+        return self._sender
+
+    # ── selection ────────────────────────────────────────────────────────────
+
+    def select(self, now: datetime, timer: Optional[StageTimer] = None) -> BriefingSelection:
+        """Everything the issue holds, chosen by rule — no spend."""
+        config = self._config
+        timer = timer or StageTimer()
+        since, until = previous_slot(config, now), now
+        logger.info('[BRIEFING] %s · window %s → %s · matching the newsletter stories', config.briefing_id,
+                    since.isoformat(timespec='minutes'), until.isoformat(timespec='minutes'))
+        matcher = StoryMatcher(self._database_url, self._store, self._mail)
+        matches = timer.time('match', lambda: matcher.match(
+            [config.mail_source], self._feeds, since, until, threshold=config.match_threshold,
+            top_k=config.match_top_k, hours=config.match_hours))
+        # The stories' own embeddings: two tellings of one story are merged when they are alike.
+        embeddings = {item.article.article_id: item.embedding for item in latest_versions(
+            self._store.articles_between([config.mail_source], since, until))}
+        # One grouping for every section: a story is shown once, top before tech.
+        sections = select_sections(matches, config, embeddings)
+        logger.info('[BRIEFING] %s · %d stories matched · reading the episodes', config.briefing_id, len(matches))
+        episodes = timer.time('episodes', lambda: collect_episodes(
+            self._envelopes(self._database_url, since, until), config.pipelines, since, until))
+        mark_confirmed(episodes, matches)
+        unconfirmed = [episode for episode in episodes if not episode.confirmed]
+        selection = BriefingSelection(
+            since=since, until=until, stories=len(matches), top=sections.top, more=sections.more,
+            tech=sections.tech, tech_more=sections.tech_more,
+            episodes=episodes, unconfirmed=unconfirmed[-config.check_episodes:] if config.check_episodes else [],
+            beat_top=sections.beat_top, beat_caught=sections.beat_caught)
+        timer.time('week_ahead', lambda: self._week_ahead(selection))
+        return selection
+
+    def _week_ahead(self, selection: BriefingSelection) -> None:
+        """The newest week-ahead issue's items into the selection, with its newsletter and sending time. While the
+        issue is fresh (it arrived inside the window) no follow-up is looked for: the same day's newsletters preview
+        its items, and a preview is not an outcome. Later, each item gets the window's stories that followed it,
+        each labelled with its newsletter and day."""
+        config = self._config
+        since, until = selection.since, selection.until
+        names = {entry.sender.lower(): entry.name for entry in config.senders}
+        senders = [entry.sender for entry in config.senders if entry.section == 'week_ahead']
+        if not senders or not config.week_ahead_items or not config.mail_source:
+            return
+        newest = self._mail.newest_mail(senders, until - _WEEK_AHEAD_LOOKBACK, until)
+        if newest is None:
+            return
+        source_id, message_id, sent_at, sender = newest
+        selection.week_ahead_source = names.get(sender.lower(), sender)
+        selection.week_ahead_sent = sent_at
+        selection.week_ahead_fresh = since <= sent_at < until
+        stored = self._store.articles_between([source_id], sent_at - _SAME_MAIL_SLACK, sent_at + _SAME_MAIL_SLACK)
+        items = [item for item in latest_versions(stored) if mail_message_id(item.article.url) == message_id]
+        items.sort(key=lambda item: int(item.article.url.rpartition('#')[2] or 0))
+        index = {} if selection.week_ahead_fresh else self._mail.message_index(since, until)
+        for item in items[:config.week_ahead_items]:
+            follow_ups: List[FollowUp] = []
+            if not selection.week_ahead_fresh:
+                hits = self._store.query(item.embedding, _FOLLOW_UP_TOP_K, since=since, until=until,
+                                         only_source_ids=[config.mail_source])
+                for hit in hits:
+                    hit_message = mail_message_id(hit.article.url)
+                    if (1.0 - hit.distance) < config.match_threshold or hit_message == message_id:
+                        continue
+                    hit_sender = index.get(hit_message or '', ('', ''))[0]
+                    text = f'{hit.article.title}: {hit.article.summary[:_FOLLOW_UP_CHARS]}'
+                    if any(existing.text == text for existing in follow_ups):
+                        continue
+                    follow_ups.append(FollowUp(
+                        text=text, source=f'{names.get(hit_sender.lower(), hit_sender or "?")} · '
+                                          f'{short_date(hit.article.published_at, config)}'))
+            selection.week_ahead.append(WeekAheadItem(headline=item.article.title, facts=item.article.summary,
+                                                      follow_ups=follow_ups))
+
+    # ── the run ──────────────────────────────────────────────────────────────
+
+    def run(self, now: datetime, *, send: bool, force: bool = False, record: bool = True,
+            recipients: Optional[Sequence[str]] = None) -> BriefingRunResult:
+        """Compose the issue for `now`; send it when `send`. `record` keeps the issue date so the same issue is
+        not sent twice (a test send to another address passes False); `force` sends regardless."""
+        config = self._config
+        local = now.astimezone(ZoneInfo(config.timezone))
+        result = BriefingRunResult(briefing_id=config.briefing_id, slot=local.date().isoformat())
+        if send and record and not force and self._state.last_issue() == result.slot:
+            result.skipped = f'issue {result.slot} already sent'
+            return self._logged(result)
+
+        timer = StageTimer()
+        selection = self.select(now, timer)
+        logger.info('[BRIEFING] %s · %d top · %d tech · week ahead %d · writing', config.briefing_id,
+                    len(selection.top), len(selection.tech), len(selection.week_ahead))
+        result = replace(result, stories=selection.stories, top=len(selection.top), more=len(selection.more),
+                         tech=len(selection.tech), tech_more=len(selection.tech_more),
+                         week_ahead=len(selection.week_ahead), week_ahead_fresh=selection.week_ahead_fresh,
+                         episodes=len(selection.episodes), unconfirmed=len(selection.unconfirmed),
+                         beat_top=selection.beat_top, beat_caught=selection.beat_caught)
+        if not (selection.top or selection.tech or selection.week_ahead or selection.episodes):
+            result.skipped = 'nothing in the window'
+            return self._logged(result, timer)
+
+        # Up to two answers; the last one within the word limit wins, else the shorter one goes out.
+        attempts: List[Tuple[BriefingIssue, int]] = []
+        usd = 0.0
+        if selection.top:
+            prompt_date = f'{issue_date(config, now)} {local.year} ({local:%Y-%m-%d})'
+            for _attempt in range(_WRITE_ATTEMPTS):
+                try:
+                    written: WrittenBriefing = timer.time('write',
+                                                          lambda: self._writer.write(selection, prompt_date))
+                except (LLMError, BudgetExceededError) as exc:
+                    usd += getattr(exc, 'usd', None) or 0.0      # a refused answer is paid for too
+                    result.notes.append(f'writing failed: {type(exc).__name__}: {exc}')
+                    continue
+                usd += written.usd or 0.0
+                text, fallbacks = complete_text(selection, written.answer, config)
+                attempts.append((render_issue(selection, text, config, now), fallbacks))
+                if attempts[-1][0].words <= config.refuse_over_words:
+                    break
+        else:
+            # No newsletter story: the mail intake may be stuck. No call is made; the issue says so.
+            result.notes.append('no newsletter story in the window')
+        result.usd = round(usd, 6)
+        if attempts:
+            within = [attempt for attempt in attempts if attempt[0].words <= config.refuse_over_words]
+            issue, result.fallbacks = within[-1] if within else min(attempts, key=lambda attempt: attempt[0].words)
+            if not within:
+                result.notes.append(f'sent over the word limit: {issue.words} words (limit {config.refuse_over_words})')
+        else:
+            text, result.fallbacks = complete_text(selection, None, config)
+            issue = render_issue(selection, text, config, now)
+        result.words = issue.words
+        result.preview = str(self._keep(issue, selection, local))
+        if not send:
+            return self._logged(result, timer)
+
+        to = list(recipients) if recipients else list(config.recipients)
+        if self._sender is None:
+            result.error = 'outbound mail is not configured on this machine'
+        elif not to:
+            result.error = 'no recipients'
+        else:
+            logger.info('[BRIEFING] %s · sending to %d recipient(s)', config.briefing_id, len(to))
+            sent = timer.time('send', lambda: self._sender.send(to, issue.subject, issue.text, issue.html))
+            result.sent, result.refused, result.error = sent.accepted, sent.refused, sent.error
+            if sent.ok and record:
+                self._state.record(result.slot, now)
+        return self._logged(result, timer)
+
+    def _keep(self, issue: BriefingIssue, selection: BriefingSelection, local: datetime) -> Path:
+        """The rendered issue as a file — the record of what went out, and the preview of what would — and beside
+        it the selection it was written from: every story with its source, tag and link, the episodes, the
+        week-ahead items with their follow-ups. What a reader asks about an issue later is answered from there."""
+        self._directory.mkdir(parents=True, exist_ok=True)
+        path = self._directory / f'issue_{local:%Y-%m-%d_%H%M}.html'
+        path.write_text(issue.html, encoding='utf-8')
+        path.with_suffix('.json').write_text(
+            json.dumps(asdict(selection), indent=1, ensure_ascii=False, default=str), encoding='utf-8')
+        return path
+
+    def _logged(self, result: BriefingRunResult, timer: Optional[StageTimer] = None) -> BriefingRunResult:
+        if timer is not None:
+            result.timings_ms = {timing.stage: round(timing.duration_ms) for timing in timer.timings}
+        line = format_census(result)
+        if result.error or result.notes or result.fallbacks:
+            logger.warning('[BRIEFING] %s', line)
+        else:
+            logger.info('[BRIEFING] %s', line)
+        return result
+
+
+def format_census(result: BriefingRunResult) -> str:
+    """One line, rendered whether or not anything went out:
+    `daily 2026-12-01 · 38 stories · 5 top (4 on beat, 2 flagged) · 5 more · 2 tech · week ahead 9 (fresh) · 6 episodes,
+    3 unconfirmed · 372 words · $0.0121 · match 41.2s · episodes 3.0s · week_ahead 0.4s · write 21.5s · sent 1`"""
+    head = f'{result.briefing_id} {result.slot}'
+    if result.skipped and not result.stories:
+        return f'{head} · skipped: {result.skipped}'
+    parts = [head, f'{result.stories} stories',
+             f'{result.top} top ({result.beat_top} on beat, {result.beat_caught} flagged)', f'{result.more} more',
+             f'{result.tech} tech' + (f' (+{result.tech_more} small)' if result.tech_more else ''),
+             f'week ahead {result.week_ahead}' + (' (fresh)' if result.week_ahead_fresh else ''),
+             f'{result.episodes} episodes, {result.unconfirmed} unconfirmed']
+    if result.words:
+        parts.append(f'{result.words} words')
+    if result.usd is not None:
+        parts.append(f'${result.usd:.4f}')
+    if result.fallbacks:
+        parts.append(f'{result.fallbacks} filled from their own headline')
+    parts += [f'note: {note}' for note in result.notes]
+    parts += [f'{stage} {ms / 1000:.1f}s' for stage, ms in result.timings_ms.items()]
+    if result.skipped:
+        parts.append(f'skipped: {result.skipped}')
+    elif result.error:
+        parts.append(f'NOT SENT: {result.error}')
+    elif result.sent:
+        parts.append(f'sent {result.sent}' + (f', refused {len(result.refused)}' if result.refused else ''))
+    else:
+        parts.append('preview only')
+    return ' · '.join(parts)
+
+
+def build_briefing_job(manager: AppConfigManager, database_url: str, briefing_id: str, *,
+                       budget_guard: Optional[BudgetGuard] = None) -> BriefingJob:
+    """Assemble one briefing from the configuration — the same for the scheduler and the CLI, so both use one
+    model check, one provider and one instruction. A missing template or a model outside the allowlist fails
+    here, at assembly, not on the morning of an issue."""
+    config = manager.get_config()
+    briefing = manager.build_briefing_registry().get(briefing_id)
+    allowed = config.llm.allowed_models
+    if allowed and briefing.model not in allowed:
+        raise ConfigurationError(f"briefing '{briefing_id}': model '{briefing.model}' is not in "
+                                 f'llm.allowed_models {allowed}')
+    mail_ids, feed_ids = split_sources(manager.build_source_set_registry().list_sets())
+    if briefing.mail_source not in mail_ids:
+        raise ConfigurationError(f"briefing '{briefing_id}': mail_source '{briefing.mail_source}' is not an "
+                                 f'enabled e-mail source (enabled: {mail_ids})')
+    try:
+        account = resolve_account(config.outbound_mail, config.mail.mailboxes)
+    except ValueError as exc:
+        raise ConfigurationError(f'outbound_mail: {exc}') from exc
+    provider = build_provider(config.llm, briefing.model, cost_recorder=CostRecorder(database_url, config.pricing),
+                              section='briefing', pipeline_id=briefing_id, budget_guard=budget_guard)
+    writer = BriefingWriter(provider, PromptBuilder(manager.get_prompt_dirs()), briefing,
+                            config.pricing.models.get(briefing.model))
+    store = PgVectorStore(config.vector_store, database_url, dimensions=config.embedding.dimensions,
+                          embedding_model=config.embedding.model)
+    return BriefingJob(briefing, database_url=database_url, store=store, mail_store=MailStore(database_url),
+                       feed_source_ids=feed_ids, writer=writer,
+                       sender=MailSender(account) if account is not None else None)

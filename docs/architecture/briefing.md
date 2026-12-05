@@ -1,0 +1,187 @@
+# The briefing — a short e-mail issue from curated newsletters, with the engine's own check beside it
+
+A briefing is a short e-mail issue, sent on a schedule. Its stories are curated newsletter stories (#138), and
+each story is matched to the feeds and to the engine's reactions by the story matcher
+(`story_matching.md`). So the issue does two jobs at once: it is a reading list, and it is a check on the engine.
+For each top story it says whether the engine flagged it, and it lists the engine's alarms that no newsletter
+carried.
+
+```
+the window: previous scheduled slot → now (the briefing's own time zone)
+  ├─ newsletter stories of the window ── story matcher ──► matched feed articles · the engine's first reaction
+  │     └─ by rule: the tellings of one story merged · ranked (coverage + sender priority) · top stories, the
+  │        next ones as one-line stories · tech stories the same way, the next ones in small print
+  ├─ breaking episodes that opened in the window ── confirmed when a matched article was cited inside one
+  ├─ the newest week-ahead issue (≤ 7 days) ── its dated items · the window's stories that followed each
+  └─ one structured call writes the prose ──► renderer (HTML + text) ──► SMTP ──► the recipients
+```
+
+## Selection is by rule; the model only writes
+
+What an issue holds is chosen without a model (`core/digest/briefing_selector.py`):
+
+- **One story, several tellings.** Two newsletter stories are one story when they share a matched feed
+  article, or when their own embeddings are alike at the match threshold. The second test matters for a
+  telling that no feed carried, because it shares no article with anything; the first test issue printed one
+  inflation story twice for exactly that reason. The tellings are merged, not dropped:
+  - the merged story is told in the words of the highest-priority newsletter;
+  - it is carried by the feed articles of all tellings;
+  - it is dated from the first newsletter that had it;
+  - its reaction is the engine's first reaction to any telling;
+  - it is on the engine's beat when any telling is.
+- **Top stories** are ranked by how many feed articles carried the story (at or above the match threshold),
+  plus the priority of the newsletter that sent it, with the earlier mail first on a tie. The coverage counts
+  the matcher's `match_top_k` nearest articles, so it saturates there and a sender's priority weighs as much as
+  that many articles. The stories ranked right below the top ones (`more_stories`) follow as one line each, with
+  the same source line, tag and link.
+- **The engine's tag** on a top story comes from the matcher's first reaction:
+  - *flagged*: cited inside a breaking episode, dated by the row that cited the story's article — when the
+    engine reacted to this story — with the episode's opening time beside it when the episode had been open for
+    more than an hour (a long episode once made a story read "59 h before the newsletter");
+  - *cited*: cited outside an episode;
+  - *not flagged*: nothing, but the story is on the engine's beat;
+  - **no tag**: nothing, and the story is not the engine's business.
+
+  Each state has a colour, a dot before the source line and the tag in the same colour: green for an episode,
+  amber for a citation, red for not flagged on the beat, grey for not the engine's business. The source line
+  also gives the time the (first) newsletter carrying the story arrived. A legend sits in the check section.
+
+  A story is on the beat when its newsletter is declared so, or when its extract topic is one of the briefing's
+  `engine_topics`. An off-beat story carries no tag at all. A label for "not its business" turned out to read
+  as noise in the first issues.
+- **A link** goes to the closest matched feed article that is a web address and whose source is not listed in
+  `unlinked_sources` (paywalled sources). Such a source is neither linked nor named. The link names the site it
+  leads to ("also at example.com"), never the newsletter, because the newsletter's own article may be behind a
+  paywall.
+- **Tech stories** come from the newsletters of section `tech`, ranked the same way (`tech_stories`), and the
+  next ones (`tech_more_stories`, off by default) follow in small print, one line each with source and link.
+  The top and tech newsletters' stories are grouped together, so a story a top newsletter carried and the issue
+  shows up top is never shown again under tech. A section that loses a story that way comes out shorter; the
+  counts are maxima, never padded.
+  The tech feeds only supply links and coverage: a story in the issue is one a newsletter's editors chose.
+- **The check section** counts how many top stories on the beat the engine flagged, and how many episodes
+  opened in the window. Its real job is the other direction: the engine's alarms that no newsletter carried,
+  which appear nowhere else in the issue. When every episode was carried, it says so in one line, so that an
+  empty list does not read like a missing section. It lists the latest unconfirmed episodes with their numbers: signal, sentiment,
+  urgency, evidence count, and the article that set each one off.
+
+The writing call (`core/digest/briefing_writer.py`) receives the chosen stories' extracted facts as data:
+no links, no tags and no engine numbers. It returns a title and a short text for each item, in the same
+order. Everything the engine measured is added afterwards by the renderer (`core/digest/briefing_renderer.py`),
+so no measured figure passes through a model that could round it.
+
+The call goes through the provider seam like every paid call:
+
+- the budget guard;
+- the retry loop;
+- one `cost_log` row per attempt under section `briefing`;
+- a versioned instruction (`prompts/briefing/briefing_vN.md`, or a deployment's own family in the private
+  layer) whose hash is resolved at assembly.
+
+## The week ahead
+
+A sender in section `week_ahead` publishes dated items for the coming days. The briefing reads the newest such
+issue of the last seven days, and its sections name that issue ("from <newsletter> of <date>"):
+
+- **its preview** is written only in the first issue after it arrived;
+- **an item dated on the issue's day** reappears under *Today*;
+- **an item that a story of the window followed** reappears under *What came of it*. A story follows an item
+  when its similarity to the item is at or above the match threshold. Each line carries the item's date, the
+  item, what came of it, and the follow-up's newsletter and day: `Tue 1/12 · Border crossings close → closed
+  for six months (Wire, Wed 2/12)`. The model writes the result from the follow-ups only, and copies their
+  source label.
+
+  Nothing is looked for as a follow-up while the week-ahead issue is fresh, that is, in the issue whose window
+  holds it. The same day's newsletters preview its items, and a preview is not an outcome; the first test issue
+  printed exactly that. Later, the instruction takes an outcome only for an item whose date lies before the
+  issue date, and only when the follow-up reports what happened.
+
+## The run
+
+`core/digest/briefing_job.py` runs one issue:
+
+1. select;
+2. write;
+3. render;
+4. keep the rendered HTML under `<output_dir>/<briefing_id>/`, whether it is sent or not, with the selection
+   beside it as JSON: every story with its source, tag and link, the episodes, the week-ahead items with their
+   follow-ups. A question about an issue later is answered from there;
+5. send.
+
+- **Once a day.** The issue date of the last send is recorded beside the issues. A restart inside the slot, or
+  a second run the same day, does not send again. A send with `--force` does.
+- **An issue always goes out.** The answer is paired with the selection by the index each story carries, never
+  by position, so a story the model left out loses only its own text: it is shown with its own headline and the
+  first sentence of its facts. The first test week lost a whole issue to an answer with four top texts for five
+  stories. A call that fails twice (no answer, a timeout, an answer outside the schema) leaves an issue made of
+  headlines and facts, with a line saying the writing call did not answer. A window without a newsletter story
+  makes no call and sends what it has (tech, week ahead, the check section) with a line saying the mail intake
+  may be stuck. Only a window with nothing at all is skipped.
+- **A word budget.** The instruction asks for `max_words`, and the model counts loosely. An issue whose prose
+  runs past `refuse_over_words` is written once more; if the second answer is still too long, the shorter of the
+  two goes out and the census notes it. Source lines, tags and links are not counted.
+- **Every cost counted.** A refused answer is paid for all the same; its cost is in the census and in
+  `cost_log`.
+
+Every run logs one census line, whether or not anything went out, after a stage line each for matching,
+writing and sending:
+
+```
+[BRIEFING] daily 2026-12-01 · 38 stories · 5 top (4 on beat, 2 flagged) · 5 more · 2 tech · week ahead 9 ·
+6 episodes, 3 unconfirmed · 412 words · $0.0121 · match 41.2s · episodes 3.0s · week_ahead 0.4s · write 21.5s ·
+sent 1
+```
+
+## Schedule and process
+
+Each enabled briefing is a cron job in the engine's one scheduler (`core/alerts/weekly_scheduler.py`). It runs
+on its own weekdays, hour and minute, in its own time zone, so an issue at 06:00 stays at 06:00 across daylight
+saving. The job does not depend on Telegram.
+
+It runs only in the process that runs the workers. That process holds the journal's run lock, so a second,
+API-only process on the same journal never sends the same issue again. A briefing that does not assemble is
+logged and left out, and it never stops the engine. It fails to assemble when:
+
+- there is no outbound account;
+- there are no recipients;
+- the template is missing;
+- its model is outside `llm.allowed_models`.
+
+A missed slot is not caught up. An engine that is down at the slot's time, and stays down for more than an
+hour, skips that issue. The next issue's window starts at the previous slot, so it covers only its own period.
+
+## Configuration
+
+One file per briefing, `briefings/<id>.json`, through the three layers (`docs/development/user_configs_overrides.md`):
+
+| Layer | Holds |
+|---|---|
+| `configs/briefings/` | the public template `example.json`, disabled |
+| the private layer | a deployment's own briefing: its newsletters and their sections and priorities, the labels in its language, its instruction family, its threshold |
+| `user_configs/briefings/<id>.json` | the machine's switch (`enabled`) and its `recipients` |
+
+Every fixed word the issue prints is a label, so an issue reads in the deployment's language. A label that
+is not named keeps its English default. `match_threshold` is declared. It is best calibrated by a judged
+sample on the deployment's own corpus, as `story_matching.md` describes. The week-ahead follow-up uses the
+same value, and for mail-to-mail similarity that value is uncalibrated.
+
+Delivery uses `outbound_mail` in `app_config.json` (`core/digest/mail_sender.py`): STARTTLS on the submission
+port, credentials from the machine's overlay, or `from_mailbox` to sign in with one mail source's account.
+
+## Running it by hand
+
+```
+python -m finiexragengine.cli.briefing_cli --briefing <id>                       # preview: render to a file
+python -m finiexragengine.cli.briefing_cli --briefing <id> --send                # to its recipients, once a day
+python -m finiexragengine.cli.briefing_cli --briefing <id> --send --to <address> # a test send, not recorded
+```
+
+Every run spends one writing call, or two when the first answer runs long. The CLI prints the census, the
+issue's file and the spend.
+
+## What it does not do
+
+- It changes no pipeline's evidence. It reads articles, mails and envelopes, never prices, and no pipeline
+  configuration, so no fingerprint moves.
+- It sends no images. Articles carry no image field.
+- The follow-up threshold for week-ahead items is not separately calibrated.

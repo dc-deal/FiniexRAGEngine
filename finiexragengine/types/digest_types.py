@@ -1,0 +1,285 @@
+"""Story matching — a curated newsletter story, the corpus articles that carried it, and what the engine
+did with them (the operator's briefing, step 1).
+
+A newsletter story is late but confirmed: an editor chose it. Matched against the fast feeds it answers three
+questions the engine cannot answer about itself — when a story first reached the corpus, whether a pipeline
+cited it, and whether that citation came inside a breaking episode. These are the shapes that answer
+travels in; the matcher (`core/digest/story_matcher.py`) fills them and the `story_matches` report renders
+them.
+"""
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Dict, List, Optional
+
+from pydantic import BaseModel, ConfigDict
+
+
+@dataclass(frozen=True)
+class AppCatch:
+    """One envelope row that cited a matched article: which stream, which symbol, when, how loud.
+
+    Args:
+        pipeline_id: The stream that cited the article.
+        symbol: The row's symbol.
+        at: The envelope's timestamp — when the citation was published.
+        urgency: The row's urgency (None on rows from before the field existed).
+        is_breaking: The row's own breaking flag.
+        episode_id: The breaking episode the row belongs to, if any.
+        episode_start: That episode's opening time, from the row or parsed from the id.
+    """
+    pipeline_id: str
+    symbol: str
+    at: datetime
+    urgency: Optional[float] = None
+    is_breaking: bool = False
+    episode_id: Optional[str] = None
+    episode_start: Optional[datetime] = None
+
+
+@dataclass
+class StoryNeighbour:
+    """A corpus article close to a story, within the story's time window, from the fast feeds.
+
+    `similarity` is 1 − cosine distance between the two stored embeddings. `catches` are the envelope rows
+    that cited this article, oldest first.
+    """
+    article_id: str
+    source_id: str
+    title: str
+    url: str
+    published_at: datetime
+    similarity: float
+    catches: List[AppCatch] = field(default_factory=list)
+
+
+@dataclass
+class StoryMatch:
+    """One newsletter story with its candidates and what they say.
+
+    `candidates` are the nearest articles regardless of the threshold — what a judge looks at. `matched` are
+    those at or above it. `first_seen` is the earliest matched article's publication time and `lead_hours`
+    how many hours it came before the newsletter (positive = the feeds were earlier). `app` is the engine's
+    first reaction among the matched articles: a row inside a breaking episode first, else the earliest
+    citation, else None.
+    """
+    article_id: str
+    sender: str
+    subject: str
+    headline: str
+    sent_at: datetime
+    candidates: List[StoryNeighbour] = field(default_factory=list)
+    matched: List[StoryNeighbour] = field(default_factory=list)
+    first_seen: Optional[datetime] = None
+    lead_hours: Optional[float] = None
+    app: Optional[AppCatch] = None
+    facts: str = ''                              # the story's facts as extracted
+    topic: str = ''                              # the extract's topic (closed list)
+
+
+@dataclass
+class StoryMatchReport:
+    """The `story_matches` report: every newsletter story of a window, matched against the fast feeds."""
+    since_label: str
+    since: Optional[datetime] = None
+    until: Optional[datetime] = None
+    threshold: float = 0.0
+    top_k: int = 0
+    hours: int = 0
+    mail_sources: List[str] = field(default_factory=list)
+    feed_sources: int = 0
+    envelopes_read: int = 0
+    stories: List[StoryMatch] = field(default_factory=list)
+    # Per sender: stories, matched, with an app reaction, median lead in hours.
+    senders: List[Dict[str, object]] = field(default_factory=list)
+    # True when migration 020 has not run on this database — an honest empty answer, not a crash.
+    tables_missing: bool = False
+
+
+@dataclass
+class BriefingEpisode:
+    """A breaking episode that opened in a briefing's window, with what set it off and how loud it was."""
+    episode_id: str
+    pipeline_id: str
+    symbol: str
+    started_at: datetime
+    signal: Optional[str] = None
+    sentiment: Optional[float] = None
+    urgency: Optional[float] = None
+    sources: int = 0
+    trigger_title: str = ''
+    trigger_url: str = ''
+    confirmed: bool = False          # a matched article of a newsletter story was cited inside it
+
+
+@dataclass
+class BriefingItem:
+    """One story as the issue shows it: its text for the writer, its source, the engine's tag and a link."""
+    headline: str
+    facts: str
+    source_name: str
+    tag: str = ''                    # empty off the engine's beat
+    link: Optional[str] = None
+    link_site: str = ''
+    # The engine's reaction as a state, for the issue's colour: 'episode' (cited inside an episode), 'cited',
+    # 'missed' (on its beat, no reaction) or 'off' (not its beat, no reaction).
+    state: str = 'off'
+    sent_at: Optional[datetime] = None   # when the (first) newsletter carrying it arrived
+
+
+@dataclass
+class FollowUp:
+    """A story of the window that followed a week-ahead item: its text, and who said it when."""
+    text: str
+    source: str                      # '<newsletter> · <short date>', for the outcome line's attribution
+
+
+@dataclass
+class WeekAheadItem:
+    """One dated item of the newest week-ahead newsletter, and the stories of the window that followed it."""
+    headline: str
+    facts: str
+    follow_ups: List[FollowUp] = field(default_factory=list)
+
+
+@dataclass
+class BriefingSections:
+    """The story sections of an issue, cut from one ranking per section with every story in exactly one of them:
+    a story some top newsletter carried and the issue shows up top is never shown again among the tech stories."""
+    top: List[BriefingItem] = field(default_factory=list)
+    more: List[BriefingItem] = field(default_factory=list)
+    tech: List[BriefingItem] = field(default_factory=list)
+    tech_more: List[BriefingItem] = field(default_factory=list)
+    beat_top: int = 0
+    beat_caught: int = 0
+
+
+@dataclass
+class BriefingSelection:
+    """Everything an issue holds before it is written — chosen by rule, no model involved."""
+    since: datetime
+    until: datetime
+    stories: int = 0
+    top: List[BriefingItem] = field(default_factory=list)
+    more: List[BriefingItem] = field(default_factory=list)      # the next ones down the ranking
+    tech: List[BriefingItem] = field(default_factory=list)
+    tech_more: List[BriefingItem] = field(default_factory=list)  # the next tech ones, small print
+    week_ahead: List[WeekAheadItem] = field(default_factory=list)
+    week_ahead_fresh: bool = False
+    week_ahead_source: str = ''      # the week-ahead newsletter's name
+    week_ahead_sent: Optional[datetime] = None
+    episodes: List[BriefingEpisode] = field(default_factory=list)
+    unconfirmed: List[BriefingEpisode] = field(default_factory=list)
+    beat_top: int = 0
+    beat_caught: int = 0
+
+
+class WrittenItem(BaseModel):
+    # `forbid` puts `additionalProperties: false` into the schema — strict structured output requires it.
+    model_config = ConfigDict(extra='forbid')
+
+    title: str
+    text: str
+
+
+class IndexedItem(BaseModel):
+    """A written item in the model's answer, carrying the index its story has in the data — the pairing is by
+    that index, never by position, so a short answer loses one item instead of shifting every text."""
+    model_config = ConfigDict(extra='forbid')
+
+    index: int
+    title: str
+    text: str
+
+
+class IndexedLine(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+    index: int
+    line: str
+
+
+class WrittenOutcome(BaseModel):
+    """What came of one week-ahead item: its date as the item gives it, the item, the result, and the follow-up's
+    source label copied from the data — so a reader can trace every line to the issue and the report behind it."""
+    model_config = ConfigDict(extra='forbid')
+
+    date: str
+    item: str
+    result: str
+    source: str
+
+
+class BriefingText(BaseModel):
+    """The writing call's answer: the prose of one issue, item for item in the selection's order."""
+    model_config = ConfigDict(extra='forbid')
+
+    intro: str
+    top: List[WrittenItem]
+    more: List[str]
+    tech: List[WrittenItem]
+    tech_more: List[str]
+    week_ahead: List[str]
+    today: List[str]
+    outcomes: List[WrittenOutcome]
+
+
+class BriefingAnswer(BaseModel):
+    """The writing call's answer as the model returns it: every story item with its index. `complete_text` turns
+    it into the `BriefingText` the renderer reads — aligned to the selection, a missing item filled from its own
+    headline and facts."""
+    model_config = ConfigDict(extra='forbid')
+
+    intro: str
+    top: List[IndexedItem]
+    more: List[IndexedLine]
+    tech: List[IndexedItem]
+    tech_more: List[IndexedLine]
+    week_ahead: List[str]
+    today: List[str]
+    outcomes: List[WrittenOutcome]
+
+
+@dataclass(frozen=True)
+class WrittenBriefing:
+    """One writing call: its validated answer and what it cost."""
+    answer: BriefingAnswer
+    prompt_tokens: int
+    completion_tokens: int
+    usd: Optional[float]
+    served_model: str = ''
+
+
+@dataclass
+class BriefingIssue:
+    subject: str
+    html: str
+    text: str
+    words: int
+
+
+@dataclass
+class BriefingRunResult:
+    """One run's census — rendered whether or not anything went out."""
+    briefing_id: str
+    slot: str
+    stories: int = 0
+    top: int = 0
+    more: int = 0
+    tech: int = 0
+    tech_more: int = 0
+    week_ahead: int = 0
+    week_ahead_fresh: bool = False
+    episodes: int = 0
+    unconfirmed: int = 0
+    beat_top: int = 0                # top stories on the engine's beat
+    beat_caught: int = 0             # of those, the ones the engine cited
+    words: int = 0                   # the prose the model wrote
+    usd: Optional[float] = None
+    sent: int = 0
+    refused: List[str] = field(default_factory=list)
+    error: Optional[str] = None
+    skipped: Optional[str] = None
+    fallbacks: int = 0               # items shown with their own headline and facts: the answer had no text for them
+    notes: List[str] = field(default_factory=list)   # what went wrong on the way, though the issue went out
+    preview: Optional[str] = None    # the rendered issue on disk
+    timings_ms: Dict[str, int] = field(default_factory=dict)

@@ -3,11 +3,11 @@ from datetime import datetime
 from typing import Any, List, Optional, Sequence, Set
 
 import psycopg
-from pgvector.psycopg import register_vector
 
 from finiexragengine.core.rag.abstract_vector_store import AbstractVectorStore
+from finiexragengine.core.rag.pgvector_types import ensure_pgvector_types
 from finiexragengine.exceptions.ragengine_errors import VectorStoreError
-from finiexragengine.types.article_types import Article, NeighbourCount, ScoredArticle
+from finiexragengine.types.article_types import Article, EmbeddedArticle, NeighbourCount, ScoredArticle
 from finiexragengine.types.config_types.app_config_types import VectorStoreConfig
 
 # The corpus table, owned by migration 001 (ISSUE_14) — not a config value: a config key here
@@ -56,10 +56,11 @@ class PgVectorStore(AbstractVectorStore):
             raise VectorStoreError(f'cannot connect to the vector store: {exc}') from exc
 
     def _connect(self) -> psycopg.Connection:
-        # register_vector needs the `vector` type to already exist — guaranteed by migration
-        # 001, which the boot check (ISSUE_14) verifies has run before anything constructs this.
+        # The `vector` type must already exist — guaranteed by migration 001, which the boot
+        # check (ISSUE_14) verifies has run before anything constructs this. Registered once
+        # per process, not per connection: per connection it kept ~21 KB forever each time.
         conn = self._raw_connect()
-        register_vector(conn)
+        ensure_pgvector_types(conn)
         return conn
 
     def _verify_corpus_stamp(self) -> None:
@@ -240,8 +241,35 @@ class PgVectorStore(AbstractVectorStore):
         except psycopg.Error as exc:
             raise VectorStoreError(f'flag_candidates update failed: {exc}') from exc
 
+    def articles_between(self, source_ids: Sequence[str], since: datetime,
+                         until: datetime) -> List[EmbeddedArticle]:
+        """Every article of the given sources published in `[since, until)`, oldest first, with its embedding.
+
+        The story matcher's starting read (the operator's briefing): a newsletter story is already an article
+        with its own embedding, so its neighbours are found with that vector — nothing is embedded again and
+        nothing is spent. An empty source list reads nothing rather than everything.
+        """
+        if not source_ids:
+            return []
+        columns = ', '.join(self._COLUMNS)
+        try:
+            with self._connect() as conn, conn.cursor() as cur:
+                cur.execute(f'SELECT {columns}, embedding FROM {_TABLE} '
+                            'WHERE source_id = ANY(%s) AND published_at >= %s AND published_at < %s '
+                            'ORDER BY published_at, article_id',
+                            (list(source_ids), since, until))
+                rows = cur.fetchall()
+        except psycopg.Error as exc:
+            raise VectorStoreError(f'article read failed: {exc}') from exc
+        n = len(self._COLUMNS)
+        return [EmbeddedArticle(article=Article(*row[:n]), embedding=_to_float_list(row[n]))
+                for row in rows]
+
     def query(self, vector: List[float], top_k: int, since: datetime,
-              min_importance: Optional[int] = None) -> List[ScoredArticle]:
+              min_importance: Optional[int] = None,
+              until: Optional[datetime] = None,
+              exclude_source_ids: Optional[Sequence[str]] = None,
+              only_source_ids: Optional[Sequence[str]] = None) -> List[ScoredArticle]:
         table = _TABLE
         columns = ', '.join(self._COLUMNS)
         # <=> is pgvector's cosine-distance operator (0.0 = identical direction).
@@ -253,9 +281,24 @@ class PgVectorStore(AbstractVectorStore):
                f'embedding <=> %s::vector AS distance '
                f'FROM {table} WHERE published_at >= %s')
         params: list = [vector, since]
+        if until is not None:
+            # Half-open window [since, until): the background section's upper edge is the recent
+            # window's lower edge, so an article exactly on the boundary belongs to recent only.
+            sql += ' AND published_at < %s'
+            params.append(until)
         if min_importance is not None:
             sql += ' AND importance >= %s'
             params.append(min_importance)
+        if exclude_source_ids:
+            # A declared-scope set's articles stay with the pipelines on that set: filtered in the
+            # scan itself, so an excluded article can never take a candidate slot and leave a gap.
+            sql += ' AND NOT (source_id = ANY(%s))'
+            params.append(list(exclude_source_ids))
+        if only_source_ids is not None:
+            # The set section asks its own feeds alone: filtered in the scan, so the LIMIT counts
+            # only their articles and a nearer article from elsewhere cannot crowd one out.
+            sql += ' AND source_id = ANY(%s)'
+            params.append(list(only_source_ids))
         sql += ' ORDER BY distance LIMIT %s'
         params.append(top_k)
         try:

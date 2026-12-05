@@ -12,6 +12,7 @@ from finiexragengine.exceptions.ragengine_errors import (
     LLMTimeoutError,
 )
 from finiexragengine.types.config_types.app_config_types import LlmConfig
+from finiexragengine.types.outcome_types import SentimentLlmOutput
 
 
 class _Message:
@@ -58,11 +59,13 @@ class _Client:
 class _RecRecorder:
     def __init__(self):
         self.calls = []
+        self.attempts = []
 
     def record(self, section, model, prompt_tokens, completion_tokens=0, pipeline_id=None,
-               duration_ms=None, model_snapshot=None):
+               duration_ms=None, model_snapshot=None, attempt=None, outcome='ok'):
         self.calls.append((section, model, prompt_tokens, completion_tokens, pipeline_id,
                            duration_ms, model_snapshot))
+        self.attempts.append((attempt, outcome))
         return 0.0
 
 
@@ -157,7 +160,8 @@ def test_bad_json_raises_parse_error():
         _provider(_Completions(content='not json')).complete_structured('p', {})
 
 
-def test_timeout_maps_to_llm_timeout_error():
+def test_timeout_maps_to_llm_timeout_error(monkeypatch):
+    monkeypatch.setattr('time.sleep', lambda seconds: None)
     exc = APITimeoutError(request=httpx.Request('POST', 'https://api.openai.com/v1/chat'))
     with pytest.raises(LLMTimeoutError):
         _provider(_Completions(exc=exc)).complete_structured('p', {})
@@ -166,3 +170,116 @@ def test_timeout_maps_to_llm_timeout_error():
 def test_backend_error_maps_to_llm_api_error():
     with pytest.raises(LLMApiError):
         _provider(_Completions(exc=OpenAIError('boom'))).complete_structured('p', {})
+
+
+# --- strict structured output, by model profile ------------------------------------------
+
+def _sent_format(model: str) -> dict:
+    completions = _Completions(content='{}')
+    OpenAIProvider(LlmConfig(), model, client=_Client(completions)).complete_structured(
+        'p', SentimentLlmOutput.model_json_schema())
+    return completions.kwargs['response_format']['json_schema']
+
+
+def test_the_reasoning_family_is_called_with_strict_output():
+    # The 2026-10-11 dev pass: gpt-5-mini returned `urgingency` for `urgency` with the schema as a
+    # hint, so both rows degraded. Strict decoding cannot produce a key the schema does not name.
+    sent = _sent_format('gpt-5-mini')
+    assert sent['strict'] is True
+    schema = sent['schema']
+    assert set(schema['required']) == set(schema['properties'])   # every field listed …
+    assert 'breaking_reason' in schema['required']
+    assert 'default' not in schema['properties']['breaking_reason']
+    assert {'type': 'null'} in schema['properties']['breaking_reason']['anyOf']  # … still nullable
+    assert schema['properties']['urgency']['maximum'] == 1.0       # ranges kept
+
+
+def test_the_live_series_family_is_called_exactly_as_before():
+    # gpt-4o-mini produces the public series: the schema goes out untouched and non-strict.
+    sent = _sent_format('gpt-4o-mini')
+    assert sent['strict'] is False
+    assert sent['schema'] == SentimentLlmOutput.model_json_schema()
+
+
+def test_a_fine_tune_is_called_like_its_base_model():
+    # `ft:gpt-5-…` used to get `temperature` (a hard 400), because the prefix check saw `ft:`.
+    completions = _Completions(content='{}')
+    OpenAIProvider(LlmConfig(), 'ft:gpt-5-mini:org:custom:abc',
+                   client=_Client(completions)).complete_structured('p', {'type': 'object'})
+    assert 'temperature' not in completions.kwargs
+    assert completions.kwargs['response_format']['json_schema']['strict'] is True
+
+
+def test_the_strict_schema_is_a_copy():
+    schema = SentimentLlmOutput.model_json_schema()
+    before = json.dumps(schema, sort_keys=True)
+    _sent_format('gpt-5')
+    assert json.dumps(SentimentLlmOutput.model_json_schema(), sort_keys=True) == before
+
+
+
+# --- retries are ours, every attempt recorded (ISSUE_128) ------------------------------------
+
+class _Flaky(_Completions):
+    """Raises the given errors in order, then answers; counts the requests."""
+
+    def __init__(self, content, *errors):
+        super().__init__(content=content)
+        self._errors = list(errors)
+        self.requests = 0
+
+    def create(self, **kwargs):
+        self.requests += 1
+        self.kwargs = kwargs
+        if self._errors:
+            raise self._errors.pop(0)
+        return _Response(self._content)
+
+
+def _timed_out():
+    return APITimeoutError(request=httpx.Request('POST', 'https://api.openai.com/v1/chat'))
+
+
+def test_the_client_is_built_without_sdk_retries():
+    # The SDK's own loop retried twice out of sight; the runner does it now, recording each try.
+    provider = OpenAIProvider(LlmConfig(), 'gpt-4o-mini', api_key='test-key')
+    assert provider._get_client().max_retries == 0
+
+
+@pytest.mark.parametrize('model, timeout', [('gpt-4o-mini', 30.0), ('gpt-5-mini', 120.0)])
+def test_each_family_is_called_with_its_own_timeout(model, timeout):
+    completions = _Completions(content='{}')
+    OpenAIProvider(LlmConfig(), model, client=_Client(completions)).complete_structured('p', {})
+    assert completions.kwargs['timeout'] == timeout
+
+
+def test_a_timed_out_attempt_is_recorded_and_the_retry_answers(monkeypatch):
+    monkeypatch.setattr('time.sleep', lambda seconds: None)
+    recorder = _RecRecorder()
+    completions = _Flaky('{"signal": "BUY"}', _timed_out())
+    result = _provider(completions, recorder).complete_structured('p', {})
+    assert result.data == {'signal': 'BUY'}
+    assert completions.requests == 2
+    assert recorder.attempts == [(1, 'timeout'), (2, 'ok')]
+    assert recorder.calls[0][2:4] == (None, None)        # unknown spend, not a plausible 0
+    assert recorder.calls[1][2:4] == (11, 7)
+
+
+def test_a_quota_stop_is_one_request_not_three(monkeypatch):
+    from openai import RateLimitError
+    monkeypatch.setattr('time.sleep', lambda seconds: pytest.fail('a quota stop was retried'))
+    quota = RateLimitError('quota', response=httpx.Response(
+        429, request=httpx.Request('POST', 'https://api.openai.com/v1/chat')),
+        body={'code': 'insufficient_quota'})
+    completions = _Flaky('{}', quota, quota, quota)
+    with pytest.raises(LLMApiError):                     # no breaker wired here — the taxonomy
+        _provider(completions).complete_structured('p', {})
+    assert completions.requests == 1
+
+
+def test_a_non_json_completion_is_recorded_before_it_raises():
+    # It was billed. Before ISSUE_128 the parse failure raised ahead of the record.
+    recorder = _RecRecorder()
+    with pytest.raises(LLMParseError):
+        _provider(_Completions(content='not json'), recorder).complete_structured('p', {})
+    assert recorder.attempts == [(1, 'ok')]

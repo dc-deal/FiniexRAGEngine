@@ -17,6 +17,8 @@ import pytest
 
 from finiexragengine.configuration.app_config_manager import AppConfigManager
 from finiexragengine.configuration.config_fingerprint import compute_config_fingerprint
+from finiexragengine.configuration.source_set_registry import SourceSetRegistry
+from finiexragengine.core.pipeline.pipeline_registry import PipelineRegistry
 from finiexragengine.types.config_types.app_config_types import AppConfig, IngestConfig
 from finiexragengine.types.config_types.pipeline_config_types import PipelineConfig
 from finiexragengine.types.config_types.source_set_types import SourceSetConfig
@@ -113,6 +115,63 @@ def test_retrieval_prompt_model_and_eval_cadence_all_change_it(baseline):
         pipeline = _edited(_PIPELINE)
         pipeline[path[0]][path[1]] = value
         assert _fingerprint(pipeline=pipeline) != baseline, f'{path} must move the fingerprint'
+
+
+def test_the_background_section_is_hashed_when_set_and_absent_when_unset(baseline):
+    # Unset is what every earlier config ran, so its `null` must not reach the payload — otherwise
+    # adding the field would have forked every existing series. Set, it defines what the prompt
+    # reads, so it forks like any retrieval knob, and so does each of its two values.
+    assert '"background"' not in compute_config_fingerprint(
+        PipelineConfig(**_PIPELINE), SourceSetConfig(**_SOURCE_SET), AppConfig()).canonical
+    with_section = _edited(_PIPELINE)
+    with_section['retrieval']['background'] = {'window_minutes': 20160, 'top_k': 8}
+    set_value = _fingerprint(pipeline=with_section)
+    assert set_value != baseline
+    for leaf, value in (('window_minutes', 10080), ('top_k', 4)):
+        retuned = _edited(with_section)
+        retuned['retrieval']['background'][leaf] = value
+        assert _fingerprint(pipeline=retuned) != set_value, f'background.{leaf} must move it'
+
+
+def test_the_aside_section_is_hashed_when_set_and_absent_when_unset(baseline):
+    # Same rule as the background section: unset is how every earlier pass retrieved, set it
+    # decides what the prompt reads — and every one of its values does.
+    assert '"aside"' not in compute_config_fingerprint(
+        PipelineConfig(**_PIPELINE), SourceSetConfig(**_SOURCE_SET), AppConfig()).canonical
+    with_section = _edited(_PIPELINE)
+    with_section['retrieval']['aside'] = {'anchor': 'coin-sector news', 'top_k': 2}
+    set_value = _fingerprint(pipeline=with_section)
+    assert set_value != baseline
+    for leaf, value in (('anchor', 'other text'), ('counter_anchor', 'macro'), ('margin', 0.1),
+                        ('top_k', 3)):
+        retuned = _edited(with_section)
+        retuned['retrieval']['aside'][leaf] = value
+        assert _fingerprint(pipeline=retuned) != set_value, f'aside.{leaf} must move it'
+
+
+def test_the_set_section_is_hashed_when_set_and_absent_when_unset(baseline):
+    assert '"set_section"' not in compute_config_fingerprint(
+        PipelineConfig(**_PIPELINE), SourceSetConfig(**_SOURCE_SET), AppConfig()).canonical
+    with_section = _edited(_PIPELINE)
+    with_section['retrieval']['set_section'] = {'source_set': 'world', 'query': 'macro', 'top_k': 3}
+    set_value = _fingerprint(pipeline=with_section)
+    assert set_value != baseline
+    for leaf, value in (('source_set', 'other'), ('query', 'other text'), ('top_k', 2),
+                        ('floor_distance', 0.7), ('window_minutes', 4320)):
+        retuned = _edited(with_section)
+        retuned['retrieval']['set_section'][leaf] = value
+        assert _fingerprint(pipeline=retuned) != set_value, f'set_section.{leaf} must move it'
+
+
+def test_a_declared_scope_is_hashed_and_shared_is_absent(baseline):
+    # A set's scope decides who may read it — for its own pipelines it changes nothing they
+    # retrieve, but it is a different corpus contract, so declaring it forks; leaving it unset
+    # (shared, every set before scopes existed) must not.
+    assert '"scope"' not in compute_config_fingerprint(
+        PipelineConfig(**_PIPELINE), SourceSetConfig(**_SOURCE_SET), AppConfig()).canonical
+    declared = _edited(_SOURCE_SET)
+    declared['scope'] = 'declared'
+    assert _fingerprint(source_set=declared) != baseline
 
 
 def test_stream_naming_does_not_change_it(baseline):
@@ -344,6 +403,37 @@ def test_golden_value_pins_the_canonicalization():
     assert '"pipeline_id"' not in result.canonical      # identity is not an input
     assert '"poll_interval_seconds"' not in result.canonical
     assert '"fetch_timeout_seconds"' not in result.canonical
+
+
+# The shipped constellations as committed — no user_configs overlay, so the values are the same on
+# every machine (production's overlay yields different ones; that is the overlay's business).
+_SHIPPED_FINGERPRINTS = {
+    'crypto_sentiment': '725590558425',
+    'crypto_sentiment_4o_enhanced': 'cf884ebb801d',
+    'crypto_sentiment_nano': '2f505a43ccfc',
+    'forex_macro_sentiment': '1f25ec5d2a07',
+}
+
+
+def test_the_shipped_pipelines_keep_their_fingerprints():
+    # The golden value above pins the ALGORITHM on a fixture; nothing pinned the series the archive
+    # actually holds. A schema field added for one pipeline lands in every other pipeline's dump,
+    # and a field nested where the fixture has no block (`retrieval.deep_tier`) forked
+    # crypto_sentiment while the golden test stayed green. This pins the real streams: a change
+    # here is a fork of a live series, and is updated only together with that decision. A NEW
+    # pipeline is not listed here and does not need to be.
+    root = Path(__file__).resolve().parents[2] / 'configs'
+    pipelines = PipelineRegistry(root / 'pipelines', None)
+    pipelines.load()
+    source_sets = SourceSetRegistry(root / 'source_sets', None)
+    source_sets.load()
+    app = AppConfig(**json.loads((root / 'app_config.json').read_text(encoding='utf-8')))
+    actual = {}
+    for pipeline_id in _SHIPPED_FINGERPRINTS:
+        config = pipelines.get(pipeline_id).get_config()
+        actual[pipeline_id] = compute_config_fingerprint(
+            config, source_sets.get(config.source_set), app).value
+    assert actual == _SHIPPED_FINGERPRINTS
 
 
 def test_an_envelope_without_the_field_still_parses():

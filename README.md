@@ -4,14 +4,15 @@
 
 **A configurable RAG engine that turns unstructured sources into typed trading signals.**
 
-> **Status:** Alpha · `v0.3.3-alpha` · a **live-capable, cost-safe signal producer** —
+> **Status:** Alpha · `v0.3.4-alpha` · a **live-capable, cost-safe signal producer** —
 > background ingest/eval workers on independent cadences over one shared corpus
 > (`--workers`), a hard budget circuit-breaker, an output-consistency guard, and a weekly
 > Telegram report make an *unattended* run safe. `GET /latest` serves the persisted outcome
-> instantly and never spends. v0.3.3 makes the engine's own numbers
-> trustworthy before it starts tuning itself: a graduated quarantine ladder, measured
-> breaking episodes grouped into **stories**, a dedicated `breaking_reason` from the model,
-> and a worker that says when it has died.
+> instantly and never spends. v0.3.4 widens what the engine reads and what it hands on:
+> sets that are only collected, curated e-mail newsletters as a source, retrieval sections
+> with their own budgets, weekly signal packages for a consumer, every LLM attempt recorded,
+> and a daily briefing that matches the newsletters' stories to the feeds and to the
+> engine's own reactions.
 
 FiniexRAGEngine fetches unstructured external content (news feeds, blogs, and later
 event/socket streams), retrieves the relevant subset via a vector store, and asks a large
@@ -169,7 +170,10 @@ factories for constellations and source-sets). On startup, every applied overrid
 reported once as a one-liner (`[OVERRIDE] pipelines/crypto_sentiment.json ·
 floor_distance 0.7→0.65 · symbols 8→2`), with typo'd keys flagged (`⚠ key?`) — a
 forgotten override never steers a run silently (`logging.warn_on_override`, default on).
-Full guide — merge semantics, load paths, report format:
+Between the two sits an optional **private layer**, `configs_private/` — a separate repository for
+pipelines, source sets and prompts an operator does not publish; this repository ships the engine
+and a complete reference configuration, and loads a private layer when one is checked out.
+Full guide — the three layers, merge semantics, load paths, report format:
 [docs/development/user_configs_overrides.md](docs/development/user_configs_overrides.md).
 
 The **database schema is not configuration** — it is owned by the numbered SQL files in
@@ -188,13 +192,15 @@ collector needs is a read over HTTPS, and nothing that answers can change the en
 | Route | Grant | Answers |
 |---|---|---|
 | `GET /v1/health` | *open* | alive, worker cadences and last runs, journal + deployment identity, budget, stall state |
-| `GET /v1/build` | *open* | version, commit, whether the tree was dirty, process start — **which code is actually running** |
+| `GET /v1/build` | *open* | version, commit, whether the tree was dirty, process start, interpreter version — **which code is actually running, on what** |
 | `GET /v1/pipelines` | `pipelines:<id>` | the constellations a token may see: symbols, trigger, cadence |
 | `GET /v1/pipelines/{id}/latest` | `pipelines:<id>` | the newest persisted envelope, served from the store |
 | `GET /v1/pipelines/{id}/envelopes` | `pipelines:<id>` | a bounded range of the series (`?since=`, `?epoch=`) |
 | `GET /v1/pipelines/{id}/archive` · `/archive/days` | `pipelines:<id>` | the series in a **UTC** window (`?from=`, `?to=`, ≤ 24 h, ≤ 500 lines) as NDJSON in the export's line shape — beyond the replay window, today included; plus lines per day |
 | `GET /v1/stream/{id}` | `pipelines:<id>` | the same series live, as SSE |
+| `GET /v1/packages` · `/{id}` · `/{id}/zip` · `POST /{id}/receipt` | `packages:<id>` · `receipts:<id>` | **signal packages**: closed UTC days of every pipeline, zipped weekly, chained, fetched with `Range` and confirmed by a receipt that needs the hash and a complete download — the collector's tick-package contract ([signal_packages.md](docs/architecture/signal_packages.md)); health and schedule are open |
 | `GET /v1/reports` · `/{name}` | `reports:<name>` | the engine's own metrics surfaces as JSON — health, quarantine history, latency, the breaking funnel |
+| `GET /v1/diagnose/{name}` | `diagnose:<name>` | `feed`: one configured feed fetched and parsed from where the engine runs · `memory`: what the process holds — GC pauses, top object types, live counts, tracemalloc growth when enabled |
 | `GET /v1/logs/{name}` | `logs:<name>` | the engine's log over a **UTC** time range, redacted |
 | `GET /v1/configs` · `/{name}` | `configs:<name>` | the **effective** configuration this process runs, `user_configs/` overlay included, credentials masked |
 
@@ -327,9 +333,11 @@ today, most load-bearing first:
   deterministic, zero-cost post-check and degraded to a clean `HOLD` (`partial` run, raw
   output kept) — a confidently-wrong signal never leaves the engine unmarked, and it can
   never trigger a breaking push.
-- **Cost & performance, captured at the call (#23, #32)**: one billing-log row per paid API
-  call (exact tokens + USD, frozen from the price table at record time) *and* its latency; a
-  shared stage timer; `cost` + `perf` CLIs with per-section avg/p95/max; every spending pass
+- **Cost & performance, captured at the call (#23, #32, #128)**: one billing-log row per API
+  call attempt (exact tokens + USD, frozen from the price table at record time) *and* its latency —
+  retries are run by the engine, not hidden in the SDK, so a timed-out attempt is a row too, with
+  its spend recorded as unknown; a shared stage timer; `cost` + `perf` CLIs with per-section
+  avg/p95/max and an attempts block (retried calls, failures by outcome); every spending pass
   ends with a `--- run metrics ---` footer. The store is the metrics warehouse — reports read
   from it, they are not a separate telemetry system.
 - **Weekly report & Telegram alert surface (#27)**: one typed `WeeklyReport` model — cost,
@@ -389,7 +397,7 @@ full **[Vision & Roadmap](https://github.com/dc-deal/FiniexRAGEngine/issues/1)**
 
 ## Tech stack
 
-Python 3.12 · FastAPI · Pydantic · PostgreSQL + pgvector · OpenAI API · feedparser · pytest · Docker
+Python 3.14 (≥ 3.14.5) · FastAPI · Pydantic · PostgreSQL + pgvector · OpenAI API · feedparser · pytest · Docker
 
 ## Development
 

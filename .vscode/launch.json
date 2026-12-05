@@ -114,6 +114,22 @@
             }
         },
         {
+            // 💸 One extract batch of an e-mail source outside the service (#138 addendum), oldest mails
+            // first. Only while the source's extract.mode is "manual" (refused otherwise). Dry run first;
+            // then 10 → 25 → 40 → rest, judging the Mail Extract Quality report between batches.
+            "name": "\ud83d\udcb8 RAGEngine: Email Extract Batch (dry run)",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/finiexragengine/cli/email_extract_cli.py",
+            "args": ["--source", "<source_id>", "--limit", "10", "--dry-run"],
+            "console": "integratedTerminal",
+            "justMyCode": false,
+            "presentation": {
+                "group": "03_stage_clis",
+                "order": 9
+            }
+        },
+        {
             "name": "💸 RAGEngine: Ingest (fetch→embed→upsert, paid)",
             "type": "debugpy",
             "request": "launch",
@@ -165,6 +181,23 @@
             "presentation": {
                 "group": "03_stage_clis",
                 "order": 4
+            }
+        },
+        {
+            // 💸 One briefing issue, rendered to a file and not sent (docs/architecture/briefing.md): the
+            // window since the previous slot, matched and selected by rule, one writing call (~1–3 cents).
+            // Prints the census and the file. --send delivers to its recipients (once per issue date);
+            // --send --to <address> is a test send that records nothing.
+            "name": "\ud83d\udcb8 RAGEngine: Briefing Preview (paid)",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "finiexragengine.cli.briefing_cli",
+            "args": ["--briefing", "${input:briefing}"],
+            "console": "integratedTerminal",
+            "justMyCode": false,
+            "presentation": {
+                "group": "03_stage_clis",
+                "order": 10
             }
         },
         // ====================================================
@@ -581,6 +614,88 @@
             }
         },
         {
+            // "How well was each newsletter format extracted?" (#138 addendum) — per sender: stories per
+            // 1,000 words, empty extracts, numbers found literally in the source, cost. Read before every
+            // next extract batch. The raw text beside its stories: GET /v1/mail/sample?sender=…
+            "name": "\ud83d\udcca RAGEngine: Mail Extract Quality (30d)",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/finiexragengine/cli/mail_extract_quality_cli.py",
+            "args": ["--since", "30d"],
+            "console": "integratedTerminal",
+            "justMyCode": false,
+            "presentation": {
+                "group": "04_diagnostics",
+                "order": 22
+            }
+        },
+        {
+            // "What did the e-mail sources take in?" (#138) — per day and source: mails seen,
+            // accepted, refused by reason (sender / DMARC / size), stories, extract cost. The live
+            // status is GET /v1/mail/status; this is the history behind it. Read-only.
+            "name": "\ud83d\udcca RAGEngine: Mail Intake (30d)",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/finiexragengine/cli/mail_intake_cli.py",
+            "args": ["--since", "30d"],
+            "console": "integratedTerminal",
+            "justMyCode": false,
+            "presentation": {
+                "group": "04_diagnostics",
+                "order": 21
+            }
+        },
+        {
+            // "Did the feeds have it, and did the app react?" Every newsletter story of the window
+            // against the fast feeds: its nearest articles, which count as the same story at the
+            // threshold, how many hours the feeds were ahead, and whether a stream cited it — inside
+            // a breaking episode or not. Read-only, no spend. --json keeps every candidate for the
+            // judged sample that calibrates the threshold.
+            "name": "📊 RAGEngine: Story Matches (14d)",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/finiexragengine/cli/story_matches_cli.py",
+            "args": ["--since", "14d"],
+            "console": "integratedTerminal",
+            "justMyCode": false,
+            "presentation": {
+                "group": "04_diagnostics",
+                "order": 23
+            }
+        },
+        {
+            // Mails received before the mailbox existed (#138): a folder of .eml files into raw mails,
+            // judged by the same gate as live intake. Dry run first — it writes nothing and prints the
+            // census. --authserv-id names the provider that received the files. Delete the folder after.
+            "name": "\ud83d\uddc4 RAGEngine: Email Backfill (dry run)",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/finiexragengine/cli/email_backfill_cli.py",
+            "args": ["--source", "<source_id>", "--dir", "<folder of .eml files>",
+                     "--authserv-id", "<provider>", "--dry-run"],
+            "console": "integratedTerminal",
+            "justMyCode": false,
+            "presentation": {
+                "group": "07_database",
+                "order": 4
+            }
+        },
+        {
+            // One mail out of the archive, with its extracts and articles (#138). Manual only —
+            // nothing in the engine deletes mails on its own. Dry run counts what would go.
+            "name": "\ud83d\uddc4 RAGEngine: Email Purge One Mail (dry run)",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/finiexragengine/cli/email_purge_cli.py",
+            "args": ["--message-id", "<Message-ID>", "--dry-run"],
+            "console": "integratedTerminal",
+            "justMyCode": false,
+            "presentation": {
+                "group": "07_database",
+                "order": 5
+            }
+        },
+        {
             // ISSUE_108: stamps breaking_episode_id/_start onto archived envelopes that predate
             // ISSUE_65. WRITES when --apply is added — without it this is a dry run that reports
             // what it would do and refuses to write if its self-check disagreed with any identity
@@ -723,6 +838,43 @@
             }
         },
         {
+            // Signal packages (signal_packages.md): what a package run depends on — the mint, the
+            // folder, free disk, each pipeline's packages and last run. Reads only. No API cost.
+            "name": "📦 RAGEngine: Packages — check",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "finiexragengine.cli.package_cli",
+            "args": [
+                "check"
+            ],
+            "console": "integratedTerminal",
+            "justMyCode": false,
+            "presentation": {
+                "group": "06_output",
+                "order": 4
+            }
+        },
+        {
+            // A hand pack of every pipeline to today 00:00 UTC — what the weekly run does, and how a
+            // new installation makes its first packages (the whole history). Needs packages.enabled
+            // in user_configs; writes data/packages/. No API cost.
+            "name": "📦 RAGEngine: Packages — pack all (hand run)",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "finiexragengine.cli.package_cli",
+            "args": [
+                "pack",
+                "--source",
+                "all"
+            ],
+            "console": "integratedTerminal",
+            "justMyCode": false,
+            "presentation": {
+                "group": "06_output",
+                "order": 5
+            }
+        },
+        {
             // 🧪 SYNTHETIC — this writes MOCK envelopes, not engine output. It sits in this group
             // because it produces the same archive shape for the same consumer (the Testing IDE),
             // which is exactly why the distinction has to be loud: never point --out at
@@ -860,6 +1012,12 @@
             "type": "promptString",
             "description": "Variant sub_pipeline_id — stream = <pipeline>_<variant> (ISSUE_42)",
             "default": "4o_enhanced"
+        },
+        {
+            "id": "briefing",
+            "type": "promptString",
+            "description": "Briefing id (briefings/<id>.json in any config layer)",
+            "default": "daily"
         },
         {
             "id": "source_set",
