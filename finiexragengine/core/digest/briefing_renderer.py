@@ -12,7 +12,7 @@ and most of CSS. A text the model wrote in paragraphs keeps them.
 import html
 import re
 from datetime import datetime
-from typing import List
+from typing import Dict, List
 from zoneinfo import ZoneInfo
 
 from finiexragengine.core.digest.briefing_selector import episode_line, local_time, short_date, site
@@ -26,13 +26,35 @@ from finiexragengine.types.digest_types import (
     WrittenItem,
 )
 
-_ACCENT = '#8b1a1a'
-_MISSED = '#a33333'               # the one colour on a source line: on the beat, not flagged
 _FONT = "'Segoe UI',Helvetica,Arial,sans-serif"
-_SECTION = (f'font-size:13px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:{_ACCENT};'
-            'margin:22px 0 10px')
-_META = 'margin:0 0 18px;font-size:12px;color:#777'
 _WORD = re.compile(r'\w+')
+# Two palettes. `missed` is the one colour on a source line: a story on the engine's beat it did not flag.
+_LIGHT: Dict[str, str] = {'text': '#1f1f1f', 'intro': '#444444', 'meta': '#777777', 'note': '#888888',
+                          'faint': '#999999', 'accent': '#8b1a1a', 'missed': '#a33333', 'link': '#555555',
+                          'background': '#ffffff'}
+_DARK: Dict[str, str] = {'text': '#e8e8e8', 'intro': '#c8c8c8', 'meta': '#a0a0a0', 'note': '#949494',
+                         'faint': '#858585', 'accent': '#e08585', 'missed': '#ff8f8f', 'link': '#c8c8c8',
+                         'background': '#1c1c1c'}
+# Element roles. With theme `auto` they carry a class each, and a `prefers-color-scheme: dark` rule recolours them
+# where the mail client honours it (Thunderbird, Apple Mail, Outlook); a client that does not keeps the light
+# inline colours. Theme `dark` writes the dark palette inline, which every client shows.
+_ROLES = ('text', 'intro', 'meta', 'note', 'faint', 'accent', 'missed', 'link')
+
+
+def _dark_rule() -> str:
+    """The `auto` theme's style block, as e-mail dark mode is done today: declare both schemes, recolour every role
+    under `prefers-color-scheme: dark` (Apple Mail, Thunderbird, the Outlook apps), and repeat the rules under
+    Outlook.com's `[data-ogsc]` / `[data-ogsb]` markers, which it sets when it forces its own dark mode instead of
+    answering the media query. A client that honours neither (Gmail) keeps the light inline colours and applies
+    its own inversion over them."""
+    def rules(prefix: str) -> List[str]:
+        found = [f'{prefix}.fx-root{{background:{_DARK["background"]} !important;color:{_DARK["text"]} !important}}']
+        found += [f'{prefix}.fx-{role}{{color:{_DARK[role]} !important}}' for role in _ROLES]
+        found.append(f'{prefix}.fx-rule{{border-color:{_DARK["accent"]} !important}}')
+        return found
+    return (':root{color-scheme:light dark;supported-color-schemes:light dark}'
+            '@media (prefers-color-scheme: dark){' + ''.join(rules('')) + '}'
+            + ''.join(rules('[data-ogsc] ')) + ''.join(rules('[data-ogsb] ')))
 
 
 def issue_date(config: BriefingConfig, moment: datetime) -> str:
@@ -66,9 +88,15 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
     labels = config.labels
     escape = html.escape
     subject = f'{config.title} · {issue_date(config, moment)}'
+    theme = config.theme
+    c = _DARK if theme == 'dark' else _LIGHT
+
+    def css(role: str, style: str) -> str:
+        """A role's colour inline, and its class for the dark rule."""
+        return f'class="fx-{role}" style="' + ';'.join(part for part in (style, f'color:{c[role]}') if part) + '"'
 
     def link(url: str, label: str) -> str:
-        return f'<a href="{escape(url, quote=True)}" style="color:#555">{escape(label)}</a>'
+        return f'<a href="{escape(url, quote=True)}" {css("link", "")}>{escape(label)}</a>'
 
     def meta(chosen: BriefingItem) -> str:
         parts = [escape(chosen.source_name)]
@@ -76,7 +104,7 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
             parts.append(escape(local_time(chosen.sent_at, config)))
         if chosen.tag:
             tag = escape(chosen.tag)
-            parts.append(f'<span style="color:{_MISSED}">{tag}</span>' if chosen.state == 'missed' else tag)
+            parts.append(f'<span {css("missed", "")}>{tag}</span>' if chosen.state == 'missed' else tag)
         if chosen.link:
             parts.append(f'{escape(labels["also_at"])} {link(chosen.link, chosen.link_site)}')
         return ' · '.join(parts)
@@ -87,16 +115,19 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
             parts.append(link(episode.trigger_url, site(episode.trigger_url)))
         return ' · '.join(parts)
 
-    def body_of(written: str, style: str = 'margin:0 0 8px') -> str:
-        return ''.join(f'<p style="{style}">{escape(part)}</p>' for part in paragraphs(written))
+    def body_of(written: str, role: str = 'text', style: str = 'margin:0 0 8px') -> str:
+        return ''.join(f'<p {css(role, style)}>{escape(part)}</p>' for part in paragraphs(written))
 
     def stories(written: List[WrittenItem], metas: List[str], size: int) -> str:
-        return ''.join(f'<p style="font-weight:600;font-size:{size}px;margin:0 0 4px">{escape(w.title)}</p>'
-                       f'{body_of(w.text)}<p style="{_META}">{m}</p>' for w, m in zip(written, metas))
+        return ''.join(f'<p {css("text", f"font-weight:600;font-size:{size}px;margin:0 0 4px")}>{escape(w.title)}</p>'
+                       f'{body_of(w.text)}<p {css("meta", "margin:0 0 18px;font-size:12px")}>{m}</p>'
+                       for w, m in zip(written, metas))
 
     def section(label: str, note: str = '') -> str:
-        heading = f'<h2 style="{_SECTION}{";margin-bottom:2px" if note else ""}">{escape(label)}</h2>'
-        return heading + (f'<p style="margin:0 0 12px;font-size:12px;color:#888">{escape(note)}</p>' if note else '')
+        style = ('font-size:13px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;'
+                 f'margin:22px 0 {"2px" if note else "10px"}')
+        heading = f'<h2 {css("accent", style)}>{escape(label)}</h2>'
+        return heading + (f'<p {css("note", "margin:0 0 12px;font-size:12px")}>{escape(note)}</p>' if note else '')
 
     # The week-ahead sections name the issue they come from: '... from Wire Week of Mon 30/11'.
     origin = ''
@@ -118,35 +149,46 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
     more = ''
     if text.more:
         more = section(labels['more']) + '<ul style="margin:0 0 8px;padding-left:18px">' + ''.join(
-            f'<li style="margin:0 0 8px">{escape(line)}<br><span style="font-size:12px;color:#777">{meta(c)}</span></li>'
-            for line, c in zip(text.more, selection.more)) + '</ul>'
+            f'<li style="margin:0 0 8px">{escape(line)}<br><span {css("meta", "font-size:12px")}>{meta(item)}</span></li>'
+            for line, item in zip(text.more, selection.more)) + '</ul>'
     tech = ''
     if text.tech:
-        tech = section(labels['tech']) + stories(text.tech, [meta(c) for c in selection.tech], 16)
+        tech = section(labels['tech']) + stories(text.tech, [meta(item) for item in selection.tech], 16)
     if text.tech_more:
-        tech += (f'<p style="margin:0 0 4px;font-size:13px;font-weight:600">{escape(labels["tech_more"])}</p>'
+        tech += (f'<p {css("text", "margin:0 0 4px;font-size:13px;font-weight:600")}>{escape(labels["tech_more"])}</p>'
                  '<ul style="margin:0 0 8px;padding-left:18px;font-size:13px">' + ''.join(
-                     f'<li>{escape(line)} <span style="color:#888;font-size:11px">· {meta(c)}</span></li>'
-                     for line, c in zip(text.tech_more, selection.tech_more)) + '</ul>')
+                     f'<li>{escape(line)} <span {css("note", "font-size:11px")}>· {meta(item)}</span></li>'
+                     for line, item in zip(text.tech_more, selection.tech_more)) + '</ul>')
     feeds = ''
     if text.feeds:
         feeds = section(labels['feeds'], labels['feeds_note']) + stories(
             text.feeds, [alarm_meta(e) for e in selection.unconfirmed], 16)
     footer = labels['footer'].format(threshold=_number(config.match_threshold, config))
 
-    body = (f'<div style="max-width:640px;margin:auto;font-family:{_FONT};font-size:15px;line-height:1.5;'
-            f'color:#1f1f1f">'
-            f'<h1 style="font-size:22px;font-weight:600;margin:0 0 6px">{escape(subject)}</h1>'
-            f'<div style="border-top:2px solid {_ACCENT};margin:0 0 14px"></div>'
-            + body_of(text.intro, 'margin:0 0 10px;color:#444')
-            + section(labels['top']) + stories(text.top, [meta(c) for c in selection.top], 17)
+    # Every theme writes its background into the mail: a client's own recolouring is then predictable, and a dark
+    # issue is dark in every client.
+    root = (f'<div class="fx-root" style="max-width:640px;margin:auto;font-family:{_FONT};font-size:15px;'
+            f'line-height:1.5;color:{c["text"]};background:{c["background"]};padding:20px 22px">'
+            f'<h1 {css("text", "font-size:22px;font-weight:600;margin:0 0 6px")}>{escape(subject)}</h1>'
+            f'<div class="fx-rule" style="border-top:2px solid {c["accent"]};margin:0 0 14px"></div>'
+            + body_of(text.intro, 'intro', 'margin:0 0 10px')
+            + section(labels['top']) + stories(text.top, [meta(item) for item in selection.top], 17)
             + more
             + lines(labels['week_ahead'], text.week_ahead)
             + lines(labels['today'], text.today)
             + lines(labels['outcomes'], outcome_lines)
             + tech + feeds
-            + f'<p style="margin:22px 0 0;font-size:11px;color:#999">{escape(labels["legend"])}<br>'
+            + f'<p {css("faint", "margin:22px 0 0;font-size:11px")}>{escape(labels["legend"])}<br>'
               f'{escape(footer)}</p></div>')
+    # A whole document: the colour-scheme declaration and the dark rule need a head. `auto` declares both
+    # schemes and recolours in dark mode; `light` and `dark` declare their one scheme.
+    scheme = {'auto': 'light dark', 'light': 'light', 'dark': 'dark'}[theme]
+    style = f'<style>{_dark_rule()}</style>' if theme == 'auto' else ''
+    body = (f'<!doctype html><html><head><meta charset="utf-8">'
+            f'<meta name="viewport" content="width=device-width, initial-scale=1">'
+            f'<meta name="color-scheme" content="{scheme}"><meta name="supported-color-schemes" content="{scheme}">'
+            f'{style}</head><body class="fx-root" style="margin:0;padding:12px 0;background:{c["background"]}">'
+            f'{root}</body></html>')
 
     def plain_meta(c: BriefingItem) -> str:
         when = local_time(c.sent_at, config) if c.sent_at is not None else ''

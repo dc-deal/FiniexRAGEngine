@@ -143,18 +143,19 @@ def test_the_issue_carries_the_measured_lines_beside_the_prose_and_escapes_what_
     assert "font-family:'Segoe UI',Helvetica,Arial,sans-serif" in html
     assert not any(mark in html for mark in ('\U0001F7E2', '\U0001F7E1', '\U0001F534', '\u26AA', '\U0001F525'))
     assert ('Paper · Tue 05:00 · Engine: flagged Mon 20:00 · Stream A AAAUSD · 9 h before the newsletter · also at '
-            '<a href="https://www.feed.test/a?x=1&amp;y=2" style="color:#555">feed.test</a>') in html
-    assert '<span style="color:#a33333">Engine: not flagged</span>' in html            # the missed one, in colour
-    assert 'color:#777">Wire</p>' in html                                             # no tag, no link: the source
+            '<a href="https://www.feed.test/a?x=1&amp;y=2" class="fx-link" style="color:#555555">feed.test</a>') in html
+    assert '<span class="fx-missed" style="color:#a33333">Engine: not flagged</span>' in html   # the missed one
+    assert 'font-size:12px;color:#777777">Wire</p>' in html                           # no tag, no link: the source
     assert '>Bold claim</p>' in html and '&lt;b&gt;' not in html                      # the model's title, as text
     # The tech small print: one line each, its source line beside it.
-    assert ('<li>Chip ships <span style="color:#888;font-size:11px">· AI Letter · also at '
-            '<a href="https://chips.test/a" style="color:#555">chips.test</a></span></li>') in html
+    assert ('<li>Chip ships <span class="fx-note" style="font-size:11px;color:#888888">· AI Letter · also at '
+            '<a href="https://chips.test/a" class="fx-link" style="color:#555555">chips.test</a></span></li>') in html
     # From the feeds: the alarm as a story, its paragraphs kept, the alarm's numbers and link from the selection.
     assert '>From the feeds</h2>' in html and 'no newsletter carried them' in html
-    assert '<p style="margin:0 0 8px">The coin slid.</p><p style="margin:0 0 8px">Nothing else moved.</p>' in html
+    assert ('<p class="fx-text" style="margin:0 0 8px;color:#1f1f1f">The coin slid.</p>'
+            '<p class="fx-text" style="margin:0 0 8px;color:#1f1f1f">Nothing else moved.</p>') in html
     assert ('Engine: flagged Tue 06:00 · Stream A · AAAUSD SELL · sentiment -0.5 · urgency 0.8 · 4 sources · '
-            '<a href="https://news.test/slide" style="color:#555">news.test</a>') in html
+            '<a href="https://news.test/slide" class="fx-link" style="color:#555555">news.test</a>') in html
     # The week-ahead sections name their issue; an outcome line carries date, item, result and source.
     assert '>Today · from Wire Week of Mon 30/11</h2>' in html
     assert '<li style="margin:0 0 4px">Wed 2 Dec: rate decision</li>' in html
@@ -181,3 +182,25 @@ def test_a_day_without_an_unconfirmed_alarm_has_no_feeds_section():
     text = complete_text(selection, BriefingAnswer(**_answer()), _config())[0]
     issue = render_issue(selection, text, _config(), _NOW)
     assert text.feeds == [] and 'From the feeds' not in issue.html
+
+
+def test_the_theme_follows_the_client_by_default_and_can_be_fixed_dark_or_light():
+    """`auto` declares both schemes and recolours under `prefers-color-scheme: dark`, and again under Outlook.com's
+    forced-dark markers; `dark` writes the dark palette into the mail, which every client shows; `light` stays light."""
+    auto = render_issue(_selection(), _text(), _config(), _NOW).html
+    assert '<meta name="color-scheme" content="light dark">' in auto
+    assert '@media (prefers-color-scheme: dark){.fx-root{background:#1c1c1c !important;color:#e8e8e8 !important}' in auto
+    assert '[data-ogsc] .fx-text{color:#e8e8e8 !important}' in auto and 'color-scheme:light dark' in auto
+    assert 'background:#ffffff' in auto                       # its own background, so a client's recolouring is predictable
+
+    dark_config = _config()
+    dark_config.theme = 'dark'
+    dark = render_issue(_selection(), _text(), dark_config, _NOW).html
+    assert '<meta name="color-scheme" content="dark">' in dark and '@media' not in dark
+    assert 'color:#e8e8e8;background:#1c1c1c' in dark and 'class="fx-missed" style="color:#ff8f8f"' in dark
+    assert '#1f1f1f' not in dark                              # no light colour left inline
+
+    light_config = _config()
+    light_config.theme = 'light'
+    light = render_issue(_selection(), _text(), light_config, _NOW).html
+    assert '<meta name="color-scheme" content="light">' in light and '@media' not in light

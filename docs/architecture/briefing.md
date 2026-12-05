@@ -80,6 +80,17 @@ the manner in words only); the samples are other people's text and belong in the
 The issue is laid out soberly: a sans-serif system font, no emojis, one accent colour for the rule under the
 title and the section names, grey source lines.
 
+**Light and dark.** `theme` picks the colours:
+- `auto`, the default, follows the reader's mail client, the way e-mail dark mode is done today. The mail declares
+  both colour schemes (`color-scheme: light dark`). Every coloured element carries a role class, recoloured under
+  `@media (prefers-color-scheme: dark)`; Apple Mail, Thunderbird and the Outlook apps honour that rule. The same
+  rules repeat under Outlook.com's `[data-ogsc]` and `[data-ogsb]` markers, which it sets when it forces its own
+  dark mode instead. Gmail honours neither: it keeps the light colours and applies its own inversion.
+- `light` and `dark` are fixed. `dark` writes the dark palette into the mail itself, so it is dark in every
+  client, Gmail included.
+
+Every theme writes its background into the mail, so a client's own recolouring stays predictable.
+
 The call goes through the provider seam like every paid call:
 
 - the budget guard;

@@ -77,6 +77,9 @@ class BriefingConfig(BaseModel):
     prompt_name: str = 'briefing'
     prompt_version: int = Field(default=5, ge=1)
     max_words: int = Field(default=400, ge=50, le=2000)
+    # The issue's colours: `auto` follows the mail client's dark mode where it honours one, `light` and `dark` are
+    # fixed — `dark` works in every client, because its colours are written into the mail itself.
+    theme: Literal['auto', 'light', 'dark'] = 'auto'
     # Where each run leaves its issue and its state: `<output_dir>/<briefing_id>/` — the rendered HTML of every
     # issue and the date of the last one sent, so a restart inside the slot never sends twice.
     output_dir: str = 'data/briefings'

@@ -62,6 +62,8 @@ Copy [`configs/briefings/example.json`](../../configs/briefings/example.json) in
   reads "not flagged".
 - `pipelines` and `stream_names`: whose alarms the issue reads; the two public pipelines by default.
 - `weekdays`, `hour`, `minute` and `timezone`: when the issue goes out, in your own time zone.
+- `theme`: `auto` (the default) follows your mail client's light or dark mode; `dark` or `light` fixes it,
+  and `dark` is dark in every client.
 - `labels`, and your own instruction family: for an issue in another language. The public instruction
   (`prompts/briefing/`) writes English and describes its manner in words. A family of your own may add style
   samples to write by. Those are someone else's text, so keep them in your private layer.

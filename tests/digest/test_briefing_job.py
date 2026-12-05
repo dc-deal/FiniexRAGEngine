@@ -101,7 +101,7 @@ def test_a_preview_keeps_the_issue_and_sends_nothing(tmp_path):
     sender = _Sender()
     result = _StubbedJob(_config(tmp_path), _Writer(40), sender, _selection()).run(_NOW, send=False)
     assert result.error is None and result.sent == 0 and not sender.sent
-    assert Path(result.preview).read_text(encoding='utf-8').startswith('<div')
+    assert Path(result.preview).read_text(encoding='utf-8').startswith('<!doctype html>')
     assert result.slot == '2026-12-01' and result.words == 40 and result.usd == pytest.approx(0.01)
     assert format_census(result).endswith('preview only')
 
