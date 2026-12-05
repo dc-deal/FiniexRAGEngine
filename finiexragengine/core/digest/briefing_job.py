@@ -36,10 +36,7 @@ from finiexragengine.core.digest.briefing_selector import (
     collect_episodes,
     mark_confirmed,
     previous_slot,
-    select_more,
-    select_tech,
-    select_tech_more,
-    select_top,
+    select_sections,
     short_date,
 )
 from finiexragengine.core.digest.briefing_writer import BriefingWriter, complete_text
@@ -144,18 +141,18 @@ class BriefingJob:
         # The stories' own embeddings: two tellings of one story are merged when they are alike.
         embeddings = {item.article.article_id: item.embedding for item in latest_versions(
             self._store.articles_between([config.mail_source], since, until))}
-        top, beat, caught = select_top(matches, config, embeddings)
+        # One grouping for every section: a story is shown once, top before tech.
+        sections = select_sections(matches, config, embeddings)
         logger.info('[BRIEFING] %s · %d stories matched · reading the episodes', config.briefing_id, len(matches))
         episodes = timer.time('episodes', lambda: collect_episodes(
             self._envelopes(self._database_url, since, until), config.pipelines, since, until))
         mark_confirmed(episodes, matches)
         unconfirmed = [episode for episode in episodes if not episode.confirmed]
         selection = BriefingSelection(
-            since=since, until=until, stories=len(matches), top=top,
-            more=select_more(matches, config, embeddings), tech=select_tech(matches, config, embeddings),
-            tech_more=select_tech_more(matches, config, embeddings),
+            since=since, until=until, stories=len(matches), top=sections.top, more=sections.more,
+            tech=sections.tech, tech_more=sections.tech_more,
             episodes=episodes, unconfirmed=unconfirmed[-config.check_episodes:] if config.check_episodes else [],
-            beat_top=beat, beat_caught=caught)
+            beat_top=sections.beat_top, beat_caught=sections.beat_caught)
         timer.time('week_ahead', lambda: self._week_ahead(selection))
         return selection
 

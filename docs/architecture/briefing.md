@@ -35,7 +35,9 @@ What an issue holds is chosen without a model (`core/digest/briefing_selector.py
   that many articles. The stories ranked right below the top ones (`more_stories`) follow as one line each, with
   the same source line, tag and link.
 - **The engine's tag** on a top story comes from the matcher's first reaction:
-  - *flagged*: cited inside a breaking episode, dated by the episode's own opening time;
+  - *flagged*: cited inside a breaking episode, dated by the row that cited the story's article — when the
+    engine reacted to this story — with the episode's opening time beside it when the episode had been open for
+    more than an hour (a long episode once made a story read "59 h before the newsletter");
   - *cited*: cited outside an episode;
   - *not flagged*: nothing, but the story is on the engine's beat;
   - **no tag**: nothing, and the story is not the engine's business.
@@ -53,6 +55,9 @@ What an issue holds is chosen without a model (`core/digest/briefing_selector.py
   paywall.
 - **Tech stories** come from the newsletters of section `tech`, ranked the same way (`tech_stories`), and the
   next ones (`tech_more_stories`, off by default) follow in small print, one line each with source and link.
+  The top and tech newsletters' stories are grouped together, so a story a top newsletter carried and the issue
+  shows up top is never shown again under tech. A section that loses a story that way comes out shorter; the
+  counts are maxima, never padded.
   The tech feeds only supply links and coverage: a story in the issue is one a newsletter's editors chose.
 - **The check section** counts how many top stories on the beat the engine flagged, and how many episodes
   opened in the window. Its real job is the other direction: the engine's alarms that no newsletter carried,

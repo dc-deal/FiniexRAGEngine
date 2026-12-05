@@ -246,7 +246,8 @@ def test_the_selection_reads_stories_episodes_and_the_week_ahead_from_the_journa
     assert [item.headline for item in selection.top] == ['Rates held']
     top = selection.top[0]
     assert top.link == 'https://www.feed.test/rates' and top.link_site == 'feed.test'
-    assert top.tag.startswith('Engine: flagged Mon 21:00 · stream_a AAAUSD · 6 h before')
+    # Dated by the row that cited the article (21:10), not the episode's opening (21:00, under an hour before).
+    assert top.tag.startswith('Engine: flagged Mon 21:10 · stream_a AAAUSD · 6 h before')
     assert (selection.beat_top, selection.beat_caught) == (1, 1)
     assert [(e.episode_id, e.confirmed, e.signal) for e in selection.episodes] == [(episode_id, True, 'SELL')]
     assert selection.unconfirmed == []

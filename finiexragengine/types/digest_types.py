@@ -142,6 +142,18 @@ class WeekAheadItem:
 
 
 @dataclass
+class BriefingSections:
+    """The story sections of an issue, cut from one ranking per section with every story in exactly one of them:
+    a story some top newsletter carried and the issue shows up top is never shown again among the tech stories."""
+    top: List[BriefingItem] = field(default_factory=list)
+    more: List[BriefingItem] = field(default_factory=list)
+    tech: List[BriefingItem] = field(default_factory=list)
+    tech_more: List[BriefingItem] = field(default_factory=list)
+    beat_top: int = 0
+    beat_caught: int = 0
+
+
+@dataclass
 class BriefingSelection:
     """Everything an issue holds before it is written — chosen by rule, no model involved."""
     since: datetime

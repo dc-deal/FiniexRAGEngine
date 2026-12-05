@@ -13,6 +13,7 @@ from finiexragengine.core.digest.briefing_selector import (
     mark_confirmed,
     previous_slot,
     select_more,
+    select_sections,
     select_tech,
     select_tech_more,
     select_top,
@@ -72,13 +73,17 @@ def test_the_slot_keeps_its_local_hour_across_daylight_saving():
 
 # ── the engine's tag and the link ────────────────────────────────────────────
 
-def test_the_tag_names_an_episode_by_its_own_start_the_stream_and_the_lead():
+def test_the_tag_is_dated_by_the_citation_and_names_a_long_open_episode_as_context():
+    """2 December: a story read '59 h before the newsletter' because the tag took the start of an episode that
+    had been open since Sunday; the article came a day later. The reaction is the citing row."""
     config = _config()
     catch = AppCatch(pipeline_id='stream_a', symbol='AAAUSD', at=_SENT - timedelta(hours=6), is_breaking=True,
                      episode_id='e1', episode_start=_SENT - timedelta(hours=10))
     tag = engine_tag(_match('h', 'coins@coins.test', [], app=catch), True, config)
-    # The episode's own opening time (Mon 20:00 CET), not the citing row's.
-    assert tag == 'Engine: flagged Mon 20:00 · Stream A AAAUSD · 10 h before the newsletter'
+    assert tag == 'Engine: flagged Tue 00:00 (episode open since Mon 20:00) · Stream A AAAUSD · 6 h before the newsletter'
+    fresh = AppCatch(pipeline_id='stream_a', symbol='AAAUSD', at=_SENT - timedelta(hours=6), episode_id='e1',
+                     episode_start=_SENT - timedelta(hours=6, minutes=30))
+    assert '(episode open since' not in engine_tag(_match('h', 'x', [], app=fresh), True, config)
 
 
 def test_a_quiet_citation_after_the_newsletter_and_the_untagged_cases():
@@ -160,6 +165,30 @@ def test_the_tech_section_has_its_own_ranking_and_its_own_small_print_cut():
     assert [item.headline for item in select_tech(letters, config)] == ['AI 5', 'AI 4']
     assert [item.headline for item in select_tech_more(letters, config)] == ['AI 3', 'AI 2']
     assert select_tech_more(letters, _config(tech_stories=2)) == []                 # off by default
+
+
+def test_a_story_shown_up_top_is_not_shown_again_among_the_tech_stories():
+    """2 December: the same cryptography story stood in the top stories (from a top newsletter) and in tech & AI
+    (from the tech letter). One grouping across both sections: shown once, up top; and a section that loses a story
+    that way is shorter, never padded."""
+    config = _config(top_stories=1, more_stories=1, tech_stories=2)
+    paper = _match('Lattice attack reported', 'daily@paper.test', [_neighbour('a'), _neighbour('b')])
+    wire = _match('Wire story', 'wire@wire.test', [_neighbour('c')])
+    hidden = _match('Third story', 'wire@wire.test', [])                            # ranked past the cut
+    ai_same = _match('Model finds lattice attack', 'ai@ai.test', [_neighbour('b')])
+    ai_other = _match('Model released', 'ai@ai.test', [_neighbour('d')])
+    ai_hidden = _match('Model also reads third story', 'ai@ai.test', [])
+    embeddings = {'Third story': [1.0, 0.0], 'Model also reads third story': [0.95, 0.05],
+                  'Lattice attack reported': [0.0, 1.0], 'Model finds lattice attack': [0.0, 1.0],
+                  'Wire story': [0.0, -1.0], 'Model released': [-1.0, 0.0]}
+    sections = select_sections([paper, wire, hidden, ai_same, ai_other, ai_hidden], config, embeddings)
+    assert [i.headline for i in sections.top] == ['Lattice attack reported']
+    assert [i.headline for i in sections.more] == ['Wire story']
+    # The lattice story is up top, so tech drops it; the third story is not shown, so its tech telling may
+    # stand in tech. Two tech stories asked for, two found — and none padded in.
+    assert [i.headline for i in sections.tech] == ['Model released', 'Model also reads third story']
+    fewer = select_sections([paper, ai_same], _config(top_stories=1, more_stories=0, tech_stories=2), embeddings)
+    assert fewer.tech == [] and len(fewer.top) == 1
 
 
 def test_the_beat_count_takes_the_topic_or_the_senders_flag():

@@ -18,6 +18,7 @@ DEFAULT_LABELS: Dict[str, str] = {
     'outcomes': 'What came of it', 'tech': 'Tech & AI', 'tech_more': 'More in tech', 'check': 'Engine check',
     'recognised': 'Engine: flagged', 'cited': 'Engine: cited', 'not_recognised': 'Engine: not flagged',
     'hours_before': 'h before the newsletter', 'after': 'after the newsletter', 'also_at': 'also at',
+    'episode_since': 'episode open since {when}',
     'unconfirmed': 'Engine alarms no newsletter carried, with the news that set them off:',
     'all_confirmed': 'All {episodes} episodes were carried by a newsletter.',
     'unwritten': 'Today\'s issue shows the newsletters\' own headlines and facts: the writing call did not answer.',
