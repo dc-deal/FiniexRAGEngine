@@ -4,7 +4,9 @@ The selection is made by rule before this runs (`briefing_selector.py`); the mod
 stories' extracted facts as data, each with its index, and returns a title and a short text per story carrying that
 index, plus the week-ahead lines. `complete_text` pairs the answer with the selection by index; a story the answer
 left out is shown with its own headline and facts, and an issue whose call failed entirely is shown that way
-throughout — an issue always goes out. The call goes through the provider seam like the mail extract (`core/mail/mail_extractor.py`):
+throughout — an issue always goes out. With `markup` on, the answer also carries per written story a bold key
+phrase and the subjects its image may show (`MarkedBriefingAnswer`); the schema asks for them only then, so an
+instruction never meets fields it does not explain. The call goes through the provider seam like the mail extract (`core/mail/mail_extractor.py`):
 budget guard, retry loop, one `cost_log` row per attempt under its own section, and a versioned instruction whose
 body hash is resolved at assembly, so a missing template fails before the first issue rather than at 06:00.
 """
@@ -26,6 +28,8 @@ from finiexragengine.types.digest_types import (
     BriefingText,
     IndexedItem,
     IndexedLine,
+    MarkedBriefingAnswer,
+    MarkedItem,
     WrittenBriefing,
     WrittenItem,
 )
@@ -92,6 +96,13 @@ def _by_index(entries: Sequence[Indexed], count: int) -> Dict[int, Indexed]:
     return picked
 
 
+def _written(entry: IndexedItem) -> WrittenItem:
+    """A written story as the renderer reads it, with its markup when the answer carried one."""
+    if isinstance(entry, MarkedItem):
+        return WrittenItem(title=entry.title, text=entry.text, bold=entry.bold, images=list(entry.images))
+    return WrittenItem(title=entry.title, text=entry.text)
+
+
 def complete_text(selection: BriefingSelection, answer: Optional[BriefingAnswer],
                   config: BriefingConfig) -> Tuple[BriefingText, int]:
     """The text the renderer reads, aligned item for item with the selection, and how many items had to be filled
@@ -109,7 +120,7 @@ def complete_text(selection: BriefingSelection, answer: Optional[BriefingAnswer]
                 fallbacks += 1
                 result.append(WrittenItem(title=item.headline, text=first_sentence(item.facts)))
             else:
-                result.append(WrittenItem(title=entry.title, text=entry.text))
+                result.append(_written(entry))
         return result
 
     def lines(chosen: Sequence[BriefingItem], written: Sequence[IndexedLine]) -> List[str]:
@@ -137,7 +148,7 @@ def complete_text(selection: BriefingSelection, answer: Optional[BriefingAnswer]
                 result.append(WrittenItem(title=episode.trigger_title or episode.symbol,
                                           text=first_sentence(episode.trigger_summary)))
             else:
-                result.append(WrittenItem(title=entry.title, text=entry.text))
+                result.append(_written(entry))
         return result
 
     if answer is None:
@@ -175,13 +186,15 @@ class BriefingWriter:
         prompt = self._prompts.render(
             config.prompt_name, str(config.prompt_version), title=config.title, max_words=config.max_words,
             issue_date=issue_date, data=json.dumps(writer_input(selection), ensure_ascii=False))
-        completion = self._provider.complete_structured(prompt, BriefingAnswer.model_json_schema())
+        # The marked schema only for an instruction that explains it (`markup`, checked against the version).
+        shape = MarkedBriefingAnswer if config.markup else BriefingAnswer
+        completion = self._provider.complete_structured(prompt, shape.model_json_schema())
         usage = completion.usage
         usd = (round(usage.prompt_tokens / 1000 * self._price.input_per_1k
                      + usage.completion_tokens / 1000 * self._price.output_per_1k, 6)
                if self._price is not None else None)
         try:
-            answer = BriefingAnswer(**completion.data)
+            answer = shape(**completion.data)
         except ValidationError as exc:
             raise BriefingWriteError(f'briefing: answer does not match the schema ({exc.error_count()} errors)',
                                      usd) from exc

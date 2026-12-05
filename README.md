@@ -156,7 +156,9 @@ CI runs the free suite on every pull request and merge (see `.github/workflows/t
 Point the engine at a mailbox that receives the newsletters you read, and it sends you a short issue every
 morning. Each newsletter story is matched to the feeds the engine ingests and to its own reactions, so the issue
 says what happened and also whether the engine had the story first and whether a stream flagged it. The alarms
-no newsletter carried get a section of their own. It works with the two public pipelines, costs about a cent per
+no newsletter carried get a section of their own. Optionally each story gets one bold key phrase and a small image
+by fixed rules — the company's logo, a portrait or a symbol from Wikimedia Commons, never a decorative picture —
+in light and dark. It works with the two public pipelines, costs about a cent per
 issue, and is set up in eight steps: **[the briefing quickstart](docs/guides/briefing_quickstart.md)**.
 
 ---

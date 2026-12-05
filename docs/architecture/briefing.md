@@ -91,6 +91,53 @@ title and the section names, grey source lines, and a hairline between two stori
 
 Every theme writes its background into the mail, so a client's own recolouring stays predictable.
 
+## Bold and images
+
+With `markup` on (and an instruction that explains it: the public family from v6), the writing call returns two
+more fields for every written story of top, tech and feeds:
+
+- `bold`: one phrase copied exactly from the story's text, 2 to 8 words. The renderer marks its first exact
+  occurrence, escaped like the text. A phrase not found marks nothing. A title, a source line and the plain-text
+  part are never bolded.
+- `images`: who or what the story is about, as up to three subjects in a fixed order — the `company` the story is
+  about (a story about an executive is about the company), else the `person`, else a `symbol` (a coin, or the
+  country of a currency) — each named the way the English Wikipedia titles it.
+
+The schema carries these fields only with `markup`, so an older instruction never meets fields it does not
+explain. Both ride in the one writing call.
+
+**The image is chosen by rule, never by taste** (`core/digest/story_images.py`). The model names subjects; it
+never picks a picture or a URL. The first subject with a free file wins, and none at all is the fourth answer:
+
+- **name → Wikidata item:** by the English Wikipedia title (redirects and disambiguated titles included), else by
+  an exact label or alias — Wikidata's search runs only when the title gave nothing;
+- **item → Commons file:** a person must be an instance of human (Q5) and gives its image (P18); a company or a
+  symbol must not be human — a company gives its logo (P154), a symbol its logo or else its flag (P41). Deprecated
+  or ended claims are skipped, a preferred one comes first;
+- **file → thumbnail** at one of Commons' standard widths, with its licence and author.
+
+On the network the stage is polite and bounded: a pause between requests, a 429 or 503 waited out by its
+`Retry-After`, and `image_deadline_seconds` for the whole stage. A failed lookup is a note and is not cached, and
+the issue goes out without that image. Wikimedia throttles clients that name no contact (429 with a `Retry-After`
+of 20–45 s, measured on the first requests of a run); a run that meets it gets the rest of its images at the next
+issue, and a warm cache asks for almost nothing.
+
+**The cache** (`core/digest/image_cache.py`, `image_cache_dir`) keeps each subject's answer: the item, the file,
+its credit and the tile on disk, or "no free image". A file is fetched again after 90 days; "no free image" is
+asked again after 30. A recurring company costs no request after its first issue. **The stored artifact is the
+tile**: a white rounded card with the image centred, transparent corners, one PNG of a few KB at twice its display
+size. A mail client in dark mode recolours backgrounds but never an image's pixels, so a dark logo keeps its white
+ground in every client and theme. A white table cell around a transparent logo was turned dark by a client's
+own dark mode.
+
+In the issue the tile floats right of the story's title and the text flows around it (`align="right"` for Outlook's
+Word engine, `float:right` for every other client). The tiles travel inside the mail as inline parts
+(`multipart/related`, referred to by `cid:`), so no client blocks them as remote content. A footer line credits
+each file with its licence, and a portrait with its author too (label `image_credits`). The kept preview carries
+the tiles as `data:` URIs, so it opens on its own. The selection JSON beside it records each story's subject, item
+and file. Wikimedia asks automated clients to name a contact: `image_contact`, the machine's, goes into the
+User-Agent when set.
+
 The call goes through the provider seam like every paid call:
 
 - the budget guard;

@@ -12,6 +12,10 @@ from pydantic import BaseModel, Field, model_validator
 
 Weekday = Literal['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']
 SenderSection = Literal['top', 'tech', 'week_ahead']
+ImageSection = Literal['top', 'tech', 'feeds']
+# The first version of each public instruction family that explains the markup fields. A deployment's own family
+# is its own to keep in step.
+MARKUP_SINCE: Dict[str, int] = {'briefing': 6}
 
 DEFAULT_LABELS: Dict[str, str] = {
     'top': 'Top stories', 'more': 'Also worth a look', 'week_ahead': 'The week ahead', 'today': 'Today',
@@ -33,6 +37,7 @@ DEFAULT_LABELS: Dict[str, str] = {
     'short_date': '{weekday} {day}/{month}',            # month as a number: 'Mon 30/11'
     'from_issue': 'from {source} of {date}',
     'decimal': '.',
+    'image_credits': 'Images: Wikimedia Commons — {credits}',
 }
 
 
@@ -80,6 +85,15 @@ class BriefingConfig(BaseModel):
     # The issue's colours: `auto` follows the mail client's dark mode where it honours one, `light` and `dark` are
     # fixed — `dark` works in every client, because its colours are written into the mail itself.
     theme: Literal['auto', 'light', 'dark'] = 'auto'
+    # Bold key phrases and rule-bound images: the writing call marks one phrase per story and names who or what it
+    # is about; the image is the company's logo, else the person's portrait, else a symbol (a coin's logo, a
+    # country's flag), else none — from Wikidata and Wikimedia Commons only, cached on the machine. Off by default:
+    # it needs an instruction that explains the two fields, and it makes requests to Wikimedia.
+    markup: bool = False
+    image_sections: List[ImageSection] = Field(default_factory=lambda: ['top', 'tech', 'feeds'])
+    image_contact: str = ''                     # the machine's: a contact for Wikimedia's User-Agent ('' = none)
+    image_cache_dir: str = 'data/briefings/image_cache'
+    image_deadline_seconds: float = Field(default=120.0, ge=0.0, le=600.0)  # past it, the rest go without
     # Where each run leaves its issue and its state: `<output_dir>/<briefing_id>/` — the rendered HTML of every
     # issue and the date of the last one sent, so a restart inside the slot never sends twice.
     output_dir: str = 'data/briefings'
@@ -95,4 +109,8 @@ class BriefingConfig(BaseModel):
         self.labels = {**DEFAULT_LABELS, **self.labels}
         if self.refuse_over_words < self.max_words:
             raise ValueError(f'refuse_over_words ({self.refuse_over_words}) is below max_words ({self.max_words})')
+        since = MARKUP_SINCE.get(self.prompt_name)
+        if self.markup and since is not None and self.prompt_version < since:
+            raise ValueError(f'markup needs {self.prompt_name} v{since} or later (v{self.prompt_version} does not '
+                             'explain the bold phrase and the image subjects)')
         return self

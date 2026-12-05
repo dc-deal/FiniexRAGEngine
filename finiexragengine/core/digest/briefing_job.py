@@ -22,13 +22,16 @@ out, and the issue date of the last send is recorded there: a restart inside the
 The run never raises into the scheduler on a writing or sending failure — the result says what happened, and a
 census line is logged either way.
 """
+import base64
 import json
 import logging
 from dataclasses import asdict, replace
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Callable, Iterator, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 from zoneinfo import ZoneInfo
+
+import httpx
 
 from finiexragengine.configuration.app_config_manager import AppConfigManager
 from finiexragengine.core.digest.briefing_renderer import issue_date, render_issue
@@ -40,7 +43,9 @@ from finiexragengine.core.digest.briefing_selector import (
     short_date,
 )
 from finiexragengine.core.digest.briefing_writer import BriefingWriter, complete_text
+from finiexragengine.core.digest.image_cache import ImageCache
 from finiexragengine.core.digest.mail_sender import MailDelivery, MailSender, resolve_account
+from finiexragengine.core.digest.story_images import StoryImages
 from finiexragengine.core.digest.story_matcher import (
     StoryMatcher,
     envelope_rows,
@@ -61,7 +66,9 @@ from finiexragengine.types.digest_types import (
     BriefingIssue,
     BriefingRunResult,
     BriefingSelection,
+    BriefingText,
     FollowUp,
+    StoryImage,
     WeekAheadItem,
     WrittenBriefing,
 )
@@ -105,7 +112,8 @@ class BriefingJob:
 
     def __init__(self, config: BriefingConfig, *, database_url: str, store: PgVectorStore,
                  mail_store: MailStore, feed_source_ids: Sequence[str], writer: BriefingWriter,
-                 sender: Optional[MailDelivery], envelope_reader: EnvelopeReader = envelope_rows) -> None:
+                 sender: Optional[MailDelivery], envelope_reader: EnvelopeReader = envelope_rows,
+                 images: Optional[StoryImages] = None) -> None:
         self._config = config
         self._database_url = database_url
         self._store = store
@@ -114,6 +122,7 @@ class BriefingJob:
         self._writer = writer
         self._sender = sender
         self._envelopes = envelope_reader
+        self._images = images                   # the image resolver, with `markup` on
         self._directory = Path(config.output_dir) / config.briefing_id
         self._state = BriefingState(self._directory)
 
@@ -231,7 +240,7 @@ class BriefingJob:
             return self._logged(result, timer)
 
         # Up to two answers; the last one within the word limit wins, else the shorter one goes out.
-        attempts: List[Tuple[BriefingIssue, int]] = []
+        attempts: List[Tuple[BriefingIssue, int, BriefingText]] = []
         usd = 0.0
         if selection.top:
             prompt_date = f'{issue_date(config, now)} {local.year} ({local:%Y-%m-%d})'
@@ -245,7 +254,7 @@ class BriefingJob:
                     continue
                 usd += written.usd or 0.0
                 text, fallbacks = complete_text(selection, written.answer, config)
-                attempts.append((render_issue(selection, text, config, now), fallbacks))
+                attempts.append((render_issue(selection, text, config, now), fallbacks, text))
                 if attempts[-1][0].words <= config.refuse_over_words:
                     break
         else:
@@ -254,14 +263,23 @@ class BriefingJob:
         result.usd = round(usd, 6)
         if attempts:
             within = [attempt for attempt in attempts if attempt[0].words <= config.refuse_over_words]
-            issue, result.fallbacks = within[-1] if within else min(attempts, key=lambda attempt: attempt[0].words)
+            issue, result.fallbacks, text = (within[-1] if within
+                                             else min(attempts, key=lambda attempt: attempt[0].words))
             if not within:
                 result.notes.append(f'sent over the word limit: {issue.words} words (limit {config.refuse_over_words})')
         else:
             text, result.fallbacks = complete_text(selection, None, config)
             issue = render_issue(selection, text, config, now)
+        found: Dict[Tuple[str, int], StoryImage] = {}
+        if config.markup:
+            # Images for the chosen text only — the word count never depended on them — then the issue once more,
+            # with its bold phrases and tiles.
+            if self._images is not None:
+                found = timer.time('images', lambda: self._story_images(text, result))
+            issue = render_issue(selection, text, config, now, found)
+            result.marked, result.bold = issue.marked, issue.bold
         result.words = issue.words
-        result.preview = str(self._keep(issue, selection, local))
+        result.preview = str(self._keep(issue, selection, local, found))
         if not send:
             return self._logged(result, timer)
 
@@ -272,7 +290,8 @@ class BriefingJob:
             result.error = 'no recipients'
         else:
             logger.info('[BRIEFING] %s · sending to %d recipient(s)', config.briefing_id, len(to))
-            sent = timer.time('send', lambda: self._sender.send(to, issue.subject, issue.text, issue.html))
+            sent = timer.time('send', lambda: self._sender.send(to, issue.subject, issue.text, issue.html,
+                                                                issue.images))
             result.sent, result.refused, result.error, result.unsent = (sent.accepted, sent.refused, sent.error,
                                                                          sent.unsent)
             # An issue that reached anyone counts as sent: a rerun would send twice to those it reached. Whoever a
@@ -281,15 +300,45 @@ class BriefingJob:
                 self._state.record(result.slot, now)
         return self._logged(result, timer)
 
-    def _keep(self, issue: BriefingIssue, selection: BriefingSelection, local: datetime) -> Path:
+    def _story_images(self, text: BriefingText, result: BriefingRunResult) -> Dict[Tuple[str, int], StoryImage]:
+        """Each story of `image_sections` to its image, by (section, index). A failure of the stage as a whole (the
+        cache's disk, say) is a note: the issue goes out without images."""
+        written = {'top': text.top, 'tech': text.tech, 'feeds': text.feeds}
+        keys = [(name, index) for name in self._config.image_sections for index in range(len(written[name]))]
+        result.image_slots = len(keys)
+        try:
+            images = self._images.resolve([written[name][index].images for name, index in keys])
+        except (OSError, httpx.HTTPError, ValueError) as exc:
+            result.notes.append(f'images failed: {type(exc).__name__}')
+            return {}
+        result.image_census = self._images.census
+        result.notes += self._images.census.notes
+        found = {key: image for key, image in zip(keys, images) if image is not None}
+        result.images = len(found)
+        return found
+
+    def _keep(self, issue: BriefingIssue, selection: BriefingSelection, local: datetime,
+              images: Optional[Dict[Tuple[str, int], StoryImage]] = None) -> Path:
         """The rendered issue as a file — the record of what went out, and the preview of what would — and beside
         it the selection it was written from: every story with its source, tag and link, the episodes, the
-        week-ahead items with their follow-ups. What a reader asks about an issue later is answered from there."""
+        week-ahead items with their follow-ups, and each story's image (subject, item, file). What a reader asks
+        about an issue later is answered from there. The kept page carries its images as `data:` URIs, so it opens
+        on its own."""
         self._directory.mkdir(parents=True, exist_ok=True)
         path = self._directory / f'issue_{local:%Y-%m-%d_%H%M}.html'
-        path.write_text(issue.html, encoding='utf-8')
-        path.with_suffix('.json').write_text(
-            json.dumps(asdict(selection), indent=1, ensure_ascii=False, default=str), encoding='utf-8')
+        page = issue.html
+        for image in issue.images:
+            page = page.replace(f'cid:{image.cid}', f'data:image/{image.subtype};base64,'
+                                                    f'{base64.b64encode(image.data).decode("ascii")}')
+        path.write_text(page, encoding='utf-8')
+        record: Dict[str, Any] = asdict(selection)
+        if images:
+            record['images'] = {f'{section} {index}': {'kind': image.kind, 'subject': image.subject,
+                                                       'item': image.item, 'commons': image.commons,
+                                                       'licence': image.licence}
+                                for (section, index), image in images.items()}
+        path.with_suffix('.json').write_text(json.dumps(record, indent=1, ensure_ascii=False, default=str),
+                                             encoding='utf-8')
         return path
 
     def _logged(self, result: BriefingRunResult, timer: Optional[StageTimer] = None) -> BriefingRunResult:
@@ -319,6 +368,12 @@ def format_census(result: BriefingRunResult) -> str:
         parts.append(f'{result.words} words')
     if result.usd is not None:
         parts.append(f'${result.usd:.4f}')
+    if result.marked:
+        parts.append(f'bold {result.bold}/{result.marked}')
+    if result.image_census is not None:
+        census = result.image_census
+        parts.append(f'images {result.images}/{result.image_slots} '
+                     f'(cache {census.cache_hits}/{census.lookups}, fetched {census.fetched})')
     if result.fallbacks:
         parts.append(f'{result.fallbacks} filled from their own headline')
     parts += [f'note: {note}' for note in result.notes]
@@ -364,6 +419,9 @@ def build_briefing_job(manager: AppConfigManager, database_url: str, briefing_id
                             config.pricing.models.get(briefing.model))
     store = PgVectorStore(config.vector_store, database_url, dimensions=config.embedding.dimensions,
                           embedding_model=config.embedding.model)
+    # Images only with markup: the resolver makes requests to Wikimedia, which a briefing without it never does.
+    images = (StoryImages(ImageCache(Path(briefing.image_cache_dir)), contact=briefing.image_contact,
+                          deadline_seconds=briefing.image_deadline_seconds) if briefing.markup else None)
     return BriefingJob(briefing, database_url=database_url, store=store, mail_store=MailStore(database_url),
                        feed_source_ids=feed_ids, writer=writer,
-                       sender=MailSender(account) if account is not None else None)
+                       sender=MailSender(account) if account is not None else None, images=images)

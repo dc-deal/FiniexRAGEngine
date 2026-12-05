@@ -27,10 +27,16 @@ from finiexragengine.types.digest_types import (
     BriefingAnswer,
     BriefingEpisode,
     BriefingItem,
+    ImageCensus,
+    ImageSubject,
     IndexedItem,
     IndexedLine,
     FollowUp,
+    MarkedBriefingAnswer,
+    MarkedItem,
+    StoryImage,
     BriefingSelection,
+    InlineImage,
     WrittenBriefing,
 )
 
@@ -81,16 +87,18 @@ class _Sender:
         self.sent: List[Sequence[str]] = []
         self.result = result or SendResult(accepted=1)
 
-    def send(self, recipients: Sequence[str], subject: str, text: str, html: Optional[str] = None) -> SendResult:
+    def send(self, recipients: Sequence[str], subject: str, text: str, html: Optional[str] = None,
+             related: Sequence[InlineImage] = ()) -> SendResult:
         self.sent.append(list(recipients))
+        self.related = list(related)
         return self.result
 
 
 class _StubbedJob(BriefingJob):
     def __init__(self, config: BriefingConfig, writer: _Writer, sender: Optional[_Sender],
-                 selection: BriefingSelection) -> None:
+                 selection: BriefingSelection, images: Optional[object] = None) -> None:
         super().__init__(config, database_url='unused', store=None, mail_store=None, feed_source_ids=[],
-                         writer=writer, sender=sender)
+                         writer=writer, sender=sender, images=images)
         self._selection = selection
 
     def select(self, now: datetime, timer: Optional[StageTimer] = None) -> BriefingSelection:
@@ -284,3 +292,45 @@ def test_the_selection_reads_stories_episodes_and_the_week_ahead_from_the_journa
     monday = job.select(datetime(2026, 11, 30, 5, 0, 10, tzinfo=UTC))
     assert monday.week_ahead_fresh is True and len(monday.week_ahead) == 2
     assert all(item.follow_ups == [] for item in monday.week_ahead)
+
+
+class _Images:
+    """A resolver that knows one subject."""
+
+    def __init__(self, tile: Path) -> None:
+        self.tile, self.asked = tile, []
+        self.census = ImageCensus()
+
+    def resolve(self, stories):
+        self.asked = [list(subjects) for subjects in stories]
+        self.census = ImageCensus(lookups=sum(len(s) for s in stories), cache_hits=1, fetched=0)
+        return [StoryImage(kind='company', subject='Example Bank', item='Q1', commons='Example logo.svg',
+                           licence='Public domain', artist='', tile=self.tile)
+                if any(subject.name == 'Example Bank' for subject in subjects) else None for subjects in stories]
+
+
+def test_with_markup_the_chosen_text_gets_its_images_and_the_issue_carries_them_out(tmp_path):
+    tile = tmp_path / 'tile_Q1_abcd1234.png'
+    tile.write_bytes(b'png-bytes')
+    answer = MarkedBriefingAnswer(
+        intro='', more=[], tech=[], tech_more=[], feeds=[], week_ahead=[], today=[], outcomes=[],
+        top=[MarkedItem(index=0, title='Rates held', text='The bank held rates.', bold='The bank held rates',
+                        images=[ImageSubject(kind='company', name='Example Bank')]),
+             MarkedItem(index=1, title='Other', text='Something else.', bold='', images=[])])
+    images, sender = _Images(tile), _Sender()
+    config = _config(tmp_path / 'm', markup=True, prompt_version=6, image_sections=['top'])
+    result = _StubbedJob(config, _Writer(answer), sender, _selection(top=2), images).run(_NOW, send=True)
+    assert images.asked == [[ImageSubject(kind='company', name='Example Bank')], []]   # top only, in order
+    assert (result.marked, result.bold, result.images, result.image_slots) == (2, 1, 1, 2)
+    assert 'bold 1/2 · images 1/2 (cache 1/1, fetched 0)' in format_census(result)
+    assert [image.cid for image in sender.related] == ['tile_Q1_abcd1234@briefing']
+    # The kept page opens on its own: the tile as a data URI; the selection record names the image.
+    kept = Path(result.preview).read_text(encoding='utf-8')
+    assert 'src="data:image/png;base64,cG5nLWJ5dGVz"' in kept and 'cid:' not in kept
+    record = json.loads(Path(result.preview).with_suffix('.json').read_text(encoding='utf-8'))
+    assert record['images'] == {'top 0': {'kind': 'company', 'subject': 'Example Bank', 'item': 'Q1',
+                                          'commons': 'Example logo.svg', 'licence': 'Public domain'}}
+
+    # Without markup no image is asked for, and the census says nothing of either.
+    plain = _StubbedJob(_config(tmp_path / 'p'), _Writer(40), _Sender(), _selection(), _Images(tile)).run(_NOW, send=True)
+    assert plain.image_census is None and 'bold' not in format_census(plain)

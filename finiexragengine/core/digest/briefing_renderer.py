@@ -8,14 +8,21 @@ The layout is a single sober column (operator, 2026-12-05): a sans-serif system 
 for the rule under the title and the section names, grey source lines, and colour only where it says something —
 a story on the engine's beat that the engine did not flag. Inline styles only: mail clients strip `<style>` blocks
 and most of CSS. A text the model wrote in paragraphs keeps them.
+
+With `markup` on, a written story carries its bold key phrase — marked at its first exact occurrence in the text,
+never in a title or the plain text — and, in `image_sections`, its image: a baked tile (`image_cache.py`) that floats
+right of the title, the text flowing around it (`align="right"` for Outlook's Word engine, `float:right` for every
+other client). The tiles travel inside the mail as inline parts (`BriefingIssue.images`, referred to by `cid:`), so
+no client blocks them as remote content, and a footer line credits each file.
 """
 import html
 import re
 from datetime import datetime
-from typing import Dict, List
+from typing import Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
 from finiexragengine.core.digest.briefing_selector import episode_line, local_time, short_date, site
+from finiexragengine.core.digest.image_cache import TILE_HEIGHT, TILE_WIDTH
 from finiexragengine.types.config_types.briefing_types import BriefingConfig
 from finiexragengine.types.digest_types import (
     BriefingEpisode,
@@ -23,6 +30,8 @@ from finiexragengine.types.digest_types import (
     BriefingItem,
     BriefingSelection,
     BriefingText,
+    InlineImage,
+    StoryImage,
     WrittenItem,
 )
 
@@ -81,13 +90,34 @@ def paragraphs(text: str) -> List[str]:
     return [part.strip() for part in re.split(r'\n\s*\n|\n', text or '') if part.strip()]
 
 
+_BOLD_WORDS = (2, 8)               # a bold phrase outside this many words marks nothing
+
+
+def bold_once(paragraphs_html: List[str], phrase: str) -> Tuple[List[str], bool]:
+    """The escaped paragraphs with the phrase's first exact occurrence in bold, and whether it was found. The
+    phrase is escaped the same way as the text, so a quote or an ampersand in it still matches."""
+    words = len(phrase.split())
+    target = html.escape(phrase.strip())
+    if not target or not _BOLD_WORDS[0] <= words <= _BOLD_WORDS[1]:
+        return paragraphs_html, False
+    for position, part in enumerate(paragraphs_html):
+        if target in part:
+            marked = part.replace(target, f'<strong style="font-weight:700">{target}</strong>', 1)
+            return paragraphs_html[:position] + [marked] + paragraphs_html[position + 1:], True
+    return paragraphs_html, False
+
+
 def _number(value: float, config: BriefingConfig) -> str:
     return f'{value:g}'.replace('.', config.labels['decimal'])
 
 
 def render_issue(selection: BriefingSelection, text: BriefingText, config: BriefingConfig,
-                 moment: datetime) -> BriefingIssue:
+                 moment: datetime, images: Optional[Dict[Tuple[str, int], StoryImage]] = None) -> BriefingIssue:
+    """The issue as HTML and plain text. `images` maps (section, index) to a story's resolved image."""
     labels = config.labels
+    images = images or {}
+    shown: Dict[str, StoryImage] = {}           # the tiles used, by file name — each travels once
+    bolded = 0
     escape = html.escape
     subject = f'{config.title} · {issue_date(config, moment)}'
     theme = config.theme
@@ -117,17 +147,31 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
             parts.append(link(episode.trigger_url, site(episode.trigger_url)))
         return ' · '.join(parts)
 
-    def body_of(written: str, role: str = 'text', style: str = 'margin:0 0 8px') -> str:
-        return ''.join(f'<p {css(role, style)}>{escape(part)}</p>' for part in paragraphs(written))
+    def body_of(written: str, role: str = 'text', style: str = 'margin:0 0 8px', bold: str = '') -> str:
+        nonlocal bolded
+        parts = [escape(part) for part in paragraphs(written)]
+        if bold and config.markup:
+            parts, found = bold_once(parts, bold)
+            bolded += found
+        return ''.join(f'<p {css(role, style)}>{part}</p>' for part in parts)
 
-    def stories(written: List[WrittenItem], metas: List[str], size: int) -> str:
+    def tile(image: Optional[StoryImage]) -> str:
+        if image is None:
+            return ''
+        shown[image.tile.name] = image
+        return (f'<img src="cid:{image.tile.stem}@briefing" width="{TILE_WIDTH}" height="{TILE_HEIGHT}" '
+                f'align="right" alt="{escape(image.subject, quote=True)}" '
+                'style="float:right;margin:4px 0 6px 16px;border:0">')
+
+    def stories(written: List[WrittenItem], metas: List[str], size: int, section_id: str) -> str:
         # A hairline between two stories of a section, so one visibly ends before the next begins; none after the
         # last, where the next section's heading does that.
         divider = f'<div class="fx-divider" style="border-top:1px solid {c["divider"]};margin:0 0 16px"></div>'
         return divider.join(
-            f'<p {css("text", f"font-weight:600;font-size:{size}px;margin:0 0 4px")}>{escape(w.title)}</p>'
-            f'{body_of(w.text)}<p {css("meta", "margin:0 0 18px;font-size:12px")}>{m}</p>'
-            for w, m in zip(written, metas))
+            tile(images.get((section_id, index)))
+            + f'<p {css("text", f"font-weight:600;font-size:{size}px;margin:0 0 4px")}>{escape(w.title)}</p>'
+            f'{body_of(w.text, bold=w.bold)}<p {css("meta", "margin:0 0 18px;font-size:12px")}>{m}</p>'
+            for index, (w, m) in enumerate(zip(written, metas)))
 
     def section(label: str, note: str = '') -> str:
         style = ('font-size:13px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;'
@@ -159,7 +203,7 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
             for line, item in zip(text.more, selection.more)) + '</ul>'
     tech = ''
     if text.tech:
-        tech = section(labels['tech']) + stories(text.tech, [meta(item) for item in selection.tech], 16)
+        tech = section(labels['tech']) + stories(text.tech, [meta(item) for item in selection.tech], 16, 'tech')
     if text.tech_more:
         tech += (f'<p {css("text", "margin:0 0 4px;font-size:13px;font-weight:600")}>{escape(labels["tech_more"])}</p>'
                  '<ul style="margin:0 0 8px;padding-left:18px;font-size:13px">' + ''.join(
@@ -168,8 +212,15 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
     feeds = ''
     if text.feeds:
         feeds = section(labels['feeds'], labels['feeds_note']) + stories(
-            text.feeds, [alarm_meta(e) for e in selection.unconfirmed], 16)
+            text.feeds, [alarm_meta(e) for e in selection.unconfirmed], 16, 'feeds')
     footer = labels['footer'].format(threshold=_number(config.match_threshold, config))
+    top = section(labels['top']) + stories(text.top, [meta(item) for item in selection.top], 17, 'top')
+    # Every story is built by now, so `shown` holds every tile used. Each file once, with its licence; a portrait with its author, whom its licence asks to be named.
+    credits = '; '.join(f'{image.commons.rsplit(".", 1)[0]} ({image.licence or "licence not stated"}'
+                        + (f', {image.artist}' if image.kind == 'person' and image.artist else '') + ')'
+                        for image in shown.values())
+    credit_line = (f'<p {css("faint", "margin:6px 0 0;font-size:11px")}>'
+                   f'{escape(labels["image_credits"].format(credits=credits))}</p>') if credits else ''
 
     # Every theme writes its background into the mail: a client's own recolouring is then predictable, and a dark
     # issue is dark in every client.
@@ -178,14 +229,14 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
             f'<h1 {css("text", "font-size:22px;font-weight:600;margin:0 0 6px")}>{escape(subject)}</h1>'
             f'<div class="fx-rule" style="border-top:2px solid {c["accent"]};margin:0 0 14px"></div>'
             + body_of(text.intro, 'intro', 'margin:0 0 10px')
-            + section(labels['top']) + stories(text.top, [meta(item) for item in selection.top], 17)
+            + top
             + more
             + lines(labels['week_ahead'], text.week_ahead)
             + lines(labels['today'], text.today)
             + lines(labels['outcomes'], outcome_lines)
             + tech + feeds
             + f'<p {css("faint", "margin:22px 0 0;font-size:11px")}>{escape(labels["legend"])}<br>'
-              f'{escape(footer)}</p></div>')
+              f'{escape(footer)}</p>{credit_line}</div>')
     # A whole document: the colour-scheme declaration and the dark rule need a head. `auto` declares both
     # schemes and recolours in dark mode; `light` and `dark` declare their one scheme.
     scheme = {'auto': 'light dark', 'light': 'light', 'dark': 'dark'}[theme]
@@ -228,5 +279,8 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
         for w, e in zip(text.feeds, selection.unconfirmed):
             plain += plain_story(w, f'  {labels["recognised"]} {episode_line(e, config)}'
                                     + (f' · {e.trigger_url}' if e.trigger_url.startswith('http') else ''))
-    plain += ['', labels['legend'], footer]
-    return BriefingIssue(subject=subject, html=body, text='\n'.join(plain), words=prose_words(text))
+    plain += ['', labels['legend'], footer] + ([labels['image_credits'].format(credits=credits)] if credits else [])
+    inline = [InlineImage(cid=f'{image.tile.stem}@briefing', data=image.tile.read_bytes()) for image in shown.values()]
+    marked = len(text.top) + len(text.tech) + len(text.feeds) if config.markup else 0
+    return BriefingIssue(subject=subject, html=body, text='\n'.join(plain), words=prose_words(text), images=inline,
+                         bold=bolded, marked=marked)

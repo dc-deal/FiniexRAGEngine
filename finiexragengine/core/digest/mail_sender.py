@@ -19,6 +19,7 @@ from email.utils import formatdate, make_msgid, parseaddr
 from typing import Callable, Dict, List, Optional, Protocol, Sequence
 
 from finiexragengine.types.config_types.app_config_types import MailboxConfig, OutboundMailConfig
+from finiexragengine.types.digest_types import InlineImage
 
 SmtpFactory = Callable[..., smtplib.SMTP]
 
@@ -40,8 +41,8 @@ class SendResult:
 class MailDelivery(Protocol):
     """What a caller needs from outbound mail: one issue to a list of recipients, and a result that never raises."""
 
-    def send(self, recipients: Sequence[str], subject: str, text: str,
-             html: Optional[str] = None) -> SendResult: ...
+    def send(self, recipients: Sequence[str], subject: str, text: str, html: Optional[str] = None,
+             related: Sequence[InlineImage] = ()) -> SendResult: ...
 
 
 @dataclass(frozen=True)
@@ -82,8 +83,10 @@ def resolve_account(config: OutboundMailConfig,
 
 
 def build_message(sender: str, recipients: Sequence[str], subject: str, text: str,
-                  html: Optional[str] = None) -> EmailMessage:
-    """A multipart message: the plain text first, the HTML as its alternative (what most clients show)."""
+                  html: Optional[str] = None, related: Sequence[InlineImage] = ()) -> EmailMessage:
+    """A multipart message: the plain text first, the HTML as its alternative (what most clients show), and the
+    HTML's images inside it (`multipart/related`), which the HTML refers to as `cid:<cid>` — carried in the mail,
+    so no client blocks them as remote content."""
     message = EmailMessage()
     message['From'] = sender
     message['To'] = ', '.join(recipients)
@@ -94,6 +97,10 @@ def build_message(sender: str, recipients: Sequence[str], subject: str, text: st
     message.set_content(text)
     if html is not None:
         message.add_alternative(html, subtype='html')
+        html_part = message.get_payload()[1]
+        for image in related:
+            html_part.add_related(image.data, maintype='image', subtype=image.subtype, cid=f'<{image.cid}>',
+                                  filename=f'{image.cid.split("@")[0]}.{image.subtype}')
     return message
 
 
@@ -104,8 +111,8 @@ class MailSender:
         self._account = account
         self._smtp_factory = smtp_factory
 
-    def send(self, recipients: Sequence[str], subject: str, text: str,
-             html: Optional[str] = None) -> SendResult:
+    def send(self, recipients: Sequence[str], subject: str, text: str, html: Optional[str] = None,
+             related: Sequence[InlineImage] = ()) -> SendResult:
         """One message per recipient, in one session: each copy is addressed to its reader alone, with its own
         Message-ID. A recipient the server refuses is named in `refused` and the others still get theirs; a failure
         of the session itself (the connection, the login, a sending quota) stops there, and the recipients not
@@ -121,7 +128,8 @@ class MailSender:
                 smtp.login(account.username, account.password)
                 for recipient in recipients:
                     try:
-                        refused = smtp.send_message(build_message(account.sender, [recipient], subject, text, html))
+                        refused = smtp.send_message(build_message(account.sender, [recipient], subject, text, html,
+                                                                  related))
                     except smtplib.SMTPRecipientsRefused:
                         # This reader's address only: smtplib has reset the transaction, the session goes on.
                         refused = {recipient: None}

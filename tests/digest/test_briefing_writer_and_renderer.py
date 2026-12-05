@@ -4,6 +4,7 @@ The call: the shipped public instruction receives the facts as data and nothing 
 is an LLM error. The renderer: what the engine measured never passes through the model, the link names the site it
 leads to, and the word count is the model's prose only.
 """
+import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -22,6 +23,9 @@ from finiexragengine.types.digest_types import (
     BriefingAnswer,
     BriefingText,
     FollowUp,
+    ImageSubject,
+    MarkedBriefingAnswer,
+    StoryImage,
     WeekAheadItem,
     WrittenItem,
     WrittenOutcome,
@@ -35,10 +39,11 @@ _NOW = datetime(2026, 12, 1, 5, 0, tzinfo=UTC)
 
 class _Provider:
     def __init__(self, data: dict) -> None:
-        self.data, self.prompts = data, []
+        self.data, self.prompts, self.schemas = data, [], []
 
     def complete_structured(self, prompt: str, json_schema: dict) -> LlmCompletion:
         self.prompts.append(prompt)
+        self.schemas.append(json_schema)
         return LlmCompletion(data=self.data, usage=LlmUsage(prompt_tokens=4000, completion_tokens=1000),
                              model='m-2026')
 
@@ -209,3 +214,88 @@ def test_the_theme_follows_the_client_by_default_and_can_be_fixed_dark_or_light(
     light_config.theme = 'light'
     light = render_issue(_selection(), _text(), light_config, _NOW).html
     assert '<meta name="color-scheme" content="light">' in light and '@media' not in light
+
+
+def _marked_answer() -> dict:
+    answer = _answer()
+    answer['top'] = [{'index': 0, 'title': 'Rates held', 'text': 'Rates & bonds: the bank held at 4.5%. It held again.',
+                      'bold': 'the bank held at 4.5%', 'images': [{'kind': 'company', 'name': 'Example Bank'}]},
+                     {'index': 1, 'title': 'Bold claim', 'text': 'Someone said something.', 'bold': 'not in the text',
+                      'images': []}]
+    answer['tech'] = [{'index': 0, 'title': 'New model', 'text': 'A model came out.', 'bold': '', 'images': []}]
+    answer['feeds'] = [{'index': 0, 'title': 'Coin slides', 'text': 'The coin slid.', 'bold': 'The coin slid',
+                        'images': [{'kind': 'symbol', 'name': 'Coin'}]}]
+    return answer
+
+
+def _marked_config() -> BriefingConfig:
+    config = _config()
+    config.markup, config.prompt_version = True, 6
+    return config
+
+
+def test_the_markup_is_asked_for_only_with_markup_and_paired_by_index():
+    """An instruction meets the bold and image fields only when it explains them: v6, with `markup` on."""
+    plain = _Provider(_answer())
+    BriefingWriter(plain, PromptBuilder(_PROMPTS), _config(), None).write(_selection(), 'd')
+    assert 'MarkedItem' not in json.dumps(plain.schemas[0]) and 'also carries' not in plain.prompts[0]
+
+    marked = _Provider(_marked_answer())
+    written = BriefingWriter(marked, PromptBuilder(_PROMPTS), _marked_config(), None).write(_selection(), 'd')
+    assert 'MarkedItem' in json.dumps(marked.schemas[0])
+    assert 'every entry of "top", "tech" and "feeds" also carries' in marked.prompts[0]
+    assert isinstance(written.answer, MarkedBriefingAnswer)
+
+    short = _marked_answer()
+    short['top'] = short['top'][:1]
+    text, fallbacks = complete_text(_selection(), MarkedBriefingAnswer(**short), _marked_config())
+    assert text.top[0].bold == 'the bank held at 4.5%'
+    assert text.top[0].images == [ImageSubject(kind='company', name='Example Bank')]
+    assert (text.top[1].bold, text.top[1].images, fallbacks) == ('', [], 1)    # filled from its own headline: none
+
+
+def test_the_bold_phrase_is_marked_once_where_the_text_has_it_never_in_a_title_or_the_plain_text():
+    selection = _selection()
+    text = complete_text(selection, MarkedBriefingAnswer(**_marked_answer()), _marked_config())[0]
+    text.top[0] = text.top[0].model_copy(update={'title': 'Rates & bonds', 'bold': 'Rates & bonds'})
+    issue = render_issue(selection, text, _marked_config(), _NOW)
+    # Escaped like the text, so the ampersand still matches; only the first occurrence; the title stays plain.
+    assert '<strong style="font-weight:700">Rates &amp; bonds</strong>: the bank held' in issue.html
+    assert issue.html.count('<strong') == 2                              # top 0 and the feed; 'not in the text' none
+    assert '>Rates &amp; bonds</p>' in issue.html                       # the title, unmarked
+    assert '<strong' not in issue.text and '**' not in issue.text
+    assert (issue.bold, issue.marked) == (2, 4)
+    # Without markup a phrase marks nothing, even when the text carries one.
+    assert '<strong' not in render_issue(selection, text, _config(), _NOW).html
+
+
+def test_an_image_floats_right_of_its_story_travels_inside_the_mail_and_is_credited(tmp_path):
+    tile = tmp_path / 'tile_Q1_abcd1234.png'
+    tile.write_bytes(b'png-bytes')
+    logo = StoryImage(kind='company', subject='Example Bank', item='Q1', commons='Example logo.svg',
+                      licence='Public domain', artist='Someone', tile=tile)
+    portrait = StoryImage(kind='person', subject='Jane Doe', item='Q3', commons='Jane Doe 2024.jpg',
+                          licence='CC BY-SA 4.0', artist='A. Photographer', tile=tmp_path / 'tile_Q3_x.png')
+    portrait.tile.write_bytes(b'jpeg-tile')
+    selection = _selection()
+    text = complete_text(selection, MarkedBriefingAnswer(**_marked_answer()), _marked_config())[0]
+    issue = render_issue(selection, text, _marked_config(), _NOW,
+                         {('top', 0): logo, ('tech', 0): logo, ('feeds', 0): portrait})
+    html = issue.html
+    tag = ('<img src="cid:tile_Q1_abcd1234@briefing" width="96" height="52" align="right" alt="Example Bank" '
+           'style="float:right;margin:4px 0 6px 16px;border:0">')
+    assert html.count(tag) == 2 and html.index(tag) < html.index('>Rates held</p>')      # before its title
+    assert [image.cid for image in issue.images] == ['tile_Q1_abcd1234@briefing', 'tile_Q3_x@briefing']  # once each
+    assert issue.images[0].data == b'png-bytes'
+    # Each file credited once with its licence; a portrait with its author too.
+    credits = 'Images: Wikimedia Commons — Example logo (Public domain); Jane Doe 2024 (CC BY-SA 4.0, A. Photographer)'
+    assert html.count('Example logo (Public domain)') == 1 and credits in issue.text
+    assert 'Images: Wikimedia Commons' not in render_issue(selection, text, _marked_config(), _NOW).html
+
+
+def test_markup_with_an_instruction_that_does_not_explain_it_is_refused():
+    with pytest.raises(ValueError, match='markup needs briefing v6'):
+        BriefingConfig(briefing_id='x', markup=True, prompt_version=5)
+    assert BriefingConfig(briefing_id='x', markup=True, prompt_version=6).image_sections == ['top', 'tech', 'feeds']
+    # A deployment's own family keeps its own versions in step.
+    assert BriefingConfig(briefing_id='x', markup=True, prompt_name='own_family', prompt_version=2).markup
