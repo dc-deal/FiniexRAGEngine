@@ -331,7 +331,10 @@ def _atomic_write(path: Path, text: str) -> None:
     bucket then resolve to last-writer-wins with a *whole* file, never a torn one — the guarantee
     the incremental export needs once a second scheduled writer exists (ISSUE_13)."""
     tmp = path.parent / f'.{path.name}.{os.getpid()}.tmp'
-    tmp.write_text(text, encoding='utf-8')
+    # `newline='\n'`: text mode would write every line end as the platform's, `\r\n` on Windows, so the file
+    # a package carries would differ byte for byte from the archive route's lines (found by the production
+    # suite, 2026-12-05). A bucket is rewritten whole, so files written before take `\n` at their next write.
+    tmp.write_text(text, encoding='utf-8', newline='\n')
     os.replace(tmp, path)
 
 
