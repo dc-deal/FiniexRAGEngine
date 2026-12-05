@@ -10,7 +10,7 @@ them.
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, List, Literal, Optional
+from typing import Dict, List, Literal, Optional, Tuple
 
 from pydantic import BaseModel, ConfigDict
 
@@ -181,12 +181,13 @@ class BriefingSelection:
 
 
 class ImageSubject(BaseModel):
-    """Who or what a story is about, as the writing call names it for its image: a company (its logo), a person (a
-    portrait) or a symbol (a coin's logo, a country's flag), by the name the English Wikipedia gives it. The kind
-    is closed here, where the model produces it; the resolver decides whether a free file exists."""
+    """Who or what a story is about, as the writing call names it for its image: a person (a portrait), a product
+    (its logo), a company (its logo) or a symbol (a coin's logo, a country's flag), by the name the English
+    Wikipedia gives it. The kind is closed here, where the model produces it; the resolver ranks the kinds in that
+    order and decides whether a free file exists."""
     model_config = ConfigDict(extra='forbid')
 
-    kind: Literal['company', 'person', 'symbol']
+    kind: Literal['person', 'product', 'company', 'symbol']
     name: str
 
 
@@ -219,7 +220,7 @@ class IndexedLine(BaseModel):
 
 class MarkedItem(IndexedItem):
     """A written story with its markup — sent only to an instruction that explains it (`markup` on): the bold key
-    phrase, and up to three image subjects in the rule's order (company, then person, then symbol)."""
+    phrase, and the image subjects in the rule's order (person, product, company, symbol)."""
     bold: str
     images: List[ImageSubject]
 
@@ -281,13 +282,14 @@ class StoryImage:
     credit the issue prints, and the baked tile on disk.
 
     Args:
-        kind: 'company', 'person' or 'symbol' — the rule step that found a file.
+        kind: 'person', 'product', 'company' or 'symbol' — the rule step that found a file.
         subject: The name the writing call gave.
         item: The Wikidata item, e.g. 'Q182477'.
         commons: The Commons file name, e.g. 'NVIDIA logo.svg'.
         licence: The file's short licence name, as Commons states it.
         artist: The file's author as plain text ('' when none is stated).
-        tile: The baked tile (a PNG) in the image cache.
+        tile: The subject's own baked tile (a PNG) in the image cache.
+        raw: The thumbnail it was baked from, kept for a split tile.
     """
     kind: str
     subject: str
@@ -296,6 +298,25 @@ class StoryImage:
     licence: str
     artist: str
     tile: Path
+    raw: Path
+
+
+@dataclass(frozen=True)
+class StoryTile:
+    """What one story shows: a single subject's tile, or a split tile of its first two (the higher rank top left).
+
+    Args:
+        path: The baked PNG.
+        width: Its display width, CSS pixels.
+        height: Its display height.
+        alt: The alternative text — the subjects' names.
+        images: The subjects it shows, each credited in the footer.
+    """
+    path: Path
+    width: int
+    height: int
+    alt: str
+    images: Tuple[StoryImage, ...]
 
 
 @dataclass(frozen=True)
@@ -324,6 +345,7 @@ class ImageCensus:
     cache_hits: int = 0
     fetched: int = 0
     requests: int = 0
+    splits: int = 0                  # stories that show two subjects
     notes: List[str] = field(default_factory=list)
 
 

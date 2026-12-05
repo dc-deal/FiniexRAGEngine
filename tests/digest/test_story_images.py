@@ -1,11 +1,13 @@
 """Rule-bound images for the briefing's stories — Wikidata and Commons through a fake transport, no network.
 
-The rule: the first subject with a free file wins, in the order the writing call gave them (company, person,
-symbol), and none at all is the fourth answer. A person must be human, a company or a symbol must not be. A lookup
-never blocks an issue: a throttle is waited out, a deadline cuts the rest, and a failure is a note, not a cache entry.
+The rule: the subjects are ranked person, product, company, symbol — by the code, whatever order the answer gave —
+and the first two with a free file are shown (two as a split tile, the higher rank top left); none at all is the
+last answer. A person must be human, a product, a company or a symbol must not be, and a product shows only its logo.
+A lookup never blocks an issue: a throttle is waited out, a deadline cuts the rest, and a failure is a note, not a
+cache entry.
 """
 import io
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 import httpx
 from PIL import Image
@@ -26,7 +28,7 @@ def _claim(value: Any, rank: str = 'normal', ended: bool = False) -> Dict[str, A
             'mainsnak': {'snaktype': 'value', 'datavalue': {'value': value}}}
 
 
-BUSINESS, HUMAN = {'id': 'Q4830453'}, {'id': 'Q5'}
+BUSINESS, HUMAN, SOFTWARE = {'id': 'Q4830453'}, {'id': 'Q5'}, {'id': 'Q7397'}
 
 
 class _Wiki:
@@ -34,7 +36,8 @@ class _Wiki:
 
     def __init__(self) -> None:
         self.titles: Dict[str, str] = {'Example Corp': 'Q1', 'Ripple (company)': 'Q2', 'Jane Doe': 'Q3',
-                                       'Canada': 'Q16', 'Bitcoin': 'Q8', 'Nofile Corp': 'Q7'}
+                                       'Canada': 'Q16', 'Bitcoin': 'Q8', 'Nofile Corp': 'Q7', 'Exa Model': 'Q20',
+                                       'Exa Device': 'Q21'}
         self.search: Dict[str, List[Dict[str, Any]]] = {
             'Hyperthing': [{'id': 'Q10', 'label': 'Hyperthing Labs'}, {'id': 'Q9', 'label': 'Hyperthing'}]}
         self.claims: Dict[str, Dict[str, List[Dict[str, Any]]]] = {
@@ -47,6 +50,8 @@ class _Wiki:
             'Q16': {'P31': [_claim({'id': 'Q6256'})],
                     'P41': [_claim('Old flag.svg', rank='deprecated'), _claim('Older flag.svg', ended=True),
                             _claim('Flag B.svg'), _claim('Flag of Canada.svg', rank='preferred')]},
+            'Q20': {'P31': [_claim(SOFTWARE)], 'P154': [_claim('Exa Model logo.svg')]},
+            'Q21': {'P31': [_claim({'id': 'Q1183543'})], 'P18': [_claim('Exa Device photo.jpg')]},   # a photo only
         }
         self.throttle: List[int] = []           # status codes to answer before the next Commons answer
         self.calls: List[str] = []
@@ -97,47 +102,61 @@ def _s(kind: str, name: str) -> ImageSubject:
 def test_a_company_gets_its_logo_by_its_wikipedia_title_and_the_cache_answers_the_next_issue(tmp_path):
     wiki = _Wiki()
     resolver = _resolver(tmp_path, wiki)
-    (image,) = resolver.resolve([[_s('company', 'Example Corp')]])
+    (tile,) = resolver.resolve([[_s('company', 'Example Corp')]])
+    (image,) = tile.images
     assert (image.kind, image.item, image.commons, image.licence) == ('company', 'Q1', 'Example logo.svg', 'Public domain')
-    assert image.tile.exists() and resolver.census.fetched == 1 and resolver.census.cache_hits == 0
+    assert (tile.width, tile.height, tile.alt) == (96, 52, 'Example Corp') and tile.path == image.tile
+    assert image.raw.exists() and resolver.census.fetched == 1 and resolver.census.cache_hits == 0
     # A disambiguated title reaches its item too — the case an exact-label search missed.
-    assert resolver.resolve([[_s('company', 'Ripple (company)')]])[0].commons == 'Ripple logo.svg'
+    assert resolver.resolve([[_s('company', 'Ripple (company)')]])[0].images[0].commons == 'Ripple logo.svg'
 
     calls = len(wiki.calls)
     again = _resolver(tmp_path, wiki).resolve([[_s('company', 'Example Corp')]])
-    assert again[0].commons == 'Example logo.svg' and len(wiki.calls) == calls        # no request at all
+    assert again[0].images[0].commons == 'Example logo.svg' and len(wiki.calls) == calls     # no request at all
 
 
-def test_the_first_subject_with_a_free_file_wins_and_none_at_all_is_the_fourth_answer(tmp_path):
+def test_the_code_ranks_person_product_company_symbol_and_shows_the_first_two_as_a_split_tile(tmp_path):
+    """The answer's order is only a hint: here it named the symbol first, and the code still puts the person top left."""
     resolver = _resolver(tmp_path, _Wiki())
-    found = resolver.resolve([[_s('company', 'Nofile Corp'), _s('symbol', 'Bitcoin')],     # no logo → the coin
-                              [_s('company', 'Nobody Anywhere')],                          # no item at all
-                              []])                                                          # nothing named
-    assert found[0].kind == 'symbol' and found[0].commons == 'Bitcoin.svg'
-    assert found[1] is None and found[2] is None
-    census = resolver.census
-    assert (census.lookups, census.fetched, census.cache_hits) == (3, 1, 0)
+    split, product_over_company, stand_in, nothing = resolver.resolve([
+        [_s('symbol', 'Bitcoin'), _s('company', 'Example Corp'), _s('person', 'Jane Doe')],
+        [_s('company', 'Example Corp'), _s('product', 'Exa Model')],
+        [_s('company', 'Nofile Corp'), _s('symbol', 'Bitcoin')],             # no logo → the coin stands in
+        [_s('company', 'Nobody Anywhere')]])                                  # no item at all
+    assert [image.kind for image in split.images] == ['person', 'company']   # the symbol, third, is not shown
+    assert (split.width, split.height, split.alt) == (120, 64, 'Jane Doe / Example Corp')
+    assert split.path.name.startswith('split_') and split.path.exists()
+    assert [image.kind for image in product_over_company.images] == ['product', 'company']
+    assert [image.commons for image in stand_in.images] == ['Bitcoin.svg'] and nothing is None
+    assert resolver.census.splits == 2
+    # The same pair again: the split tile is baked once.
+    again = _resolver(tmp_path, _Wiki()).resolve([[_s('person', 'Jane Doe'), _s('company', 'Example Corp')]])
+    assert again[0].path == split.path
     # "No free image" is remembered: the next issue asks nothing for it.
     assert resolver.resolve([[_s('company', 'Nobody Anywhere')]]) == [None] and resolver.census.cache_hits == 1
 
 
-def test_a_person_must_be_human_and_a_company_or_a_symbol_must_not_be(tmp_path):
+def test_a_person_must_be_human_a_product_shows_only_its_logo_and_one_item_is_shown_once(tmp_path):
     resolver = _resolver(tmp_path, _Wiki())
-    person, company_named_like_a_person, person_named_like_a_company = resolver.resolve(
-        [[_s('person', 'Jane Doe')], [_s('company', 'Jane Doe')], [_s('person', 'Example Corp')]])
-    assert person.commons == 'Jane Doe 2024.jpg' and person.artist == 'A. Photographer'
-    assert company_named_like_a_person is None and person_named_like_a_company is None
+    person, company_named_like_a_person, person_named_like_a_company, device, twice = resolver.resolve(
+        [[_s('person', 'Jane Doe')], [_s('company', 'Jane Doe')], [_s('person', 'Example Corp')],
+         [_s('product', 'Exa Device')],                                       # only a photo: never shown
+         [_s('product', 'Example Corp'), _s('company', 'Example Corp')]])     # one item under two kinds
+    assert person.images[0].commons == 'Jane Doe 2024.jpg' and person.images[0].artist == 'A. Photographer'
+    assert person.path.name.endswith('_round.png')
+    assert company_named_like_a_person is None and person_named_like_a_company is None and device is None
+    assert len(twice.images) == 1 and twice.width == 96                       # not split with itself
 
 
 def test_a_symbol_falls_back_to_its_flag_preferred_first_deprecated_and_ended_claims_skipped(tmp_path):
     (flag,) = _resolver(tmp_path, _Wiki()).resolve([[_s('symbol', 'Canada')]])
-    assert flag.commons == 'Flag of Canada.svg'
+    assert flag.images[0].commons == 'Flag of Canada.svg'
 
 
 def test_an_exact_label_is_the_fallback_when_wikipedia_has_no_page_and_only_then_is_searched(tmp_path):
     wiki = _Wiki()
-    (image,) = _resolver(tmp_path, wiki).resolve([[_s('company', 'Hyperthing')]])
-    assert image.item == 'Q9'                                   # 'Hyperthing Labs' ranked first, but not exact
+    (tile,) = _resolver(tmp_path, wiki).resolve([[_s('company', 'Hyperthing')]])
+    assert tile.images[0].item == 'Q9'                       # 'Hyperthing Labs' ranked first, but not exact
     searched = len(wiki.calls)
     _resolver(tmp_path / 'b', wiki).resolve([[_s('company', 'Example Corp')]])       # a title hit: no search
     assert 'www.wikidata.org' in wiki.calls[searched:] and wiki.calls[searched:].count('en.wikipedia.org') == 1
@@ -147,8 +166,8 @@ def test_a_throttle_is_waited_out_by_its_retry_after(tmp_path):
     wiki = _Wiki()
     wiki.throttle = [429]
     resolver = _resolver(tmp_path, wiki)
-    (image,) = resolver.resolve([[_s('company', 'Example Corp')]])
-    assert image is not None and 3.0 in resolver.waits
+    (tile,) = resolver.resolve([[_s('company', 'Example Corp')]])
+    assert tile is not None and 3.0 in resolver.waits
     assert '429 from commons.wikimedia.org · Retry-After 3s' in resolver.census.notes
 
 

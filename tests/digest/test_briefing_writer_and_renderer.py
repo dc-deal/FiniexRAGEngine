@@ -31,6 +31,7 @@ from finiexragengine.types.digest_types import (
     ImageSubject,
     MarkedBriefingAnswer,
     StoryImage,
+    StoryTile,
     WeekAheadItem,
     WrittenItem,
     WrittenOutcome,
@@ -284,21 +285,27 @@ def test_an_image_floats_right_of_its_story_travels_inside_the_mail_and_is_credi
     tile = tmp_path / 'tile_Q1_abcd1234.png'
     tile.write_bytes(b'png-bytes')
     logo = StoryImage(kind='company', subject='Example Bank', item='Q1', commons='Example logo.svg',
-                      licence='Public domain', artist='Someone', tile=tile)
+                      licence='Public domain', artist='Someone', tile=tile, raw=tmp_path / 'raw_Q1.png')
     portrait = StoryImage(kind='person', subject='Jane Doe', item='Q3', commons='Jane Doe 2024.jpg',
-                          licence='CC BY-SA 4.0', artist='A. Photographer', tile=tmp_path / 'tile_Q3_x.png')
-    portrait.tile.write_bytes(b'jpeg-tile')
+                          licence='CC BY-SA 4.0', artist='A. Photographer', tile=tmp_path / 'tile_Q3_x_round.png',
+                          raw=tmp_path / 'raw_Q3.jpg')
+    split = tmp_path / 'split_abc.png'
+    split.write_bytes(b'split-bytes')
+    single = StoryTile(path=tile, width=96, height=52, alt='Example Bank', images=(logo,))
+    pair = StoryTile(path=split, width=120, height=64, alt='Jane Doe / Example Bank', images=(portrait, logo))
     selection = _selection()
     text = complete_text(selection, MarkedBriefingAnswer(**_marked_answer()), _marked_config())[0]
     issue = render_issue(selection, text, _marked_config(), _NOW,
-                         {('top', 0): logo, ('tech', 0): logo, ('feeds', 0): portrait})
+                         {('top', 0): single, ('tech', 0): single, ('feeds', 0): pair})
     html = issue.html
     tag = ('<img src="cid:tile_Q1_abcd1234@briefing" width="96" height="52" align="right" alt="Example Bank" '
            'style="float:right;margin:4px 0 6px 16px;border:0">')
     assert html.count(tag) == 2 and html.index(tag) < html.index('>Rates held</p>')      # before its title
-    assert [image.cid for image in issue.images] == ['tile_Q1_abcd1234@briefing', 'tile_Q3_x@briefing']  # once each
+    # A split tile in its own, larger size; the alt names both subjects.
+    assert '<img src="cid:split_abc@briefing" width="120" height="64" align="right" alt="Jane Doe / Example Bank"' in html
+    assert [image.cid for image in issue.images] == ['tile_Q1_abcd1234@briefing', 'split_abc@briefing']  # once each
     assert issue.images[0].data == b'png-bytes'
-    # Each file credited once with its licence; a portrait with its author too.
+    # Each file credited once with its licence, though the logo shows in two tiles; a portrait with its author too.
     credits = 'Images: Wikimedia Commons — Example logo (Public domain); Jane Doe 2024 (CC BY-SA 4.0, A. Photographer)'
     assert html.count('Example logo (Public domain)') == 1 and credits in issue.text
     assert 'Images: Wikimedia Commons' not in render_issue(selection, text, _marked_config(), _NOW).html

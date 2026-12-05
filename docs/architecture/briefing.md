@@ -99,23 +99,26 @@ more fields for every written story of top, tech and feeds:
 - `bold`: one phrase copied exactly from the story's text, 2 to 8 words. The renderer marks its first exact
   occurrence, escaped like the text. A phrase not found marks nothing. A title, a source line and the plain-text
   part are never bolded.
-- `images`: who or what the story is about, as up to three subjects in a fixed order — the `company` the story is
-  about (a story about an executive is about the company), else the `person`, else a `symbol` (a coin, or the
-  country of a currency) — each named the way the English Wikipedia titles it. From v7 the instruction asks for
-  every kind that fits, not only the first, so a later subject stands in when an earlier one has no free image
-  (a firm without a free logo, and the coin it holds).
+- `images`: who or what the story is about, every kind that fits, each named the way the English Wikipedia titles
+  it. The kinds, in their rank: a `person`, only when the story is about what that person did or what happened to
+  them (never a spokesperson who is merely quoted); a `product` with a name of its own (a model, a device line, a
+  service); the `company`; a `symbol` (a coin, or the country of a currency). Naming every kind lets a later one
+  stand in when an earlier one has no free image (a firm without a free logo, and the coin it holds). The public
+  instruction asks for this from v8; v6 and v7 knew company, person and symbol.
 
 The schema carries these fields only with `markup`, so an older instruction never meets fields it does not
 explain. Both ride in the one writing call.
 
 **The image is chosen by rule, never by taste** (`core/digest/story_images.py`). The model names subjects; it
-never picks a picture or a URL. The first subject with a free file wins, and none at all is the fourth answer:
+never picks a picture or a URL. The code ranks them person, product, company, symbol, whatever order the answer
+gave. It shows the first two with a free file, two different items: two as a split tile, the higher rank top left,
+one alone as its own tile. None at all is the last answer — no image is more correct than a loose one:
 
 - **name → Wikidata item:** by the English Wikipedia title (redirects and disambiguated titles included), else by
   an exact label or alias — Wikidata's search runs only when the title gave nothing;
-- **item → Commons file:** a person must be an instance of human (Q5) and gives its image (P18); a company or a
-  symbol must not be human — a company gives its logo (P154), a symbol its logo or else its flag (P41). Deprecated
-  or ended claims are skipped, a preferred one comes first;
+- **item → Commons file:** a person must be an instance of human (Q5) and gives its image (P18); a product, a
+  company or a symbol must not be human — a product or a company gives its logo (P154), never a product photo, and
+  a symbol its logo or else its flag (P41). Deprecated or ended claims are skipped, a preferred one comes first;
 - **file → thumbnail** at one of Commons' standard widths, with its licence and author.
 
 On the network the stage is polite and bounded: a pause between requests, a 429 or 503 waited out by its
@@ -126,11 +129,15 @@ issue, and a warm cache asks for almost nothing.
 
 **The cache** (`core/digest/image_cache.py`, `image_cache_dir`) keeps each subject's answer: the item, the file,
 its credit and the tile on disk, or "no free image". A file is fetched again after 90 days; "no free image" is
-asked again after 30. A recurring company costs no request after its first issue. **The stored artifact is the
-tile**: a white rounded card with the image centred, transparent corners, one PNG of a few KB at twice its display
-size. A mail client in dark mode recolours backgrounds but never an image's pixels, so a dark logo keeps its white
-ground in every client and theme. A white table cell around a transparent logo was turned dark by a client's
-own dark mode.
+asked again after 30. A recurring company costs no request after its first issue. **What the issue shows is a
+baked tile**: a white rounded card, transparent corners, one PNG of a few KB at twice its display size. A mail
+client in dark mode recolours backgrounds but never an image's pixels, so a dark logo keeps its white ground in
+every client and theme. A white table cell around a transparent logo was turned dark by a client's own dark mode.
+One subject is a single tile (96 × 52): a logo or a flag fitted in, a person as a round crop from the top of the
+portrait — an upright photo in a landscape card shrinks to a sliver. Two subjects share a split tile, larger
+(120 × 64) so both stay legible: a thin diagonal through the middle, the higher rank top left, the second bottom
+right. The cache keeps each subject's thumbnail beside its tile, so a split tile is baked from them on first use
+and kept under a name drawn from both.
 
 In the issue the tile floats right of the story's title and the text flows around it (`align="right"` for Outlook's
 Word engine, `float:right` for every other client). The tiles travel inside the mail as inline parts

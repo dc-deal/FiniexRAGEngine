@@ -1,17 +1,19 @@
 """Rule-bound images for the briefing's stories — who or what a story is about, as a free file from Wikidata and
 Wikimedia Commons, or nothing.
 
-The writing call names up to three subjects per story in a fixed order (`ImageSubject`): the company the story is
-about, else the person, else a symbol (a coin, or the country of a currency). This unit decides whether a free file
-exists, in that order; the first subject with one wins, and none at all is the fourth answer. It never chooses a
+The writing call names the subjects of each story (`ImageSubject`): the person the story is about, a product, the
+company, a symbol (a coin, or the country of a currency). This unit ranks them in exactly that order — whatever order
+the answer gave — and decides whether a free file exists: the first two subjects with one are shown (two as a split
+tile, the higher rank top left), one alone as its own tile, and none at all is the last answer. It never chooses a
 picture of its own and never shows a news photo: an image says who or what the story is about, or the story has
 none.
 
 - **Name → Wikidata item.** First by the English Wikipedia title (it follows redirects and understands a
   disambiguated title such as "Ripple (company)"), then by an exact label or alias in Wikidata's search.
-- **Item → Commons file, by kind.** A person must be an instance of human (Q5) and gives its image (P18). A company
-  or a symbol must not be human: a company gives its logo (P154), a symbol its logo, else its flag (P41). A claim
-  marked deprecated or ended (P582) is skipped; a preferred one comes first.
+- **Item → Commons file, by kind.** A person must be an instance of human (Q5) and gives its image (P18). A product,
+  a company or a symbol must not be human: a product or a company gives its logo (P154) — never a product photo —, a
+  symbol its logo, else its flag (P41). A claim marked deprecated or ended (P582) is skipped; a preferred one comes
+  first.
 - **File → thumbnail** at one of Commons' standard widths (other widths are throttled), with its licence and author.
 
 On the network it is polite and bounded: one request at a time with a pause between them, a 429 or 503 waited out
@@ -26,7 +28,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence
 import httpx
 
 from finiexragengine.core.digest.image_cache import ImageCache
-from finiexragengine.types.digest_types import CommonsFile, ImageCensus, ImageSubject, StoryImage
+from finiexragengine.types.digest_types import CommonsFile, ImageCensus, ImageSubject, StoryImage, StoryTile
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +39,9 @@ _THUMB_WIDTH = 250            # a Commons standard thumbnail width, more than tw
 _TRIES = 3
 _MAX_WAIT_SECONDS = 60.0
 _HUMAN = 'Q5'
+# The rule's order, enforced here whatever order the answer gave.
+KIND_RANK: Dict[str, int] = {'person': 0, 'product': 1, 'company': 2, 'symbol': 3}
+_SHOWN = 2                    # a story shows at most two subjects: a split tile
 
 
 class _OutOfTime(Exception):
@@ -60,44 +65,65 @@ class StoryImages:
         self._client = client or httpx.Client(timeout=20.0, follow_redirects=True)
         self._client.headers['User-Agent'] = agent
         self._ends_at = 0.0
+        self._out_of_time = False
         self._census = ImageCensus()
 
-    def resolve(self, stories: Sequence[Sequence[ImageSubject]]) -> List[Optional[StoryImage]]:
-        """One image or None per story, in the stories' order. The census of this call is `census`."""
+    def resolve(self, stories: Sequence[Sequence[ImageSubject]]) -> List[Optional[StoryTile]]:
+        """One tile or None per story, in the stories' order: the first two subjects with a free file, in the rule's
+        order and two different items, as a split tile — or the one found, as its own. The census of this call is
+        `census`."""
         self._census = ImageCensus()
         self._ends_at = self._clock() + self._deadline_seconds
-        found: List[Optional[StoryImage]] = []
-        out_of_time = False
+        self._out_of_time = False
+        found: List[Optional[StoryTile]] = []
         for subjects in stories:
-            image: Optional[StoryImage] = None
-            for subject in subjects:
-                self._census.lookups += 1
-                fresh, cached = self._cache.get(subject.kind, subject.name)
-                if fresh:
-                    self._census.cache_hits += 1
-                    if cached is not None:
-                        image = cached
-                        break
-                    continue
-                if out_of_time:
-                    continue
-                try:
-                    image = self._cache.put(subject.kind, subject.name, self._find(subject))
-                    if image is not None:
-                        self._census.fetched += 1
-                except _OutOfTime:
-                    out_of_time = True
-                    self._census.notes.append(f'image deadline {self._deadline_seconds:.0f}s reached')
-                except (httpx.HTTPError, ValueError, KeyError) as exc:
-                    # A failed lookup is not "no free image": nothing is cached, the next issue asks again.
-                    self._census.notes.append(f'image lookup failed: {type(exc).__name__}')
-                    logger.warning('[BRIEFING] image lookup for %s %r failed: %s', subject.kind, subject.name,
-                                   type(exc).__name__)
-                if image is not None:
+            images: List[StoryImage] = []
+            for subject in sorted(subjects, key=lambda chosen: KIND_RANK.get(chosen.kind, len(KIND_RANK))):
+                if len(images) == _SHOWN:
                     break
-            found.append(image)
+                image = self._image_for(subject)
+                if image is not None and all(image.item != kept.item for kept in images):
+                    images.append(image)
+            found.append(self._tile(images))
         self._cache.save()
         return found
+
+    def _image_for(self, subject: ImageSubject) -> Optional[StoryImage]:
+        """One subject's image: from the cache when it is fresh there, else looked up — never past the deadline."""
+        self._census.lookups += 1
+        fresh, cached = self._cache.get(subject.kind, subject.name)
+        if fresh:
+            self._census.cache_hits += 1
+            return cached
+        if self._out_of_time:
+            return None
+        try:
+            image = self._cache.put(subject.kind, subject.name, self._find(subject))
+        except _OutOfTime:
+            self._out_of_time = True
+            self._census.notes.append(f'image deadline {self._deadline_seconds:.0f}s reached')
+            return None
+        except (httpx.HTTPError, ValueError, KeyError) as exc:
+            # A failed lookup is not "no free image": nothing is cached, the next issue asks again.
+            self._census.notes.append(f'image lookup failed: {type(exc).__name__}')
+            logger.warning('[BRIEFING] image lookup for %s %r failed: %s', subject.kind, subject.name,
+                           type(exc).__name__)
+            return None
+        if image is not None:
+            self._census.fetched += 1
+        return image
+
+    def _tile(self, images: List[StoryImage]) -> Optional[StoryTile]:
+        if not images:
+            return None
+        try:
+            tile = self._cache.tile_for(images)
+        except (OSError, ValueError) as exc:
+            self._census.notes.append(f'image tile failed: {type(exc).__name__}')
+            return None
+        if len(tile.images) > 1:
+            self._census.splits += 1
+        return tile
 
     @property
     def census(self) -> ImageCensus:
@@ -141,7 +167,8 @@ class StoryImages:
             return next(iter(self._values(item, 'P18')), None) if human else None
         if human:
             return None
-        for prop in ('P154',) if kind == 'company' else ('P154', 'P41'):
+        # A product or a company by its logo only — never a product photo; a symbol by its logo, else its flag.
+        for prop in ('P154', 'P41') if kind == 'symbol' else ('P154',):
             files = self._values(item, prop)
             if files:
                 return files[0]

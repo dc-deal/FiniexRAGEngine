@@ -10,8 +10,8 @@ a story on the engine's beat that the engine did not flag. Inline styles only: m
 and most of CSS. A text the model wrote in paragraphs keeps them.
 
 With `markup` on, a written story carries its bold key phrase — marked at its first exact occurrence in the text,
-never in a title or the plain text — and, in `image_sections`, its image: a baked tile (`image_cache.py`) that floats
-right of the title, the text flowing around it (`align="right"` for Outlook's Word engine, `float:right` for every
+never in a title or the plain text — and, in `image_sections`, its tile: one subject, or two split by a diagonal
+(`image_cache.py`), floating right of the title, the text flowing around it (`align="right"` for Outlook's Word engine, `float:right` for every
 other client). The tiles travel inside the mail as inline parts (`BriefingIssue.images`, referred to by `cid:`), so
 no client blocks them as remote content, and a footer line credits each file.
 """
@@ -22,7 +22,6 @@ from typing import Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
 from finiexragengine.core.digest.briefing_selector import episode_line, local_time, short_date, site
-from finiexragengine.core.digest.image_cache import TILE_HEIGHT, TILE_WIDTH
 from finiexragengine.types.config_types.briefing_types import BriefingConfig
 from finiexragengine.types.digest_types import (
     BriefingEpisode,
@@ -32,6 +31,7 @@ from finiexragengine.types.digest_types import (
     BriefingText,
     InlineImage,
     StoryImage,
+    StoryTile,
     WrittenItem,
 )
 
@@ -112,11 +112,11 @@ def _number(value: float, config: BriefingConfig) -> str:
 
 
 def render_issue(selection: BriefingSelection, text: BriefingText, config: BriefingConfig,
-                 moment: datetime, images: Optional[Dict[Tuple[str, int], StoryImage]] = None) -> BriefingIssue:
-    """The issue as HTML and plain text. `images` maps (section, index) to a story's resolved image."""
+                 moment: datetime, images: Optional[Dict[Tuple[str, int], StoryTile]] = None) -> BriefingIssue:
+    """The issue as HTML and plain text. `images` maps (section, index) to the tile a story shows."""
     labels = config.labels
     images = images or {}
-    shown: Dict[str, StoryImage] = {}           # the tiles used, by file name — each travels once
+    shown: Dict[str, StoryTile] = {}            # the tiles used, by file name — each travels once
     bolded = 0
     escape = html.escape
     subject = f'{config.title} · {issue_date(config, moment)}'
@@ -155,12 +155,12 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
             bolded += found
         return ''.join(f'<p {css(role, style)}>{part}</p>' for part in parts)
 
-    def tile(image: Optional[StoryImage]) -> str:
-        if image is None:
+    def tile(shows: Optional[StoryTile]) -> str:
+        if shows is None:
             return ''
-        shown[image.tile.name] = image
-        return (f'<img src="cid:{image.tile.stem}@briefing" width="{TILE_WIDTH}" height="{TILE_HEIGHT}" '
-                f'align="right" alt="{escape(image.subject, quote=True)}" '
+        shown[shows.path.name] = shows
+        return (f'<img src="cid:{shows.path.stem}@briefing" width="{shows.width}" height="{shows.height}" '
+                f'align="right" alt="{escape(shows.alt, quote=True)}" '
                 'style="float:right;margin:4px 0 6px 16px;border:0">')
 
     def stories(written: List[WrittenItem], metas: List[str], size: int, section_id: str) -> str:
@@ -215,10 +215,15 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
             text.feeds, [alarm_meta(e) for e in selection.unconfirmed], 16, 'feeds')
     footer = labels['footer'].format(threshold=_number(config.match_threshold, config))
     top = section(labels['top']) + stories(text.top, [meta(item) for item in selection.top], 17, 'top')
-    # Every story is built by now, so `shown` holds every tile used. Each file once, with its licence; a portrait with its author, whom its licence asks to be named.
+    # Every story is built by now, so `shown` holds every tile used. Each file once, with its licence; a portrait
+    # with its author, whom its licence asks to be named.
+    credited: Dict[str, StoryImage] = {}
+    for shows in shown.values():
+        for image in shows.images:
+            credited.setdefault(image.commons, image)
     credits = '; '.join(f'{image.commons.rsplit(".", 1)[0]} ({image.licence or "licence not stated"}'
                         + (f', {image.artist}' if image.kind == 'person' and image.artist else '') + ')'
-                        for image in shown.values())
+                        for image in credited.values())
     credit_line = (f'<p {css("faint", "margin:6px 0 0;font-size:11px")}>'
                    f'{escape(labels["image_credits"].format(credits=credits))}</p>') if credits else ''
 
@@ -280,7 +285,7 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
             plain += plain_story(w, f'  {labels["recognised"]} {episode_line(e, config)}'
                                     + (f' · {e.trigger_url}' if e.trigger_url.startswith('http') else ''))
     plain += ['', labels['legend'], footer] + ([labels['image_credits'].format(credits=credits)] if credits else [])
-    inline = [InlineImage(cid=f'{image.tile.stem}@briefing', data=image.tile.read_bytes()) for image in shown.values()]
+    inline = [InlineImage(cid=f'{shows.path.stem}@briefing', data=shows.path.read_bytes()) for shows in shown.values()]
     marked = len(text.top) + len(text.tech) + len(text.feeds) if config.markup else 0
     return BriefingIssue(subject=subject, html=body, text='\n'.join(plain), words=prose_words(text), images=inline,
                          bold=bolded, marked=marked)

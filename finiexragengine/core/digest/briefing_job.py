@@ -68,7 +68,7 @@ from finiexragengine.types.digest_types import (
     BriefingSelection,
     BriefingText,
     FollowUp,
-    StoryImage,
+    StoryTile,
     WeekAheadItem,
     WrittenBriefing,
 )
@@ -270,7 +270,7 @@ class BriefingJob:
         else:
             text, result.fallbacks = complete_text(selection, None, config)
             issue = render_issue(selection, text, config, now)
-        found: Dict[Tuple[str, int], StoryImage] = {}
+        found: Dict[Tuple[str, int], StoryTile] = {}
         if config.markup:
             # Images for the chosen text only — the word count never depended on them — then the issue once more,
             # with its bold phrases and tiles.
@@ -300,8 +300,8 @@ class BriefingJob:
                 self._state.record(result.slot, now)
         return self._logged(result, timer)
 
-    def _story_images(self, text: BriefingText, result: BriefingRunResult) -> Dict[Tuple[str, int], StoryImage]:
-        """Each story of `image_sections` to its image, by (section, index). A failure of the stage as a whole (the
+    def _story_images(self, text: BriefingText, result: BriefingRunResult) -> Dict[Tuple[str, int], StoryTile]:
+        """Each story of `image_sections` to its tile, by (section, index). A failure of the stage as a whole (the
         cache's disk, say) is a note: the issue goes out without images."""
         written = {'top': text.top, 'tech': text.tech, 'feeds': text.feeds}
         keys = [(name, index) for name in self._config.image_sections for index in range(len(written[name]))]
@@ -318,7 +318,7 @@ class BriefingJob:
         return found
 
     def _keep(self, issue: BriefingIssue, selection: BriefingSelection, local: datetime,
-              images: Optional[Dict[Tuple[str, int], StoryImage]] = None) -> Path:
+              images: Optional[Dict[Tuple[str, int], StoryTile]] = None) -> Path:
         """The rendered issue as a file — the record of what went out, and the preview of what would — and beside
         it the selection it was written from: every story with its source, tag and link, the episodes, the
         week-ahead items with their follow-ups, and each story's image (subject, item, file). What a reader asks
@@ -333,10 +333,10 @@ class BriefingJob:
         path.write_text(page, encoding='utf-8')
         record: Dict[str, Any] = asdict(selection)
         if images:
-            record['images'] = {f'{section} {index}': {'kind': image.kind, 'subject': image.subject,
-                                                       'item': image.item, 'commons': image.commons,
-                                                       'licence': image.licence}
-                                for (section, index), image in images.items()}
+            record['images'] = {f'{section} {index}': [{'kind': image.kind, 'subject': image.subject,
+                                                        'item': image.item, 'commons': image.commons,
+                                                        'licence': image.licence} for image in shows.images]
+                                for (section, index), shows in images.items()}
         path.with_suffix('.json').write_text(json.dumps(record, indent=1, ensure_ascii=False, default=str),
                                              encoding='utf-8')
         return path
@@ -372,8 +372,9 @@ def format_census(result: BriefingRunResult) -> str:
         parts.append(f'bold {result.bold}/{result.marked}')
     if result.image_census is not None:
         census = result.image_census
-        parts.append(f'images {result.images}/{result.image_slots} '
-                     f'(cache {census.cache_hits}/{census.lookups}, fetched {census.fetched})')
+        parts.append(f'images {result.images}/{result.image_slots} ('
+                     + (f'{census.splits} split, ' if census.splits else '')
+                     + f'cache {census.cache_hits}/{census.lookups}, fetched {census.fetched})')
     if result.fallbacks:
         parts.append(f'{result.fallbacks} filled from their own headline')
     parts += [f'note: {note}' for note in result.notes]

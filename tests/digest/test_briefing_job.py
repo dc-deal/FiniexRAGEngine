@@ -35,6 +35,7 @@ from finiexragengine.types.digest_types import (
     MarkedBriefingAnswer,
     MarkedItem,
     StoryImage,
+    StoryTile,
     BriefingSelection,
     InlineImage,
     WrittenBriefing,
@@ -304,8 +305,9 @@ class _Images:
     def resolve(self, stories):
         self.asked = [list(subjects) for subjects in stories]
         self.census = ImageCensus(lookups=sum(len(s) for s in stories), cache_hits=1, fetched=0)
-        return [StoryImage(kind='company', subject='Example Bank', item='Q1', commons='Example logo.svg',
-                           licence='Public domain', artist='', tile=self.tile)
+        image = StoryImage(kind='company', subject='Example Bank', item='Q1', commons='Example logo.svg',
+                           licence='Public domain', artist='', tile=self.tile, raw=self.tile)
+        return [StoryTile(path=self.tile, width=96, height=52, alt='Example Bank', images=(image,))
                 if any(subject.name == 'Example Bank' for subject in subjects) else None for subjects in stories]
 
 
@@ -328,8 +330,8 @@ def test_with_markup_the_chosen_text_gets_its_images_and_the_issue_carries_them_
     kept = Path(result.preview).read_text(encoding='utf-8')
     assert 'src="data:image/png;base64,cG5nLWJ5dGVz"' in kept and 'cid:' not in kept
     record = json.loads(Path(result.preview).with_suffix('.json').read_text(encoding='utf-8'))
-    assert record['images'] == {'top 0': {'kind': 'company', 'subject': 'Example Bank', 'item': 'Q1',
-                                          'commons': 'Example logo.svg', 'licence': 'Public domain'}}
+    assert record['images'] == {'top 0': [{'kind': 'company', 'subject': 'Example Bank', 'item': 'Q1',
+                                           'commons': 'Example logo.svg', 'licence': 'Public domain'}]}
 
     # Without markup no image is asked for, and the census says nothing of either.
     plain = _StubbedJob(_config(tmp_path / 'p'), _Writer(40), _Sender(), _selection(), _Images(tile)).run(_NOW, send=True)
