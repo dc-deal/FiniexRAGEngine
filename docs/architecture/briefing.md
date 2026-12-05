@@ -101,7 +101,9 @@ more fields for every written story of top, tech and feeds:
   part are never bolded.
 - `images`: who or what the story is about, as up to three subjects in a fixed order — the `company` the story is
   about (a story about an executive is about the company), else the `person`, else a `symbol` (a coin, or the
-  country of a currency) — each named the way the English Wikipedia titles it.
+  country of a currency) — each named the way the English Wikipedia titles it. From v7 the instruction asks for
+  every kind that fits, not only the first, so a later subject stands in when an earlier one has no free image
+  (a firm without a free logo, and the coin it holds).
 
 The schema carries these fields only with `markup`, so an older instruction never meets fields it does not
 explain. Both ride in the one writing call.

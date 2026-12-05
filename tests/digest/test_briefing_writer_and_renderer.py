@@ -245,6 +245,12 @@ def test_the_markup_is_asked_for_only_with_markup_and_paired_by_index():
     assert 'MarkedItem' in json.dumps(marked.schemas[0])
     assert 'every entry of "top", "tech" and "feeds" also carries' in marked.prompts[0]
     assert isinstance(written.answer, MarkedBriefingAnswer)
+    assert 'Name every kind that fits' not in marked.prompts[0]                  # v6
+    newest = _Provider(_marked_answer())
+    config = _marked_config()
+    config.prompt_version = 7
+    BriefingWriter(newest, PromptBuilder(_PROMPTS), config, None).write(_selection(), 'd')
+    assert 'Name every kind that fits, not only the first' in newest.prompts[0]
 
     short = _marked_answer()
     short['top'] = short['top'][:1]
@@ -297,5 +303,7 @@ def test_markup_with_an_instruction_that_does_not_explain_it_is_refused():
     with pytest.raises(ValueError, match='markup needs briefing v6'):
         BriefingConfig(briefing_id='x', markup=True, prompt_version=5)
     assert BriefingConfig(briefing_id='x', markup=True, prompt_version=6).image_sections == ['top', 'tech', 'feeds']
+    with pytest.raises(ValueError, match='one line'):
+        BriefingConfig(briefing_id='x', image_contact='https://example.org\r\nX-Injected: 1')
     # A deployment's own family keeps its own versions in step.
     assert BriefingConfig(briefing_id='x', markup=True, prompt_name='own_family', prompt_version=2).markup

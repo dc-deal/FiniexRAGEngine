@@ -109,6 +109,9 @@ class BriefingConfig(BaseModel):
         self.labels = {**DEFAULT_LABELS, **self.labels}
         if self.refuse_over_words < self.max_words:
             raise ValueError(f'refuse_over_words ({self.refuse_over_words}) is below max_words ({self.max_words})')
+        # The contact travels in an HTTP header: one line, no control characters.
+        if any(ord(char) < 32 or ord(char) == 127 for char in self.image_contact):
+            raise ValueError('image_contact must be one line without control characters')
         since = MARKUP_SINCE.get(self.prompt_name)
         if self.markup and since is not None and self.prompt_version < since:
             raise ValueError(f'markup needs {self.prompt_name} v{since} or later (v{self.prompt_version} does not '

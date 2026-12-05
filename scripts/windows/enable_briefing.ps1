@@ -9,7 +9,10 @@
         Several recipients are separated by commas (-Recipient a@example.com,b@example.com) and replace the
         list; each gets a copy of their own, addressed to them alone;
       - with -SmtpHost: `outbound_mail.host`, and `from_mailbox` with -FromMailbox, in user_configs/app_config.json;
-      - with -SenderName: `outbound_mail.sender` as 'Name <account>', the account being the one that signs in.
+      - with -SenderName: `outbound_mail.sender` as 'Name <account>', the account being the one that signs in;
+      - with -ImageContact: `image_contact` in the briefing's machine file - the contact Wikimedia's User-Agent
+        carries for the image lookups (an address or a URL; 'none' removes it). Given alone, it changes nothing
+        else: the switch and the recipients stay as they are.
 
     Then it loads the configuration with the engine and checks what the briefing needs to be scheduled: the
     briefing exists, its e-mail source is enabled, an outbound account resolves, its instruction template exists
@@ -23,6 +26,9 @@
 
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows\enable_briefing.ps1 -Briefing <id> -Disable
+
+.EXAMPLE
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows\enable_briefing.ps1 -Briefing <id> -ImageContact https://example.org/contact
 #>
 param(
     [Parameter(Mandatory = $true)][string]$Briefing,
@@ -30,6 +36,7 @@ param(
     [string]$SmtpHost = '',
     [string]$FromMailbox = '',
     [string]$SenderName = '',
+    [string]$ImageContact = '',
     [switch]$Disable
 )
 
@@ -51,7 +58,7 @@ function Find-Root {
 $Root = Find-Root
 Set-Location $Root
 $Python = Join-Path $Root '.venv\Scripts\python.exe'
-if (-not $Disable -and $Recipient.Count -eq 0) { throw '-Recipient is required to switch a briefing on' }
+if (-not $Disable -and $Recipient.Count -eq 0 -and -not $ImageContact) { throw '-Recipient is required to switch a briefing on' }
 
 $enabled = '1'
 if ($Disable) { $enabled = '0' }
@@ -61,6 +68,7 @@ $env:FINIEX_BRIEFING_RECIPIENTS = ($Recipient -join ';')
 $env:FINIEX_SMTP_HOST = $SmtpHost
 $env:FINIEX_FROM_MAILBOX = $FromMailbox
 $env:FINIEX_SENDER_NAME = $SenderName
+$env:FINIEX_IMAGE_CONTACT = $ImageContact
 
 $script = Join-Path $env:TEMP 'finiex_enable_briefing.py'
 @'
@@ -77,6 +85,7 @@ recipients = [part.strip() for chunk in os.environ.get('FINIEX_BRIEFING_RECIPIEN
 smtp_host = os.environ.get('FINIEX_SMTP_HOST', '')
 from_mailbox = os.environ.get('FINIEX_FROM_MAILBOX', '')
 sender_name = os.environ.get('FINIEX_SENDER_NAME', '')
+image_contact = os.environ.get('FINIEX_IMAGE_CONTACT', '').strip()
 
 briefing_path = root / 'briefings' / (briefing_id + '.json')
 app_path = root / 'app_config.json'
@@ -103,9 +112,15 @@ def restore():
 
 try:
     machine = load(briefing_path)
-    machine['enabled'] = enabled
+    # -ImageContact alone changes nothing else: the switch moves only with -Recipient or -Disable.
+    if recipients or not enabled:
+        machine['enabled'] = enabled
     if recipients:
         machine['recipients'] = recipients
+    if image_contact.lower() == 'none':
+        machine.pop('image_contact', None)
+    elif image_contact:
+        machine['image_contact'] = image_contact
     write(briefing_path, machine)
     if smtp_host:
         app = load(app_path)
@@ -156,10 +171,11 @@ except BaseException as exc:
     print('NOT WRITTEN, both files as they were - %s: %s' % (type(exc).__name__, exc))
     sys.exit(1)
 
-print('briefing %s: %s | %d recipient(s) | %s %02d:%02d %s | outbound account %s'
+print('briefing %s: %s | %d recipient(s) | %s %02d:%02d %s | outbound account %s | image contact %s'
       % (briefing.briefing_id, 'ON' if briefing.enabled else 'off', len(briefing.recipients),
          ','.join(briefing.weekdays), briefing.hour, briefing.minute, briefing.timezone,
-         ('resolves' + (' | sender name set' if sender_name else '')) if account else 'not configured'))
+         ('resolves' + (' | sender name set' if sender_name else '')) if account else 'not configured',
+         'set' if briefing.image_contact else 'none'))
 print('takes effect at the next start of the engine')
 '@ | Set-Content -Path $script -Encoding ascii
 
@@ -168,4 +184,5 @@ $env:PYTHONPATH = $Root
 $code = $LASTEXITCODE
 Remove-Item $script -ErrorAction SilentlyContinue
 Remove-Item env:FINIEX_BRIEFING_RECIPIENTS -ErrorAction SilentlyContinue
+Remove-Item env:FINIEX_IMAGE_CONTACT -ErrorAction SilentlyContinue
 if ($code -ne 0) { throw 'nothing written' }

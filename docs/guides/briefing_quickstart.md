@@ -64,7 +64,7 @@ Copy [`configs/briefings/example.json`](../../configs/briefings/example.json) in
 - `weekdays`, `hour`, `minute` and `timezone`: when the issue goes out, in your own time zone.
 - `theme`: `auto` (the default) follows your mail client's light or dark mode; `dark` or `light` fixes it,
   and `dark` is dark in every client.
-- `markup` with `prompt_version` 6: one bold key phrase per story and a small image by fixed rules — the company's
+- `markup` with `prompt_version` 7: one bold key phrase per story and a small image by fixed rules — the company's
   logo, else a portrait, else a coin's logo or a country's flag, else none — from Wikidata and Wikimedia Commons,
   cached under `data/briefings/image_cache/`. It makes requests to Wikimedia, so it is off by default;
   `image_contact` in your machine's half puts a contact into the User-Agent, which Wikimedia asks automated
