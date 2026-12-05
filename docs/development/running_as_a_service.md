@@ -461,7 +461,12 @@ writes a briefing's machine half the same way: `user_configs/briefings/<id>.json
 for byte on any failure. `-SenderName` puts a display name in front of the account that signs in, so
 nobody types the address. `-Disable` switches the briefing off. Neither script opens an editor.
 
-Both files are ASCII only, because Windows PowerShell 5.1 reads a script without a byte-order mark as ANSI.
+`scripts/windows/allow_mail_senders.ps1 -Source <mail source id> -Sender a@example.com,b@example.com` adds
+newsletter senders to an e-mail source's allowlist (`mail.mailboxes.<id>.senders`) the same way: lower-cased,
+each once, checked with the engine, the file put back on any failure. A mail rejected before its sender was
+allowed is not taken in afterwards.
+
+The scripts are ASCII only, because Windows PowerShell 5.1 reads a script without a byte-order mark as ANSI.
 
 ## Stopping, and why the timeout is generous
 
