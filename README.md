@@ -151,6 +151,14 @@ pytest -m paid -v    # live tests against the real OpenAI API — fractions of a
 
 CI runs the free suite on every pull request and merge (see `.github/workflows/tests.yml`).
 
+### Your own daily briefing
+
+Point the engine at a mailbox that receives the newsletters you read, and it sends you a short issue every
+morning. Each newsletter story is matched to the feeds the engine ingests and to its own reactions, so the issue
+says what happened and also whether the engine had the story first and whether a stream flagged it. The alarms
+no newsletter carried get a section of their own. It works with the two public pipelines, costs about a cent per
+issue, and is set up in eight steps: **[the briefing quickstart](docs/guides/briefing_quickstart.md)**.
+
 ---
 
 ## Configuration
@@ -383,14 +391,20 @@ today, most load-bearing first:
   article next to the untouched original) — and if the provider rejects an input anyway, the batch
   is bisected so that item costs only itself instead of the whole ingest pass. Found in production:
   one over-long article had been failing a pass every five minutes for 30 hours, silently.
+- **Newsletters as a reference, and a daily briefing (#137, #138, #140)**: curated e-mail newsletters
+  arrive through a read-only mailbox with a sender gate and become stories with their own embeddings, in a set
+  no pipeline reads. Each story is matched to the feed articles that carried it and to the envelope rows that
+  cited them — when the corpus had the story, and whether the engine flagged it — with the match threshold
+  calibrated by a blind judged sample. A daily e-mail briefing is built on top: stories chosen by rule, one
+  writing call, every measured figure added by the renderer, an issue that always goes out.
+  See the [briefing quickstart](docs/guides/briefing_quickstart.md).
 - **Foundation — corpus & embeddings (#2, #3, #4, #14, #19)**: RSS ingest into an idempotent,
   shared **pgvector** corpus (store everything, filter at retrieval); OpenAI embeddings
   (`text-embedding-3-small`, 1536 dims) with a query-vector cache; versioned **schema
   migrations** so a populated database evolves without drop-and-recreate.
 
-Next up: **connection security (#98)** — the API has no authentication yet — then the
-**collector handshake (#9)**: the durable JSONL archive plus a live SSE stream carrying the full
-cadence. See the
+Next up: **v0.4, the self-tuning engine** — thresholds the engine sets from what it observes (#55, #68),
+configuration applied to a running engine (#115), and a profile of what each stream actually said (#132). See the
 full **[Vision & Roadmap](https://github.com/dc-deal/FiniexRAGEngine/issues/1)** (issue #1).
 
 ---

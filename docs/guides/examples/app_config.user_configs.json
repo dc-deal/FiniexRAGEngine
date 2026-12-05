@@ -1,0 +1,17 @@
+{
+  "mail": {
+    "mailboxes": {
+      "my_inbox": {
+        "account": "briefing.inbox@example.com",
+        "app_password": "abcd efgh ijkl mnop",
+        "authserv_id": "mx.google.com",
+        "senders": ["news@example.com", "ai@example.com", "week@example.com"],
+        "extract": {"model": "gpt-5-mini", "mode": "live"}
+      }
+    }
+  },
+  "outbound_mail": {
+    "host": "smtp.gmail.com",
+    "from_mailbox": "my_inbox"
+  }
+}

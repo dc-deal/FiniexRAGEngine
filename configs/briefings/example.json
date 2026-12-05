@@ -6,7 +6,7 @@
   "hour": 6,
   "minute": 0,
   "timezone": "UTC",
-  "mail_source": "",
+  "mail_source": "my_inbox",
   "senders": [
     {"sender": "news@example.com", "name": "Example Daily", "section": "top", "priority": 1, "on_engine_beat": false},
     {"sender": "ai@example.com", "name": "Example AI", "section": "tech", "priority": 0, "on_engine_beat": false},

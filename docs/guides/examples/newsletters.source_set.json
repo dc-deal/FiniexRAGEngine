@@ -1,0 +1,15 @@
+{
+  "source_set_id": "newsletters",
+  "scope": "collect",
+  "trigger": {"type": "interval", "interval_seconds": 300},
+  "detection": {"cluster_enabled": false, "keywords": []},
+  "sources": [
+    {
+      "source_id": "my_inbox",
+      "type": "email",
+      "url": "imaps://imap.gmail.com:993/INBOX",
+      "weight": 1.0,
+      "comment": "A mailbox used for newsletters only. Its account, app password and allowed senders live in user_configs/app_config.json under mail.mailboxes.my_inbox, never here."
+    }
+  ]
+}

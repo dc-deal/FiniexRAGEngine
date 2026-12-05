@@ -16,6 +16,8 @@ the window: previous scheduled slot → now (the briefing's own time zone)
   └─ one structured call writes the prose ──► renderer (HTML + text) ──► SMTP ──► the recipients
 ```
 
+Setting one up from nothing, with files to copy: [`guides/briefing_quickstart.md`](../guides/briefing_quickstart.md).
+
 ## Selection is by rule; the model only writes
 
 What an issue holds is chosen without a model (`core/digest/briefing_selector.py`):
