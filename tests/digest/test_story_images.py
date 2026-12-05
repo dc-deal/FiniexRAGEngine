@@ -13,7 +13,7 @@ import httpx
 from PIL import Image
 
 from finiexragengine.core.digest.image_cache import ImageCache
-from finiexragengine.core.digest.story_images import StoryImages
+from finiexragengine.core.digest.story_images import StoryImages, person_in_headline
 from finiexragengine.types.digest_types import ImageSubject
 
 
@@ -37,7 +37,7 @@ class _Wiki:
     def __init__(self) -> None:
         self.titles: Dict[str, str] = {'Example Corp': 'Q1', 'Ripple (company)': 'Q2', 'Jane Doe': 'Q3',
                                        'Canada': 'Q16', 'Bitcoin': 'Q8', 'Nofile Corp': 'Q7', 'Exa Model': 'Q20',
-                                       'Exa Device': 'Q21'}
+                                       'Exa Device': 'Q21', 'Exa 4': 'Q30'}
         self.search: Dict[str, List[Dict[str, Any]]] = {
             'Hyperthing': [{'id': 'Q10', 'label': 'Hyperthing Labs'}, {'id': 'Q9', 'label': 'Hyperthing'}]}
         self.claims: Dict[str, Dict[str, List[Dict[str, Any]]]] = {
@@ -50,7 +50,9 @@ class _Wiki:
             'Q16': {'P31': [_claim({'id': 'Q6256'})],
                     'P41': [_claim('Old flag.svg', rank='deprecated'), _claim('Older flag.svg', ended=True),
                             _claim('Flag B.svg'), _claim('Flag of Canada.svg', rank='preferred')]},
-            'Q20': {'P31': [_claim(SOFTWARE)], 'P154': [_claim('Exa Model logo.svg')]},
+            'Q20': {'P31': [_claim(SOFTWARE)], 'P178': [_claim({'id': 'Q1'})], 'P154': [_claim('Exa Model logo.svg')]},
+            # A title that names something else entirely: a spaceflight with a mission patch, no maker.
+            'Q30': {'P31': [_claim({'id': 'Q752783'})], 'P154': [_claim('Exa Four patch.png')]},
             'Q21': {'P31': [_claim({'id': 'Q1183543'})], 'P18': [_claim('Exa Device photo.jpg')]},   # a photo only
         }
         self.throttle: List[int] = []           # status codes to answer before the next Commons answer
@@ -146,6 +148,23 @@ def test_a_person_must_be_human_a_product_shows_only_its_logo_and_one_item_is_sh
     assert person.path.name.endswith('_round.png')
     assert company_named_like_a_person is None and person_named_like_a_company is None and device is None
     assert len(twice.images) == 1 and twice.width == 96                       # not split with itself
+
+
+def test_a_product_needs_a_maker_in_wikidata_so_a_namesake_never_lends_its_logo(tmp_path):
+    """'Gemini 4' is a 1965 spaceflight: its mission patch once stood beside a story on a language model."""
+    resolver = _resolver(tmp_path, _Wiki())
+    namesake, product = resolver.resolve([[_s('product', 'Exa 4'), _s('company', 'Example Corp')],
+                                          [_s('product', 'Exa Model')]])
+    assert [image.commons for image in namesake.images] == ['Example logo.svg']        # the company alone
+    assert product.images[0].commons == 'Exa Model logo.svg'                            # a developer: shown
+
+
+def test_a_person_counts_only_when_the_headline_names_them():
+    assert person_in_headline('Nvidia CEO Jensen Huang testifies before senators', 'Jensen Huang')
+    assert person_in_headline('Xi warns on tariffs', 'Xi Jinping')                         # any part of the name
+    assert not person_in_headline('Ripple accelerates plans to make XRP quantum-safe', 'Brad Garlinghouse')
+    assert not person_in_headline('Banks of the world gather', 'Ursula von der Leyen')     # particles never match
+    assert not person_in_headline('Huangpu river floods', 'Jensen Huang')                  # whole words only
 
 
 def test_a_symbol_falls_back_to_its_flag_preferred_first_deprecated_and_ended_claims_skipped(tmp_path):

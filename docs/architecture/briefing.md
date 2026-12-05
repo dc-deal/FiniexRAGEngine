@@ -102,9 +102,10 @@ more fields for every written story of top, tech and feeds:
 - `images`: who or what the story is about, every kind that fits, each named the way the English Wikipedia titles
   it. The kinds, in their rank: a `person`, only when the story is about what that person did or what happened to
   them (never a spokesperson who is merely quoted); a `product` with a name of its own (a model, a device line, a
-  service); the `company`; a `symbol` (a coin, or the country of a currency). Naming every kind lets a later one
-  stand in when an earlier one has no free image (a firm without a free logo, and the coin it holds). The public
-  instruction asks for this from v8; v6 and v7 knew company, person and symbol.
+  service), by its family's Wikipedia title rather than a version; the `company`; a `symbol` (a coin, or the country
+  of a currency). Naming every kind lets a later one stand in when an earlier one has no free image (a firm without
+  a free logo, and the coin it holds). The public instruction asks for this from v8 (v9 adds the title and the
+  product family); v6 and v7 knew company, person and symbol.
 
 The schema carries these fields only with `markup`, so an older instruction never meets fields it does not
 explain. Both ride in the one writing call.
@@ -116,9 +117,12 @@ one alone as its own tile. None at all is the last answer — no image is more c
 
 - **name → Wikidata item:** by the English Wikipedia title (redirects and disambiguated titles included), else by
   an exact label or alias — Wikidata's search runs only when the title gave nothing;
-- **item → Commons file:** a person must be an instance of human (Q5) and gives its image (P18); a product, a
+- **item → Commons file:** a person must be an instance of human (Q5) and gives its image (P18), and is asked for
+  only when the story's title names them — a check in code, so a spokesperson merely quoted never is; a product, a
   company or a symbol must not be human — a product or a company gives its logo (P154), never a product photo, and
-  a symbol its logo or else its flag (P41). Deprecated or ended claims are skipped, a preferred one comes first;
+  a symbol its logo or else its flag (P41). A product must also have a maker in Wikidata (developer, manufacturer or
+  owner): a title can name something else entirely — "Gemini 4" is a 1965 spaceflight, and its mission patch once
+  stood beside a story on a language model. Deprecated or ended claims are skipped, a preferred one comes first;
 - **file → thumbnail** at one of Commons' standard widths, with its licence and author.
 
 On the network the stage is polite and bounded: a pause between requests, a 429 or 503 waited out by its

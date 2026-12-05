@@ -10,10 +10,13 @@ none.
 
 - **Name → Wikidata item.** First by the English Wikipedia title (it follows redirects and understands a
   disambiguated title such as "Ripple (company)"), then by an exact label or alias in Wikidata's search.
-- **Item → Commons file, by kind.** A person must be an instance of human (Q5) and gives its image (P18). A product,
-  a company or a symbol must not be human: a product or a company gives its logo (P154) — never a product photo —, a
-  symbol its logo, else its flag (P41). A claim marked deprecated or ended (P582) is skipped; a preferred one comes
-  first.
+- **Item → Commons file, by kind.** A person must be an instance of human (Q5) and gives its image (P18) — and is
+  asked for only when the story's headline names them (`person_in_headline`), so a spokesperson merely quoted never
+  is. A product, a company or a symbol must not be human: a product or a company gives its logo (P154) — never a
+  product photo —, a symbol its logo, else its flag (P41). A product must also have a maker in Wikidata (developer,
+  manufacturer or owner): a title can name something else entirely — "Gemini 4" is a 1965 spaceflight, and its
+  mission patch once stood beside a story on a language model. A claim marked deprecated or ended (P582) is skipped;
+  a preferred one comes first.
 - **File → thumbnail** at one of Commons' standard widths (other widths are throttled), with its licence and author.
 
 On the network it is polite and bounded: one request at a time with a pause between them, a 429 or 503 waited out
@@ -42,6 +45,17 @@ _HUMAN = 'Q5'
 # The rule's order, enforced here whatever order the answer gave.
 KIND_RANK: Dict[str, int] = {'person': 0, 'product': 1, 'company': 2, 'symbol': 3}
 _SHOWN = 2                    # a story shows at most two subjects: a split tile
+_MAKERS = ('P178', 'P176', 'P127')          # developer, manufacturer, owned by — what makes an item a product
+_PARTICLES = {'de', 'da', 'di', 'du', 'la', 'le', 'van', 'von', 'der', 'den', 'al', 'el', 'bin', 'jr', 'sr'}
+
+
+def person_in_headline(headline: str, name: str) -> bool:
+    """Whether a story is about a person, as far as a rule can tell: its headline names them — any part of the name
+    of two letters or more, as a whole word ("Huang" in "Nvidia CEO Jensen Huang testifies"). A spokesperson quoted
+    in the text, and not in the headline, is not what the story is about."""
+    words = {word.casefold() for word in re.findall(r"[\w'’-]+", headline)}
+    parts = [part.casefold() for part in re.findall(r"[\w'’-]+", name)]
+    return any(len(part) >= 2 and part not in _PARTICLES and part in words for part in parts)
 
 
 class _OutOfTime(Exception):
@@ -167,6 +181,8 @@ class StoryImages:
             return next(iter(self._values(item, 'P18')), None) if human else None
         if human:
             return None
+        if kind == 'product' and not any(self._values(item, prop) for prop in _MAKERS):
+            return None                 # no maker in Wikidata: not a product we can vouch for
         # A product or a company by its logo only — never a product photo; a symbol by its logo, else its flag.
         for prop in ('P154', 'P41') if kind == 'symbol' else ('P154',):
             files = self._values(item, prop)

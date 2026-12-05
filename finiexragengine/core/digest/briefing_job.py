@@ -45,7 +45,7 @@ from finiexragengine.core.digest.briefing_selector import (
 from finiexragengine.core.digest.briefing_writer import BriefingWriter, clip_sentences, complete_text
 from finiexragengine.core.digest.image_cache import ImageCache
 from finiexragengine.core.digest.mail_sender import MailDelivery, MailSender, resolve_account
-from finiexragengine.core.digest.story_images import StoryImages
+from finiexragengine.core.digest.story_images import StoryImages, person_in_headline
 from finiexragengine.core.digest.story_matcher import (
     StoryMatcher,
     envelope_rows,
@@ -307,7 +307,11 @@ class BriefingJob:
         keys = [(name, index) for name in self._config.image_sections for index in range(len(written[name]))]
         result.image_slots = len(keys)
         try:
-            images = self._images.resolve([written[name][index].images for name, index in keys])
+            # A person only when the headline names them: a spokesperson merely quoted is not what a story is about.
+            images = self._images.resolve([
+                [subject for subject in written[name][index].images
+                 if subject.kind != 'person' or person_in_headline(written[name][index].title, subject.name)]
+                for name, index in keys])
         except (OSError, httpx.HTTPError, ValueError) as exc:
             result.notes.append(f'images failed: {type(exc).__name__}')
             return {}

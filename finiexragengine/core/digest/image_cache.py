@@ -40,6 +40,9 @@ _OUTLINE = (217, 217, 217, 255)           # a faint outline, so a white card sho
 _DIAGONAL = (200, 200, 200, 255)          # the split tile's slash
 FILE_DAYS = 90
 NONE_DAYS = 30
+# The rule an answer was found under. 2 (2026-12-05): a product needs a maker in Wikidata — a product answered
+# before is asked again, since it was never checked for one.
+_RULE = 2
 
 
 def _card(width: int, height: int) -> Image.Image:
@@ -139,6 +142,8 @@ class ImageCache:
         entry = self._index.get(subject_key(kind, name))
         if entry is None:
             return False, None
+        if kind == 'product' and entry.get('rule', 1) < _RULE:
+            return False, None
         age = self._today() - date.fromisoformat(entry['checked'])
         if 'item' not in entry:
             return age < timedelta(days=NONE_DAYS), None
@@ -150,7 +155,7 @@ class ImageCache:
     def put(self, kind: str, name: str, found: Optional[CommonsFile]) -> Optional[StoryImage]:
         """Record what the resolver found — a file, kept as its thumbnail and baked into the subject's tile here, or
         None for "no free image" — and return the image. Bytes that are no readable image count as no image."""
-        entry: Dict[str, Any] = {'checked': self._today().isoformat()}
+        entry: Dict[str, Any] = {'checked': self._today().isoformat(), 'rule': _RULE}
         if found is not None:
             try:
                 tile = bake_tile(found.data, kind)

@@ -317,12 +317,14 @@ def test_with_markup_the_chosen_text_gets_its_images_and_the_issue_carries_them_
     answer = MarkedBriefingAnswer(
         intro='', more=[], tech=[], tech_more=[], feeds=[], week_ahead=[], today=[], outcomes=[],
         top=[MarkedItem(index=0, title='Rates held', text='The bank held rates.', bold='The bank held rates',
-                        images=[ImageSubject(kind='company', name='Example Bank')]),
+                        images=[ImageSubject(kind='person', name='Jane Speaker'),       # quoted, not in the title
+                                ImageSubject(kind='company', name='Example Bank')]),
              MarkedItem(index=1, title='Other', text='Something else.', bold='', images=[])])
     images, sender = _Images(tile), _Sender()
     config = _config(tmp_path / 'm', markup=True, prompt_version=6, image_sections=['top'])
     result = _StubbedJob(config, _Writer(answer), sender, _selection(top=2), images).run(_NOW, send=True)
-    assert images.asked == [[ImageSubject(kind='company', name='Example Bank')], []]   # top only, in order
+    # Top only, in order; the person the title does not name is never asked for.
+    assert images.asked == [[ImageSubject(kind='company', name='Example Bank')], []]
     assert (result.marked, result.bold, result.images, result.image_slots) == (2, 1, 1, 2)
     assert 'bold 1/2 · images 1/2 (cache 1/1, fetched 0)' in format_census(result)
     assert [image.cid for image in sender.related] == ['tile_Q1_abcd1234@briefing']
