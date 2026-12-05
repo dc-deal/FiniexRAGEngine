@@ -42,7 +42,7 @@ from finiexragengine.core.digest.briefing_selector import (
     select_sections,
     short_date,
 )
-from finiexragengine.core.digest.briefing_writer import BriefingWriter, complete_text
+from finiexragengine.core.digest.briefing_writer import BriefingWriter, clip_sentences, complete_text
 from finiexragengine.core.digest.image_cache import ImageCache
 from finiexragengine.core.digest.mail_sender import MailDelivery, MailSender, resolve_account
 from finiexragengine.core.digest.story_images import StoryImages
@@ -204,7 +204,7 @@ class BriefingJob:
                     if (1.0 - hit.distance) < config.match_threshold or hit_message == message_id:
                         continue
                     hit_sender = index.get(hit_message or '', ('', ''))[0]
-                    text = f'{hit.article.title}: {hit.article.summary[:_FOLLOW_UP_CHARS]}'
+                    text = f'{hit.article.title}: {clip_sentences(hit.article.summary, _FOLLOW_UP_CHARS)}'
                     if any(existing.text == text for existing in follow_ups):
                         continue
                     follow_ups.append(FollowUp(

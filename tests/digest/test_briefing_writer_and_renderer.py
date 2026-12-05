@@ -11,7 +11,12 @@ from pathlib import Path
 import pytest
 
 from finiexragengine.core.digest.briefing_renderer import issue_date, prose_words, render_issue
-from finiexragengine.core.digest.briefing_writer import BriefingWriteError, BriefingWriter, complete_text
+from finiexragengine.core.digest.briefing_writer import (
+    BriefingWriteError,
+    BriefingWriter,
+    clip_sentences,
+    complete_text,
+)
 from finiexragengine.core.llm.prompt_builder import PromptBuilder
 from finiexragengine.exceptions.ragengine_errors import LLMError
 from finiexragengine.types.config_types.app_config_types import ModelPrice
@@ -307,3 +312,13 @@ def test_markup_with_an_instruction_that_does_not_explain_it_is_refused():
         BriefingConfig(briefing_id='x', image_contact='https://example.org\r\nX-Injected: 1')
     # A deployment's own family keeps its own versions in step.
     assert BriefingConfig(briefing_id='x', markup=True, prompt_name='own_family', prompt_version=2).markup
+
+
+def test_a_text_is_cut_at_a_sentence_end_never_mid_word():
+    """The model copies what it is given: an outcome line once ended in '… Senator John Kenn'."""
+    text = 'Senators rebuked the chief. Both parties joined in. Republican Senator John Kennedy said more.'
+    assert clip_sentences(text, 200) == text                                         # short enough: untouched
+    assert clip_sentences(text, 60) == 'Senators rebuked the chief. Both parties joined in.'
+    assert clip_sentences('One very long first sentence without any end in sight here', 30) == 'One very long first sentence …'
+    assert clip_sentences('  spaced\n out  ', 50) == 'spaced out' and clip_sentences('', 10) == ''
+

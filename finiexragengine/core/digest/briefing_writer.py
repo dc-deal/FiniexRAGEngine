@@ -47,15 +47,34 @@ _MORE_CHARS = 300                 # one line each: the headline carries it, the 
 _TRIGGER_CHARS = 500              # the summary of the article that set an alarm off
 
 
+def clip_sentences(text: str, chars: int) -> str:
+    """Whole sentences up to `chars` characters; a first sentence longer than that is cut at a word end and marked
+    with ' …'. Never mid-word: the model copies what it is given, and a text cut mid-word once ended an outcome line
+    in '… Senator John Kenn'."""
+    text = ' '.join((text or '').split())
+    if len(text) <= chars:
+        return text
+    kept = ''
+    for sentence in re.split(r'(?<=[.!?])\s+', text):
+        longer = f'{kept} {sentence}'.strip()
+        if len(longer) > chars:
+            break
+        kept = longer
+    if kept:
+        return kept
+    return text[:chars].rsplit(' ', 1)[0].rstrip(',;:–-') + ' …'
+
+
 def writer_input(selection: BriefingSelection) -> Dict[str, Any]:
     """The data block the instruction reads — facts only, no links, tags or engine numbers: the model writes
     the prose, and everything it must not alter is added by the renderer afterwards."""
     def stories(items: Sequence[BriefingItem], chars: int, context: bool = False) -> List[Dict[str, Any]]:
         found = []
         for index, item in enumerate(items):
-            entry: Dict[str, Any] = {'index': index, 'headline': item.headline, 'facts': item.facts[:chars]}
+            entry: Dict[str, Any] = {'index': index, 'headline': item.headline,
+                                     'facts': clip_sentences(item.facts, chars)}
             if context and item.context:
-                entry['context'] = [text[:_CONTEXT_CHARS] for text in item.context]
+                entry['context'] = [clip_sentences(text, _CONTEXT_CHARS) for text in item.context]
             found.append(entry)
         return found
     return {'top': stories(selection.top, _FACTS_CHARS, context=True),
@@ -63,10 +82,10 @@ def writer_input(selection: BriefingSelection) -> Dict[str, Any]:
             'tech': stories(selection.tech, _FACTS_CHARS, context=True),
             'tech_more': stories(selection.tech_more, _MORE_CHARS),
             'feeds': [{'index': index, 'headline': episode.trigger_title,
-                       'facts': episode.trigger_summary[:_TRIGGER_CHARS]}
+                       'facts': clip_sentences(episode.trigger_summary, _TRIGGER_CHARS)}
                       for index, episode in enumerate(selection.unconfirmed)],
             'week_ahead_fresh': selection.week_ahead_fresh,
-            'week_ahead': [{'item': entry.headline, 'facts': entry.facts[:_WEEK_AHEAD_CHARS],
+            'week_ahead': [{'item': entry.headline, 'facts': clip_sentences(entry.facts, _WEEK_AHEAD_CHARS),
                             'follow_ups': [{'source': follow.source, 'text': follow.text}
                                            for follow in entry.follow_ups]}
                            for entry in selection.week_ahead]}
