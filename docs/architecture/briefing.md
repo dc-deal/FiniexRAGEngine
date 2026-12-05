@@ -78,7 +78,7 @@ deployment can give its own instruction family style samples to write by (the pu
 the manner in words only); the samples are other people's text and belong in the private layer.
 
 The issue is laid out soberly: a sans-serif system font, no emojis, one accent colour for the rule under the
-title and the section names, grey source lines.
+title and the section names, grey source lines, and a hairline between two stories of a section.
 
 **Light and dark.** `theme` picks the colours:
 - `auto`, the default, follows the reader's mail client, the way e-mail dark mode is done today. The mail declares

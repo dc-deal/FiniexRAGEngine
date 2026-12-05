@@ -29,12 +29,13 @@ from finiexragengine.types.digest_types import (
 _FONT = "'Segoe UI',Helvetica,Arial,sans-serif"
 _WORD = re.compile(r'\w+')
 # Two palettes. `missed` is the one colour on a source line: a story on the engine's beat it did not flag.
+# `divider` is the hairline between two stories of a section.
 _LIGHT: Dict[str, str] = {'text': '#1f1f1f', 'intro': '#444444', 'meta': '#777777', 'note': '#888888',
                           'faint': '#999999', 'accent': '#8b1a1a', 'missed': '#a33333', 'link': '#555555',
-                          'background': '#ffffff'}
+                          'divider': '#e2e2e2', 'background': '#ffffff'}
 _DARK: Dict[str, str] = {'text': '#e8e8e8', 'intro': '#c8c8c8', 'meta': '#a0a0a0', 'note': '#949494',
                          'faint': '#858585', 'accent': '#e08585', 'missed': '#ff8f8f', 'link': '#c8c8c8',
-                         'background': '#1c1c1c'}
+                         'divider': '#3a3a3a', 'background': '#1c1c1c'}
 # Element roles. With theme `auto` they carry a class each, and a `prefers-color-scheme: dark` rule recolours them
 # where the mail client honours it (Thunderbird, Apple Mail, Outlook); a client that does not keeps the light
 # inline colours. Theme `dark` writes the dark palette inline, which every client shows.
@@ -51,6 +52,7 @@ def _dark_rule() -> str:
         found = [f'{prefix}.fx-root{{background:{_DARK["background"]} !important;color:{_DARK["text"]} !important}}']
         found += [f'{prefix}.fx-{role}{{color:{_DARK[role]} !important}}' for role in _ROLES]
         found.append(f'{prefix}.fx-rule{{border-color:{_DARK["accent"]} !important}}')
+        found.append(f'{prefix}.fx-divider{{border-color:{_DARK["divider"]} !important}}')
         return found
     return (':root{color-scheme:light dark;supported-color-schemes:light dark}'
             '@media (prefers-color-scheme: dark){' + ''.join(rules('')) + '}'
@@ -119,9 +121,13 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
         return ''.join(f'<p {css(role, style)}>{escape(part)}</p>' for part in paragraphs(written))
 
     def stories(written: List[WrittenItem], metas: List[str], size: int) -> str:
-        return ''.join(f'<p {css("text", f"font-weight:600;font-size:{size}px;margin:0 0 4px")}>{escape(w.title)}</p>'
-                       f'{body_of(w.text)}<p {css("meta", "margin:0 0 18px;font-size:12px")}>{m}</p>'
-                       for w, m in zip(written, metas))
+        # A hairline between two stories of a section, so one visibly ends before the next begins; none after the
+        # last, where the next section's heading does that.
+        divider = f'<div class="fx-divider" style="border-top:1px solid {c["divider"]};margin:0 0 16px"></div>'
+        return divider.join(
+            f'<p {css("text", f"font-weight:600;font-size:{size}px;margin:0 0 4px")}>{escape(w.title)}</p>'
+            f'{body_of(w.text)}<p {css("meta", "margin:0 0 18px;font-size:12px")}>{m}</p>'
+            for w, m in zip(written, metas))
 
     def section(label: str, note: str = '') -> str:
         style = ('font-size:13px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;'

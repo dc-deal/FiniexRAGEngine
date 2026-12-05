@@ -147,6 +147,10 @@ def test_the_issue_carries_the_measured_lines_beside_the_prose_and_escapes_what_
     assert '<span class="fx-missed" style="color:#a33333">Engine: not flagged</span>' in html   # the missed one
     assert 'font-size:12px;color:#777777">Wire</p>' in html                           # no tag, no link: the source
     assert '>Bold claim</p>' in html and '&lt;b&gt;' not in html                      # the model's title, as text
+    # A hairline between the two top stories; none after a section's last story (tech and feeds hold one each).
+    assert html.count('class="fx-divider"') == 1
+    assert ('Paper · Tue 05:00 · Engine: flagged' in html.split('class="fx-divider"')[0]
+            and '>Bold claim</p>' in html.split('class="fx-divider"')[1])
     # The tech small print: one line each, its source line beside it.
     assert ('<li>Chip ships <span class="fx-note" style="font-size:11px;color:#888888">· AI Letter · also at '
             '<a href="https://chips.test/a" class="fx-link" style="color:#555555">chips.test</a></span></li>') in html
@@ -198,6 +202,7 @@ def test_the_theme_follows_the_client_by_default_and_can_be_fixed_dark_or_light(
     dark = render_issue(_selection(), _text(), dark_config, _NOW).html
     assert '<meta name="color-scheme" content="dark">' in dark and '@media' not in dark
     assert 'color:#e8e8e8;background:#1c1c1c' in dark and 'class="fx-missed" style="color:#ff8f8f"' in dark
+    assert 'border-top:1px solid #3a3a3a' in dark and '.fx-divider{border-color:#3a3a3a !important}' in auto
     assert '#1f1f1f' not in dark                              # no light colour left inline
 
     light_config = _config()
