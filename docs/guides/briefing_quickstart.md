@@ -69,7 +69,8 @@ Copy [`configs/briefings/example.json`](../../configs/briefings/example.json) in
   samples to write by. Those are someone else's text, so keep them in your private layer.
 
 Then the machine's half: copy [`examples/briefing.user_configs.json`](examples/briefing.user_configs.json) to
-`user_configs/briefings/<your id>.json`, with your address. On a Windows service host,
+`user_configs/briefings/<your id>.json`, with your address. `recipients` is a list: each address gets a copy of
+its own, addressed to it alone, so nobody on the list sees another. On a Windows service host,
 `scripts/windows/enable_briefing.ps1` writes it for you.
 
 ## 6 · Sending

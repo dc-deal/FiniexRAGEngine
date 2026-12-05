@@ -172,6 +172,12 @@ def test_a_failed_writing_call_still_sends_an_issue_and_a_failed_send_is_reporte
     assert bounced.error == 'SMTPAuthenticationError 535'
     # Not recorded: the next run of the day tries again.
     assert not (tmp_path / 'b' / 'test' / 'state.json').exists()
+    # Reached some of a list before the session failed: recorded, so a rerun never sends twice to those it reached.
+    partly = _StubbedJob(_config(tmp_path / 'p'), _Writer(40), _Sender(SendResult(accepted=2, unsent=1,
+                                                                                  error='SMTPDataError 550')),
+                         _selection()).run(_NOW, send=True)
+    assert (tmp_path / 'p' / 'test' / 'state.json').exists()
+    assert format_census(partly).endswith('sent 2, 1 not reached: SMTPDataError 550')
 
 
 def test_without_a_newsletter_story_the_issue_says_so_and_spends_nothing(tmp_path):

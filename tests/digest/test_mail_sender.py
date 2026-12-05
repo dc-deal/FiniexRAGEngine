@@ -18,6 +18,7 @@ class _FakeSmtp:
     calls: List[Any] = []
     fail_at: Optional[str] = None
     refuse: Dict[str, Any] = {}
+    quota_after: Optional[int] = None    # messages accepted before the server ends the session
 
     def __init__(self, host: str, port: int, timeout: float) -> None:
         _FakeSmtp.calls.append(('connect', host, port, timeout))
@@ -37,13 +38,20 @@ class _FakeSmtp:
         _FakeSmtp.calls.append(('login', user, password))
 
     def send_message(self, message: Any) -> Dict[str, Any]:
-        _FakeSmtp.calls.append(('send', message['To'], message['Subject']))
-        return dict(_FakeSmtp.refuse)
+        # The address is answered first (RCPT), the message after it (DATA), as on a real server.
+        if message['To'] in _FakeSmtp.refuse:
+            # As smtplib does when every recipient of a message is refused.
+            raise smtplib.SMTPRecipientsRefused({message['To']: _FakeSmtp.refuse[message['To']]})
+        sent = sum(1 for call in _FakeSmtp.calls if call[0] == 'send')
+        if _FakeSmtp.quota_after is not None and sent >= _FakeSmtp.quota_after:
+            raise smtplib.SMTPDataError(550, b'5.4.5 Daily user sending limit exceeded for bot@example.test')
+        _FakeSmtp.calls.append(('send', message['To'], message['Message-ID']))
+        return {}
 
 
 @pytest.fixture(autouse=True)
 def _reset():
-    _FakeSmtp.calls, _FakeSmtp.fail_at, _FakeSmtp.refuse = [], None, {}
+    _FakeSmtp.calls, _FakeSmtp.fail_at, _FakeSmtp.refuse, _FakeSmtp.quota_after = [], None, {}, None
 
 
 def test_a_mailbox_lends_its_account_and_app_password_and_explicit_values_win():
@@ -74,13 +82,34 @@ def test_a_send_goes_through_starttls_and_login_and_counts_the_accepted():
     _FakeSmtp.refuse = {'b@example.test': (550, b'no such user')}
     result = MailSender(_ACCOUNT, smtp_factory=_FakeSmtp).send(['a@example.test', 'b@example.test'], 'S', 'text')
     assert [call[0] for call in _FakeSmtp.calls] == ['connect', 'starttls', 'login', 'send', 'quit']
-    assert (result.accepted, result.refused, result.ok) == (1, ['b@example.test'], True)
+    assert (result.accepted, result.refused, result.ok, result.unsent) == (1, ['b@example.test'], True, 0)
+
+
+def test_every_recipient_gets_a_copy_of_their_own_in_one_session():
+    """A list stays private: each copy names its reader alone, with its own Message-ID, and one login serves all."""
+    readers = ['a@example.test', 'b@example.test', 'c@example.test']
+    result = MailSender(_ACCOUNT, smtp_factory=_FakeSmtp).send(readers, 'S', 'text', '<p>html</p>')
+    sends = [call for call in _FakeSmtp.calls if call[0] == 'send']
+    assert [call[1] for call in sends] == readers                       # one To each, never the list
+    assert len({call[2] for call in sends}) == 3                        # three Message-IDs
+    assert [call[0] for call in _FakeSmtp.calls].count('login') == 1
+    assert (result.accepted, result.refused, result.error, result.ok) == (3, [], None, True)
+
+
+def test_a_session_that_fails_part_way_counts_whom_it_did_not_reach():
+    _FakeSmtp.refuse = {'b@example.test': (550, b'no such user')}
+    _FakeSmtp.quota_after = 1
+    readers = ['a@example.test', 'b@example.test', 'c@example.test', 'd@example.test']
+    result = MailSender(_ACCOUNT, smtp_factory=_FakeSmtp).send(readers, 'S', 'text')
+    # a reached, b refused (the session goes on), c meets the quota: c and d are not reached.
+    assert (result.accepted, result.refused, result.unsent) == (1, ['b@example.test'], 2)
+    assert result.error == 'SMTPDataError 550' and 'bot@example.test' not in result.error and not result.ok
 
 
 def test_a_failure_is_named_by_class_and_code_never_by_its_text():
     _FakeSmtp.fail_at = 'login'
     result = MailSender(_ACCOUNT, smtp_factory=_FakeSmtp).send(['a@example.test'], 'S', 'text')
-    assert result.error == 'SMTPAuthenticationError 535'
+    assert result.error == 'SMTPAuthenticationError 535' and result.unsent == 1
     assert 'bot@example.test' not in result.error and not result.ok
 
 

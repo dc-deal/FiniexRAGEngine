@@ -5,7 +5,9 @@
 .DESCRIPTION
     Writes the machine's half of a briefing (docs/architecture/briefing.md):
 
-      - user_configs/briefings/<id>.json: `enabled` and `recipients`, keeping any other key already there;
+      - user_configs/briefings/<id>.json: `enabled` and `recipients`, keeping any other key already there.
+        Several recipients are separated by commas (-Recipient a@example.com,b@example.com) and replace the
+        list; each gets a copy of their own, addressed to them alone;
       - with -SmtpHost: `outbound_mail.host`, and `from_mailbox` with -FromMailbox, in user_configs/app_config.json;
       - with -SenderName: `outbound_mail.sender` as 'Name <account>', the account being the one that signs in.
 

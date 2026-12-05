@@ -40,7 +40,7 @@ from finiexragengine.core.digest.briefing_selector import (
     short_date,
 )
 from finiexragengine.core.digest.briefing_writer import BriefingWriter, complete_text
-from finiexragengine.core.digest.mail_sender import MailSender, resolve_account
+from finiexragengine.core.digest.mail_sender import MailDelivery, MailSender, resolve_account
 from finiexragengine.core.digest.story_matcher import (
     StoryMatcher,
     envelope_rows,
@@ -105,7 +105,7 @@ class BriefingJob:
 
     def __init__(self, config: BriefingConfig, *, database_url: str, store: PgVectorStore,
                  mail_store: MailStore, feed_source_ids: Sequence[str], writer: BriefingWriter,
-                 sender: Optional[MailSender], envelope_reader: EnvelopeReader = envelope_rows) -> None:
+                 sender: Optional[MailDelivery], envelope_reader: EnvelopeReader = envelope_rows) -> None:
         self._config = config
         self._database_url = database_url
         self._store = store
@@ -122,7 +122,7 @@ class BriefingJob:
         return self._config
 
     @property
-    def sender(self) -> Optional[MailSender]:
+    def sender(self) -> Optional[MailDelivery]:
         return self._sender
 
     # ── selection ────────────────────────────────────────────────────────────
@@ -273,8 +273,11 @@ class BriefingJob:
         else:
             logger.info('[BRIEFING] %s · sending to %d recipient(s)', config.briefing_id, len(to))
             sent = timer.time('send', lambda: self._sender.send(to, issue.subject, issue.text, issue.html))
-            result.sent, result.refused, result.error = sent.accepted, sent.refused, sent.error
-            if sent.ok and record:
+            result.sent, result.refused, result.error, result.unsent = (sent.accepted, sent.refused, sent.error,
+                                                                         sent.unsent)
+            # An issue that reached anyone counts as sent: a rerun would send twice to those it reached. Whoever a
+            # failure left out is in the census; a send with --to reaches them.
+            if sent.accepted and record:
                 self._state.record(result.slot, now)
         return self._logged(result, timer)
 
@@ -322,10 +325,15 @@ def format_census(result: BriefingRunResult) -> str:
     parts += [f'{stage} {ms / 1000:.1f}s' for stage, ms in result.timings_ms.items()]
     if result.skipped:
         parts.append(f'skipped: {result.skipped}')
+    elif result.sent:
+        delivery = f'sent {result.sent}' + (f', refused {len(result.refused)}' if result.refused else '')
+        if result.error:
+            delivery += f', {result.unsent} not reached: {result.error}'
+        parts.append(delivery)
     elif result.error:
         parts.append(f'NOT SENT: {result.error}')
-    elif result.sent:
-        parts.append(f'sent {result.sent}' + (f', refused {len(result.refused)}' if result.refused else ''))
+    elif result.refused:
+        parts.append(f'NOT SENT: all {len(result.refused)} recipients refused')
     else:
         parts.append('preview only')
     return ' · '.join(parts)

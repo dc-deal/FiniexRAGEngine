@@ -286,6 +286,7 @@ class BriefingRunResult:
     sent: int = 0
     refused: List[str] = field(default_factory=list)
     error: Optional[str] = None
+    unsent: int = 0                  # recipients a failed send did not reach
     skipped: Optional[str] = None
     fallbacks: int = 0               # items shown with their own headline and facts: the answer had no text for them
     notes: List[str] = field(default_factory=list)   # what went wrong on the way, though the issue went out

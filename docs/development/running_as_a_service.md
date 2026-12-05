@@ -454,7 +454,7 @@ Each step aborts the run on failure, and nothing after it runs. A failure after 
 stopped and says so in red. The script never waits for input: git runs without a pager, and pip without a
 prompt. `-Now` skips the wait.
 
-`scripts/windows/enable_briefing.ps1 -Briefing <id> -Recipient <address> [-SmtpHost … -FromMailbox …]
+`scripts/windows/enable_briefing.ps1 -Briefing <id> -Recipient <address>[,<address>…] [-SmtpHost … -FromMailbox …]
 [-SenderName …]`
 writes a briefing's machine half the same way: `user_configs/briefings/<id>.json` and `outbound_mail`
 (`docs/architecture/briefing.md`). It then checks the result with the engine and puts both files back byte

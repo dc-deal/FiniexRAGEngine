@@ -171,6 +171,15 @@ logged and left out, and it never stops the engine. It fails to assemble when:
 A missed slot is not caught up. An engine that is down at the slot's time, and stays down for more than an
 hour, skips that issue. The next issue's window starts at the previous slot, so it covers only its own period.
 
+**Several recipients.** `recipients` is a list. Each recipient gets a copy of their own, addressed to them
+alone and with its own Message-ID, all in one SMTP session, so nobody on a list sees another address. A refused
+address is counted and the others still get theirs. A session that fails part-way, at a sending quota for
+example, stops there, and the census counts the recipients it did not reach (`sent 2, 1 not reached: …`). An
+issue that reached anyone counts as the day's issue, so a rerun never sends twice to those it reached; a send
+with `--to` reaches the others. A consumer mailbox caps its sending (Gmail: about 500 recipients a day). A
+larger list needs a sending service, which would be a second implementation of the one method the job calls,
+`MailDelivery.send(recipients, subject, text, html)`.
+
 ## Configuration
 
 One file per briefing, `briefings/<id>.json`, through the three layers (`docs/development/user_configs_overrides.md`):
