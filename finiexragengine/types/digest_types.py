@@ -169,6 +169,23 @@ class WrittenItem(BaseModel):
     text: str
 
 
+class IndexedItem(BaseModel):
+    """A written item in the model's answer, carrying the index its story has in the data — the pairing is by
+    that index, never by position, so a short answer loses one item instead of shifting every text."""
+    model_config = ConfigDict(extra='forbid')
+
+    index: int
+    title: str
+    text: str
+
+
+class IndexedLine(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+    index: int
+    line: str
+
+
 class WrittenOutcome(BaseModel):
     """What came of one week-ahead item: its date as the item gives it, the item, the result, and the follow-up's
     source label copied from the data — so a reader can trace every line to the issue and the report behind it."""
@@ -194,10 +211,26 @@ class BriefingText(BaseModel):
     outcomes: List[WrittenOutcome]
 
 
+class BriefingAnswer(BaseModel):
+    """The writing call's answer as the model returns it: every story item with its index. `complete_text` turns
+    it into the `BriefingText` the renderer reads — aligned to the selection, a missing item filled from its own
+    headline and facts."""
+    model_config = ConfigDict(extra='forbid')
+
+    intro: str
+    top: List[IndexedItem]
+    more: List[IndexedLine]
+    tech: List[IndexedItem]
+    tech_more: List[IndexedLine]
+    week_ahead: List[str]
+    today: List[str]
+    outcomes: List[WrittenOutcome]
+
+
 @dataclass(frozen=True)
 class WrittenBriefing:
     """One writing call: its validated answer and what it cost."""
-    text: BriefingText
+    answer: BriefingAnswer
     prompt_tokens: int
     completion_tokens: int
     usd: Optional[float]
@@ -234,5 +267,7 @@ class BriefingRunResult:
     refused: List[str] = field(default_factory=list)
     error: Optional[str] = None
     skipped: Optional[str] = None
+    fallbacks: int = 0               # items shown with their own headline and facts: the answer had no text for them
+    notes: List[str] = field(default_factory=list)   # what went wrong on the way, though the issue went out
     preview: Optional[str] = None    # the rendered issue on disk
     timings_ms: Dict[str, int] = field(default_factory=dict)

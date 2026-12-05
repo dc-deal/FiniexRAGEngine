@@ -14,22 +14,24 @@ import psycopg
 import pytest
 
 from finiexragengine.core.digest.briefing_job import BriefingJob, format_census
+from finiexragengine.core.digest.briefing_writer import BriefingWriteError
 from finiexragengine.core.digest.mail_sender import SendResult
 from finiexragengine.core.mail.mail_store import MailStore
 from finiexragengine.core.mail.story_articles import story_url
 from finiexragengine.core.observability.stage_timer import StageTimer
 from finiexragengine.core.rag.pgvector_store import PgVectorStore
-from finiexragengine.exceptions.ragengine_errors import LLMError
 from finiexragengine.types.article_types import Article
 from finiexragengine.types.config_types.app_config_types import VectorStoreConfig
 from finiexragengine.types.config_types.briefing_types import BriefingConfig, BriefingSenderConfig
 from finiexragengine.types.digest_types import (
+    BriefingAnswer,
+    BriefingEpisode,
     BriefingItem,
+    IndexedItem,
+    IndexedLine,
     FollowUp,
     BriefingSelection,
-    BriefingText,
     WrittenBriefing,
-    WrittenItem,
 )
 
 UTC = timezone.utc
@@ -45,9 +47,12 @@ def _config(tmp_path: Path, **overrides: object) -> BriefingConfig:
     return BriefingConfig(**values)
 
 
-def _selection(top: int = 1) -> BriefingSelection:
+def _selection(top: int = 1, episodes: int = 0) -> BriefingSelection:
+    episode = BriefingEpisode(episode_id='e', pipeline_id='stream_a', symbol='AAAUSD', started_at=_NOW, sources=3)
     return BriefingSelection(since=_NOW - timedelta(days=1), until=_NOW, stories=7,
-                             top=[BriefingItem(headline=f'h{i}', facts='f', source_name='Paper') for i in range(top)])
+                             top=[BriefingItem(headline=f'Headline {i}', facts=f'Fact {i} one. Fact {i} two.',
+                                               source_name='Paper') for i in range(top)],
+                             episodes=[episode] * episodes, unconfirmed=[episode] * episodes)
 
 
 class _Writer:
@@ -61,11 +66,14 @@ class _Writer:
         self.calls += 1
         if isinstance(answer, Exception):
             raise answer
+        if isinstance(answer, BriefingAnswer):
+            return WrittenBriefing(answer=answer, prompt_tokens=1, completion_tokens=1, usd=0.01)
         words = ' '.join(['word'] * (int(answer) - 2))
-        text = BriefingText(intro='', top=[WrittenItem(title='a b', text=words)] * len(selection.top),
-                            more=['one line'] * len(selection.more), tech=[], tech_more=[], week_ahead=[],
-                            today=[], outcomes=[])
-        return WrittenBriefing(text=text, prompt_tokens=1, completion_tokens=1, usd=0.01)
+        written = BriefingAnswer(intro='', top=[IndexedItem(index=i, title='a b', text=words)
+                                                for i in range(len(selection.top))],
+                                 more=[IndexedLine(index=i, line='one line') for i in range(len(selection.more))],
+                                 tech=[], tech_more=[], week_ahead=[], today=[], outcomes=[])
+        return WrittenBriefing(answer=written, prompt_tokens=1, completion_tokens=1, usd=0.01)
 
 
 class _Sender:
@@ -115,37 +123,65 @@ def test_an_issue_goes_out_once_per_day_unless_forced_and_a_test_send_records_no
     assert job.run(next_day, send=True).sent == 1 and sender.sent[-1] == ['reader@example.test']
 
 
-def test_an_issue_over_the_limit_is_written_once_more_then_refused(tmp_path):
+def test_an_issue_over_the_limit_is_written_once_more_and_then_the_shorter_one_goes_out(tmp_path):
     writer = _Writer(80, 45)
     result = _StubbedJob(_config(tmp_path), writer, _Sender(), _selection()).run(_NOW, send=True)
     assert writer.calls == 2 and result.words == 45 and result.sent == 1 and result.usd == pytest.approx(0.02)
+    assert result.notes == []
 
     sender = _Sender()
-    refused = _StubbedJob(_config(tmp_path / 'other'), _Writer(80, 90), sender, _selection()).run(_NOW, send=True)
-    assert refused.error == 'refused: 90 words, over the refusal limit of 60' and not sender.sent
-    assert refused.preview is not None                                       # kept, so the refusal can be read
-    assert 'NOT SENT: refused' in format_census(refused)
+    long = _StubbedJob(_config(tmp_path / 'other'), _Writer(90, 80), sender, _selection()).run(_NOW, send=True)
+    assert long.sent == 1 and long.words == 80 and long.error is None
+    assert long.notes == ['sent over the word limit: 80 words (limit 60)']
+    assert 'note: sent over the word limit' in format_census(long) and format_census(long).endswith('sent 1')
 
 
-def test_a_failed_writing_call_and_a_failed_send_are_reported_never_raised(tmp_path, caplog):
+def test_a_short_answer_loses_one_item_not_the_issue(tmp_path):
+    """Thursday 3 December: twice the answer had four top texts for five stories, and the issue was refused. Paired
+    by index, the missing story is shown with its own headline and facts, and the rest keep their texts."""
+    selection = _selection(top=3)
+    answer = BriefingAnswer(intro='A day.', top=[IndexedItem(index=2, title='Third written', text='Third text.'),
+                                                 IndexedItem(index=0, title='First written', text='First text.'),
+                                                 IndexedItem(index=0, title='Again', text='ignored'),
+                                                 IndexedItem(index=7, title='Out of range', text='ignored')],
+                            more=[], tech=[], tech_more=[], week_ahead=[], today=[], outcomes=[])
+    sender = _Sender()
+    result = _StubbedJob(_config(tmp_path, refuse_over_words=500), _Writer(answer), sender, selection).run(
+        _NOW, send=True)
+    assert result.sent == 1 and result.fallbacks == 1
+    issue = Path(result.preview).read_text(encoding='utf-8')
+    assert issue.index('First written') < issue.index('Headline 1') < issue.index('Third written')
+    assert 'Fact 1 one.' in issue and 'Fact 1 two.' not in issue                # the first sentence only
+    assert '1 filled from their own headline' in format_census(result)
+
+
+def test_a_failed_writing_call_still_sends_an_issue_and_a_failed_send_is_reported(tmp_path, caplog):
     sender = _Sender()
     with caplog.at_level(logging.WARNING):
-        failed = _StubbedJob(_config(tmp_path), _Writer(LLMError('down')), sender, _selection()).run(_NOW, send=True)
-    assert failed.error == 'writing failed: LLMError: down' and not sender.sent and failed.preview is None
+        failed = _StubbedJob(_config(tmp_path), _Writer(BriefingWriteError('bad answer', 0.004)), sender,
+                             _selection()).run(_NOW, send=True)
+    assert failed.sent == 1 and failed.error is None and failed.fallbacks == 1
+    assert failed.usd == pytest.approx(0.008)                                  # both refused answers were paid
+    assert failed.notes == ['writing failed: BriefingWriteError: bad answer'] * 2
+    issue = Path(failed.preview).read_text(encoding='utf-8')
+    assert "the writing call did not answer" in issue and 'Headline 0' in issue
     assert '[BRIEFING] test 2026-12-01' in caplog.text
 
-    bounced = _StubbedJob(_config(tmp_path), _Writer(40), _Sender(SendResult(error='SMTPAuthenticationError 535')),
+    bounced = _StubbedJob(_config(tmp_path / 'b'), _Writer(40), _Sender(SendResult(error='SMTPAuthenticationError 535')),
                           _selection()).run(_NOW, send=True)
     assert bounced.error == 'SMTPAuthenticationError 535'
     # Not recorded: the next run of the day tries again.
-    assert not (tmp_path / 'test' / 'state.json').exists()
+    assert not (tmp_path / 'b' / 'test' / 'state.json').exists()
 
 
-def test_no_top_story_spends_nothing_and_no_account_sends_nothing(tmp_path):
+def test_without_a_newsletter_story_the_issue_says_so_and_spends_nothing(tmp_path):
     writer = _Writer(40)
-    empty = _StubbedJob(_config(tmp_path), writer, _Sender(), _selection(top=0)).run(_NOW, send=True)
-    assert empty.skipped == 'no top stories in the window' and writer.calls == 0
-    unsent = _StubbedJob(_config(tmp_path), _Writer(40), None, _selection()).run(_NOW, send=True)
+    alarms = _StubbedJob(_config(tmp_path), writer, _Sender(), _selection(top=0, episodes=1)).run(_NOW, send=True)
+    assert alarms.sent == 1 and writer.calls == 0 and alarms.notes == ['no newsletter story in the window']
+    assert 'the mail intake may be stuck' in Path(alarms.preview).read_text(encoding='utf-8')
+    nothing = _StubbedJob(_config(tmp_path / 'n'), writer, _Sender(), _selection(top=0)).run(_NOW, send=True)
+    assert nothing.skipped == 'nothing in the window' and writer.calls == 0
+    unsent = _StubbedJob(_config(tmp_path / 'u'), _Writer(40), None, _selection()).run(_NOW, send=True)
     assert unsent.error == 'outbound mail is not configured on this machine'
 
 

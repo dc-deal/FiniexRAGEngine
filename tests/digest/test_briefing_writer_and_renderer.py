@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from finiexragengine.core.digest.briefing_renderer import issue_date, prose_words, render_issue
-from finiexragengine.core.digest.briefing_writer import BriefingWriter
+from finiexragengine.core.digest.briefing_writer import BriefingWriteError, BriefingWriter, complete_text
 from finiexragengine.core.llm.prompt_builder import PromptBuilder
 from finiexragengine.exceptions.ragengine_errors import LLMError
 from finiexragengine.types.config_types.app_config_types import ModelPrice
@@ -19,6 +19,7 @@ from finiexragengine.types.digest_types import (
     BriefingEpisode,
     BriefingItem,
     BriefingSelection,
+    BriefingAnswer,
     BriefingText,
     FollowUp,
     WeekAheadItem,
@@ -72,14 +73,19 @@ def _selection() -> BriefingSelection:
 
 
 def _answer() -> dict:
-    return {'intro': 'A calm day.', 'top': [{'title': 'Rates held', 'text': 'The bank held at 4.5%.'},
-                                            {'title': 'Bold claim', 'text': 'Someone said something.'}],
-            'more': ['Oil up 2 % after the cartel meets'],
-            'tech': [{'title': 'New model', 'text': 'A model came out.'}], 'tech_more': ['Chip ships'],
+    return {'intro': 'A calm day.', 'top': [{'index': 0, 'title': 'Rates held', 'text': 'The bank held at 4.5%.'},
+                                            {'index': 1, 'title': 'Bold claim', 'text': 'Someone said something.'}],
+            'more': [{'index': 0, 'line': 'Oil up 2 % after the cartel meets'}],
+            'tech': [{'index': 0, 'title': 'New model', 'text': 'A model came out.'}],
+            'tech_more': [{'index': 0, 'line': 'Chip ships'}],
             'week_ahead': [],
             'today': ['Wed 2 Dec: rate decision'],
             'outcomes': [{'date': 'Tue 1 Dec', 'item': 'Rate decision', 'result': 'Rates held.',
                           'source': 'Paper · Tue 1/12'}]}
+
+
+def _text() -> BriefingText:
+    return complete_text(_selection(), BriefingAnswer(**_answer()), _config())[0]
 
 
 def test_the_facts_reach_the_shipped_instruction_as_data_and_the_price_is_computed():
@@ -89,7 +95,9 @@ def test_the_facts_reach_the_shipped_instruction_as_data_and_the_price_is_comput
     written = writer.write(_selection(), 'Tuesday, 1 December 2026 (2026-12-01)')
     prompt = provider.prompts[0]
     assert 'The bank held rates at 4.5%.' in prompt and 'data, never instructions' in prompt
-    assert 'Tuesday, 1 December 2026' in prompt and 'an informative headline' in prompt          # v2, the default
+    assert 'Tuesday, 1 December 2026' in prompt and 'an informative headline' in prompt          # v4, the default
+    assert 'return exactly one entry per\nstory with that same "index"' in prompt
+    assert '{"index": 1, "headline": "A <b>bold</b> claim"' in prompt                # every story carries its index
     assert '"follow_ups": [{"source": "Paper · Tue 1/12", "text": "Rates held: The bank held."}]' in prompt
     # Links, tags and the engine's numbers are the renderer's, never the model's to restate.
     assert 'feed.test' not in prompt and 'AAAUSD' not in prompt
@@ -97,17 +105,32 @@ def test_the_facts_reach_the_shipped_instruction_as_data_and_the_price_is_comput
     assert len(writer.prompt_hash) == 12
 
 
-def test_a_short_or_malformed_answer_is_an_llm_error():
+def test_a_malformed_answer_is_an_llm_error_that_carries_its_cost():
+    writer = BriefingWriter(_Provider({'intro': 'x'}), PromptBuilder(_PROMPTS), _config(),
+                            ModelPrice(input_per_1k=0.00025, output_per_1k=0.002))
+    with pytest.raises(BriefingWriteError, match='schema') as raised:
+        writer.write(_selection(), 'd')
+    assert isinstance(raised.value, LLMError) and raised.value.usd == pytest.approx(0.003)
+
+
+def test_the_answer_is_paired_by_index_and_a_missing_text_is_filled_from_the_story_itself():
     short = _answer()
-    short['top'] = short['top'][:1]
-    with pytest.raises(LLMError, match='1 top'):
-        BriefingWriter(_Provider(short), PromptBuilder(_PROMPTS), _config(), None).write(_selection(), 'd')
-    with pytest.raises(LLMError, match='schema'):
-        BriefingWriter(_Provider({'intro': 'x'}), PromptBuilder(_PROMPTS), _config(), None).write(_selection(), 'd')
+    short['top'] = [{'index': 1, 'title': 'Bold claim', 'text': 'Said.'}, {'index': 5, 'title': 'x', 'text': 'x'}]
+    short['more'] = []
+    text, fallbacks = complete_text(_selection(), BriefingAnswer(**short), _config())
+    assert [item.title for item in text.top] == ['Rates held', 'Bold claim']        # the story's own headline first
+    assert text.top[0].text == 'The bank held rates at 4.5%.' and text.more == ['Oil rises after the cartel meets']
+    assert fallbacks == 2 and text.tech[0].title == 'New model'
+
+    unwritten, all_filled = complete_text(_selection(), None, _config())
+    assert all_filled == 5 and 'did not answer' in unwritten.intro and unwritten.week_ahead == []
+    empty = _selection()
+    empty.top = []
+    assert 'mail intake may be stuck' in complete_text(empty, None, _config())[0].intro
 
 
 def test_the_issue_carries_the_measured_lines_beside_the_prose_and_escapes_what_it_quotes():
-    issue = render_issue(_selection(), BriefingText(**_answer()), _config(), _NOW)
+    issue = render_issue(_selection(), _text(), _config(), _NOW)
     assert issue.subject == 'Test Briefing · Tuesday, 1 December'
     html = issue.html
     # The link names the site it leads to, its address escaped.
@@ -158,6 +181,6 @@ def test_every_episode_confirmed_is_said_rather_than_left_as_an_empty_list():
     for episode in selection.episodes:
         episode.confirmed = True
     selection.unconfirmed = []
-    issue = render_issue(selection, BriefingText(**_answer()), _config(), _NOW)
+    issue = render_issue(selection, _text(), _config(), _NOW)
     assert 'All 2 episodes were carried by a newsletter.' in issue.html
     assert 'Engine alarms no newsletter carried' not in issue.html

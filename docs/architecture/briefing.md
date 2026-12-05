@@ -105,12 +105,18 @@ issue of the last seven days, and its sections name that issue ("from <newslette
 
 - **Once a day.** The issue date of the last send is recorded beside the issues. A restart inside the slot, or
   a second run the same day, does not send again. A send with `--force` does.
+- **An issue always goes out.** The answer is paired with the selection by the index each story carries, never
+  by position, so a story the model left out loses only its own text: it is shown with its own headline and the
+  first sentence of its facts. The first test week lost a whole issue to an answer with four top texts for five
+  stories. A call that fails twice (no answer, a timeout, an answer outside the schema) leaves an issue made of
+  headlines and facts, with a line saying the writing call did not answer. A window without a newsletter story
+  makes no call and sends what it has (tech, week ahead, the check section) with a line saying the mail intake
+  may be stuck. Only a window with nothing at all is skipped.
 - **A word budget.** The instruction asks for `max_words`, and the model counts loosely. An issue whose prose
-  runs past `refuse_over_words` is written once more. If the second answer is still too long, the issue is
-  refused and kept, but not sent. Source lines, tags and links are not counted.
-- **Nothing to say, nothing spent.** A window without a top story is skipped before the paid call.
-- **Never fatal.** A failed writing call or send ends the run with a result that says why. The scheduler's job
-  wraps the run as well.
+  runs past `refuse_over_words` is written once more; if the second answer is still too long, the shorter of the
+  two goes out and the census notes it. Source lines, tags and links are not counted.
+- **Every cost counted.** A refused answer is paid for all the same; its cost is in the census and in
+  `cost_log`.
 
 Every run logs one census line, whether or not anything went out, after a stage line each for matching,
 writing and sending:

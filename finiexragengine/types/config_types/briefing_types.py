@@ -20,6 +20,8 @@ DEFAULT_LABELS: Dict[str, str] = {
     'hours_before': 'h before the newsletter', 'after': 'after the newsletter', 'also_at': 'also at',
     'unconfirmed': 'Engine alarms no newsletter carried, with the news that set them off:',
     'all_confirmed': 'All {episodes} episodes were carried by a newsletter.',
+    'unwritten': 'Today\'s issue shows the newsletters\' own headlines and facts: the writing call did not answer.',
+    'no_stories': 'No newsletter story arrived in this window - the mail intake may be stuck.',
     'check_note': 'The count sums the engine tags above. The real check is the list below it: engine alarms '
                   'that no newsletter carried, which appear nowhere else in the issue.',
     'legend': '\U0001F7E2 engine episode · \U0001F7E1 cited by the engine · \U0001F534 on its beat, not flagged · '
@@ -76,7 +78,7 @@ class BriefingConfig(BaseModel):
     check_episodes: int = Field(default=5, ge=0, le=20)
     model: str = 'gpt-5-mini'
     prompt_name: str = 'briefing'
-    prompt_version: int = Field(default=3, ge=1)
+    prompt_version: int = Field(default=4, ge=1)
     max_words: int = Field(default=400, ge=50, le=2000)
     # Where each run leaves its issue and its state: `<output_dir>/<briefing_id>/` — the rendered HTML of every
     # issue and the date of the last one sent, so a restart inside the slot never sends twice.

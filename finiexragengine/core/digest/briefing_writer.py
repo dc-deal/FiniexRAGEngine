@@ -1,13 +1,16 @@
 """The briefing's one paid call — the chosen stories in, the issue's prose out (the operator's briefing, step 2).
 
 The selection is made by rule before this runs (`briefing_selector.py`); the model only writes. It receives the
-stories' extracted facts as data and returns, item for item in the same order, a title and a short text, plus the
-week-ahead lines. The call goes through the provider seam like the mail extract (`core/mail/mail_extractor.py`):
+stories' extracted facts as data, each with its index, and returns a title and a short text per story carrying that
+index, plus the week-ahead lines. `complete_text` pairs the answer with the selection by index; a story the answer
+left out is shown with its own headline and facts, and an issue whose call failed entirely is shown that way
+throughout — an issue always goes out. The call goes through the provider seam like the mail extract (`core/mail/mail_extractor.py`):
 budget guard, retry loop, one `cost_log` row per attempt under its own section, and a versioned instruction whose
 body hash is resolved at assembly, so a missing template fails before the first issue rather than at 06:00.
 """
 import json
-from typing import Any, Dict, Optional
+import re
+from typing import Any, Dict, List, Optional, Sequence, Tuple, TypeVar
 
 from pydantic import ValidationError
 
@@ -16,7 +19,20 @@ from finiexragengine.core.llm.prompt_builder import PromptBuilder
 from finiexragengine.exceptions.ragengine_errors import LLMError
 from finiexragengine.types.config_types.app_config_types import ModelPrice
 from finiexragengine.types.config_types.briefing_types import BriefingConfig
-from finiexragengine.types.digest_types import BriefingItem, BriefingSelection, BriefingText, WrittenBriefing
+from finiexragengine.types.digest_types import (
+    BriefingAnswer,
+    BriefingItem,
+    BriefingSelection,
+    BriefingText,
+    IndexedItem,
+    IndexedLine,
+    WrittenBriefing,
+    WrittenItem,
+)
+
+Indexed = TypeVar('Indexed', IndexedItem, IndexedLine)
+# A fallback text: the facts' first sentence, cut at this many words.
+_FALLBACK_WORDS = 30
 
 # How much of a story's facts reaches the model. A story's facts run to a few sentences; the cap only stops an
 # extract that ran long from carrying a whole newsletter into every issue.
@@ -28,17 +44,89 @@ _MORE_CHARS = 300                 # one line each: the headline carries it, the 
 def writer_input(selection: BriefingSelection) -> Dict[str, Any]:
     """The data block the instruction reads — facts only, no links, tags or engine numbers: the model writes
     the prose, and everything it must not alter is added by the renderer afterwards."""
-    def story(item: BriefingItem) -> Dict[str, str]:
-        return {'headline': item.headline, 'facts': item.facts[:_FACTS_CHARS]}
-    return {'top': [story(item) for item in selection.top],
-            'more': [{'headline': item.headline, 'facts': item.facts[:_MORE_CHARS]} for item in selection.more],
-            'tech': [story(item) for item in selection.tech],
-            'tech_more': [{'headline': item.headline, 'facts': item.facts[:_MORE_CHARS]} for item in selection.tech_more],
+    def stories(items: Sequence[BriefingItem], chars: int) -> List[Dict[str, Any]]:
+        return [{'index': index, 'headline': item.headline, 'facts': item.facts[:chars]}
+                for index, item in enumerate(items)]
+    return {'top': stories(selection.top, _FACTS_CHARS),
+            'more': stories(selection.more, _MORE_CHARS),
+            'tech': stories(selection.tech, _FACTS_CHARS),
+            'tech_more': stories(selection.tech_more, _MORE_CHARS),
             'week_ahead_fresh': selection.week_ahead_fresh,
             'week_ahead': [{'item': entry.headline, 'facts': entry.facts[:_WEEK_AHEAD_CHARS],
                             'follow_ups': [{'source': follow.source, 'text': follow.text}
                                            for follow in entry.follow_ups]}
                            for entry in selection.week_ahead]}
+
+
+class BriefingWriteError(LLMError):
+    """An answer that does not fit the schema — paid for all the same, so the cost travels with the error."""
+
+    def __init__(self, message: str, usd: Optional[float]) -> None:
+        super().__init__(message)
+        self.usd = usd
+
+
+def first_sentence(facts: str) -> str:
+    """The facts' first sentence, at most `_FALLBACK_WORDS` words — a story's text when the answer had none."""
+    sentence = re.split(r'(?<=[.!?])\s+', facts.strip(), maxsplit=1)[0] if facts.strip() else ''
+    words = sentence.split()
+    return ' '.join(words[:_FALLBACK_WORDS]) + (' …' if len(words) > _FALLBACK_WORDS else '')
+
+
+def _by_index(entries: Sequence[Indexed], count: int) -> Dict[int, Indexed]:
+    """The first entry per index inside `[0, count)`; an index out of range or given twice is ignored."""
+    picked: Dict[int, Indexed] = {}
+    for entry in entries:
+        if 0 <= entry.index < count and entry.index not in picked:
+            picked[entry.index] = entry
+    return picked
+
+
+def complete_text(selection: BriefingSelection, answer: Optional[BriefingAnswer],
+                  config: BriefingConfig) -> Tuple[BriefingText, int]:
+    """The text the renderer reads, aligned item for item with the selection, and how many items had to be filled
+    from their own headline and facts. Without an answer (no story arrived, or the call failed), every item is
+    filled that way, the week-ahead preview is its items' headlines, and the intro says why."""
+    fallbacks = 0
+
+    def items(chosen: Sequence[BriefingItem], written: Sequence[IndexedItem]) -> List[WrittenItem]:
+        nonlocal fallbacks
+        picked = _by_index(written, len(chosen))
+        result: List[WrittenItem] = []
+        for index, item in enumerate(chosen):
+            entry = picked.get(index)
+            if entry is None or not entry.title.strip():
+                fallbacks += 1
+                result.append(WrittenItem(title=item.headline, text=first_sentence(item.facts)))
+            else:
+                result.append(WrittenItem(title=entry.title, text=entry.text))
+        return result
+
+    def lines(chosen: Sequence[BriefingItem], written: Sequence[IndexedLine]) -> List[str]:
+        nonlocal fallbacks
+        picked = _by_index(written, len(chosen))
+        result: List[str] = []
+        for index, item in enumerate(chosen):
+            entry = picked.get(index)
+            if entry is None or not entry.line.strip():
+                fallbacks += 1
+                result.append(item.headline)
+            else:
+                result.append(entry.line)
+        return result
+
+    if answer is None:
+        intro = config.labels['unwritten'] if selection.top else config.labels['no_stories']
+        fresh = [entry.headline for entry in selection.week_ahead] if selection.week_ahead_fresh else []
+        text = BriefingText(intro=intro, top=items(selection.top, []), more=lines(selection.more, []),
+                            tech=items(selection.tech, []), tech_more=lines(selection.tech_more, []),
+                            week_ahead=fresh, today=[], outcomes=[])
+        return text, fallbacks
+    text = BriefingText(intro=answer.intro, top=items(selection.top, answer.top),
+                        more=lines(selection.more, answer.more), tech=items(selection.tech, answer.tech),
+                        tech_more=lines(selection.tech_more, answer.tech_more), week_ahead=answer.week_ahead,
+                        today=answer.today, outcomes=answer.outcomes)
+    return text, fallbacks
 
 
 class BriefingWriter:
@@ -62,22 +150,15 @@ class BriefingWriter:
         prompt = self._prompts.render(
             config.prompt_name, str(config.prompt_version), title=config.title, max_words=config.max_words,
             issue_date=issue_date, data=json.dumps(writer_input(selection), ensure_ascii=False))
-        completion = self._provider.complete_structured(prompt, BriefingText.model_json_schema())
-        try:
-            text = BriefingText(**completion.data)
-        except ValidationError as exc:
-            raise LLMError(f'briefing: answer does not match the schema ({exc.error_count()} errors)') from exc
-        # The renderer pairs written items with chosen ones by position; a short answer would pin a text to the
-        # wrong story's source, tag and link.
-        written = (len(text.top), len(text.more), len(text.tech), len(text.tech_more))
-        chosen = (len(selection.top), len(selection.more), len(selection.tech), len(selection.tech_more))
-        if written != chosen:
-            raise LLMError(f'briefing: answer has {written[0]} top, {written[1]} more, {written[2]} tech and '
-                           f'{written[3]} small tech items for {chosen[0]}, {chosen[1]}, {chosen[2]} and {chosen[3]} '
-                           'chosen')
+        completion = self._provider.complete_structured(prompt, BriefingAnswer.model_json_schema())
         usage = completion.usage
         usd = (round(usage.prompt_tokens / 1000 * self._price.input_per_1k
                      + usage.completion_tokens / 1000 * self._price.output_per_1k, 6)
                if self._price is not None else None)
-        return WrittenBriefing(text=text, prompt_tokens=usage.prompt_tokens,
+        try:
+            answer = BriefingAnswer(**completion.data)
+        except ValidationError as exc:
+            raise BriefingWriteError(f'briefing: answer does not match the schema ({exc.error_count()} errors)',
+                                     usd) from exc
+        return WrittenBriefing(answer=answer, prompt_tokens=usage.prompt_tokens,
                                completion_tokens=usage.completion_tokens, usd=usd, served_model=completion.model)

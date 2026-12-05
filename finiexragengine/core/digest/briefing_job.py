@@ -12,7 +12,10 @@ when Sunday has no slot. It reads:
   follow-up: the same day's newsletters preview its items, and a preview is not an outcome. Later issues show the
   day's items and what came of the past ones.
 
-Then one paid call writes the prose, the renderer builds the mail, and the sender delivers it. The rendered issue
+Then one paid call writes the prose, the renderer builds the mail, and the sender delivers it. **An issue always
+goes out**: a story the answer left out is shown with its own headline and facts, an answer over the word limit
+twice is sent in its shorter version, a call that fails twice leaves an issue of headlines and facts, and a window
+without a newsletter story sends what it has with a line saying so — the census notes each of these. The rendered issue
 and its selection (why each story is in it) are kept under `<output_dir>/<briefing_id>/` whether or not it went
 out, and the issue date of the last send is recorded there: a restart inside the slot, or a second run the same day, does not send it twice.
 
@@ -39,7 +42,7 @@ from finiexragengine.core.digest.briefing_selector import (
     select_top,
     short_date,
 )
-from finiexragengine.core.digest.briefing_writer import BriefingWriter
+from finiexragengine.core.digest.briefing_writer import BriefingWriter, complete_text
 from finiexragengine.core.digest.mail_sender import MailSender, resolve_account
 from finiexragengine.core.digest.story_matcher import (
     StoryMatcher,
@@ -219,36 +222,42 @@ class BriefingJob:
                          week_ahead=len(selection.week_ahead), week_ahead_fresh=selection.week_ahead_fresh,
                          episodes=len(selection.episodes), unconfirmed=len(selection.unconfirmed),
                          beat_top=selection.beat_top, beat_caught=selection.beat_caught)
-        if not selection.top:
-            # No top story means the newsletters did not arrive or were not extracted — an issue of engine
-            # alarms alone is not worth a paid call, and the census says why nothing went out.
-            result.skipped = 'no top stories in the window'
+        if not (selection.top or selection.tech or selection.week_ahead or selection.episodes):
+            result.skipped = 'nothing in the window'
             return self._logged(result, timer)
 
-        issue, words_error = None, None
+        # Up to two answers; the last one within the word limit wins, else the shorter one goes out.
+        attempts: List[Tuple[BriefingIssue, int]] = []
         usd = 0.0
-        prompt_date = f'{issue_date(config, now)} {local.year} ({local:%Y-%m-%d})'
-        for _attempt in range(_WRITE_ATTEMPTS):
-            try:
-                written: WrittenBriefing = timer.time('write', lambda: self._writer.write(selection, prompt_date))
-            except (LLMError, BudgetExceededError) as exc:
-                result.error = f'writing failed: {type(exc).__name__}: {exc}'
-                continue
-            usd += written.usd or 0.0
-            result.error = None
-            issue = render_issue(selection, written.text, config, now)
-            if issue.words <= config.refuse_over_words:
-                words_error = None
-                break
-            words_error = f'{issue.words} words, over the refusal limit of {config.refuse_over_words}'
+        if selection.top:
+            prompt_date = f'{issue_date(config, now)} {local.year} ({local:%Y-%m-%d})'
+            for _attempt in range(_WRITE_ATTEMPTS):
+                try:
+                    written: WrittenBriefing = timer.time('write',
+                                                          lambda: self._writer.write(selection, prompt_date))
+                except (LLMError, BudgetExceededError) as exc:
+                    usd += getattr(exc, 'usd', None) or 0.0      # a refused answer is paid for too
+                    result.notes.append(f'writing failed: {type(exc).__name__}: {exc}')
+                    continue
+                usd += written.usd or 0.0
+                text, fallbacks = complete_text(selection, written.answer, config)
+                attempts.append((render_issue(selection, text, config, now), fallbacks))
+                if attempts[-1][0].words <= config.refuse_over_words:
+                    break
+        else:
+            # No newsletter story: the mail intake may be stuck. No call is made; the issue says so.
+            result.notes.append('no newsletter story in the window')
         result.usd = round(usd, 6)
-        if issue is None:
-            return self._logged(result, timer)
+        if attempts:
+            within = [attempt for attempt in attempts if attempt[0].words <= config.refuse_over_words]
+            issue, result.fallbacks = within[-1] if within else min(attempts, key=lambda attempt: attempt[0].words)
+            if not within:
+                result.notes.append(f'sent over the word limit: {issue.words} words (limit {config.refuse_over_words})')
+        else:
+            text, result.fallbacks = complete_text(selection, None, config)
+            issue = render_issue(selection, text, config, now)
         result.words = issue.words
         result.preview = str(self._keep(issue, selection, local))
-        if words_error:
-            result.error = f'refused: {words_error}'
-            return self._logged(result, timer)
         if not send:
             return self._logged(result, timer)
 
@@ -280,7 +289,7 @@ class BriefingJob:
         if timer is not None:
             result.timings_ms = {timing.stage: round(timing.duration_ms) for timing in timer.timings}
         line = format_census(result)
-        if result.error:
+        if result.error or result.notes or result.fallbacks:
             logger.warning('[BRIEFING] %s', line)
         else:
             logger.info('[BRIEFING] %s', line)
@@ -303,6 +312,9 @@ def format_census(result: BriefingRunResult) -> str:
         parts.append(f'{result.words} words')
     if result.usd is not None:
         parts.append(f'${result.usd:.4f}')
+    if result.fallbacks:
+        parts.append(f'{result.fallbacks} filled from their own headline')
+    parts += [f'note: {note}' for note in result.notes]
     parts += [f'{stage} {ms / 1000:.1f}s' for stage, ms in result.timings_ms.items()]
     if result.skipped:
         parts.append(f'skipped: {result.skipped}')
