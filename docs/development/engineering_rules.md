@@ -681,8 +681,8 @@ tests/                  pytest suite — one folder per domain, mirroring the pa
 ## After each feature (six-point review)
 
 "Code done" is not "done". When a feature or fix is finished, walk these six and state
-what each needs (the operator decides and applies), and **end the report with a proposed commit
-message** — one short line naming what changed:
+what each needs, and **end the report with the commits made** — each one short line naming what
+changed:
 
 1. **Tests** — new behavior gets tests; changed behavior updates them.
 2. **Docs** — always review; new structures/features get documented, touched flows get
