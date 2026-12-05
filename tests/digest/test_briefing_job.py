@@ -72,7 +72,7 @@ class _Writer:
         written = BriefingAnswer(intro='', top=[IndexedItem(index=i, title='a b', text=words)
                                                 for i in range(len(selection.top))],
                                  more=[IndexedLine(index=i, line='one line') for i in range(len(selection.more))],
-                                 tech=[], tech_more=[], week_ahead=[], today=[], outcomes=[])
+                                 tech=[], tech_more=[], feeds=[], week_ahead=[], today=[], outcomes=[])
         return WrittenBriefing(answer=written, prompt_tokens=1, completion_tokens=1, usd=0.01)
 
 
@@ -144,7 +144,7 @@ def test_a_short_answer_loses_one_item_not_the_issue(tmp_path):
                                                  IndexedItem(index=0, title='First written', text='First text.'),
                                                  IndexedItem(index=0, title='Again', text='ignored'),
                                                  IndexedItem(index=7, title='Out of range', text='ignored')],
-                            more=[], tech=[], tech_more=[], week_ahead=[], today=[], outcomes=[])
+                            more=[], tech=[], tech_more=[], feeds=[], week_ahead=[], today=[], outcomes=[])
     sender = _Sender()
     result = _StubbedJob(_config(tmp_path, refuse_over_words=500), _Writer(answer), sender, selection).run(
         _NOW, send=True)
@@ -222,7 +222,10 @@ def test_the_selection_reads_stories_episodes_and_the_week_ahead_from_the_journa
         # issue too, a preview that must not be read as an outcome.
         _article('preview', story_url('inbox', '<p1@paper.test>', 0), week_at + timedelta(hours=2), 'inbox',
                  'Rate decision ahead'),
-    ], [_vec(1.0), _vec(0.97, 0.03), _vec(0.9, 0.1), _vec(0.0, 0.0, 1.0), _vec(0.9, 0.1)])
+        # An article no newsletter story matches, which sets off an alarm of its own.
+        _article('alarm', 'https://www.feed.test/alarm', _NOW - timedelta(hours=5), 'feed_a', 'Coin jumps',
+                 'The coin jumped 9% in an hour.'),
+    ], [_vec(1.0), _vec(0.97, 0.03), _vec(0.9, 0.1), _vec(0.0, 0.0, 1.0), _vec(0.9, 0.1), _vec(0.0, 0.0, 0.0, 1.0)])
     with psycopg.connect(clean_db) as conn:
         _mail(conn, 'k1', '<m1@paper.test>', 'daily@paper.test', story_at,
               [{'headline': 'Rates held', 'facts': 'The bank held rates.', 'topic': 'central_banks_rates'}])
@@ -233,6 +236,12 @@ def test_the_selection_reads_stories_episodes_and_the_week_ahead_from_the_journa
              'sources': [{'article_id': 'feed', 'title': 'Rates held, wire says', 'url': 'https://www.feed.test/rates'}]}]}
         conn.execute("INSERT INTO outcomes (pipeline_id, ts, status, envelope) VALUES ('stream_a', %s, 'success', %s)",
                      (datetime(2026, 11, 30, 20, 10, tzinfo=UTC), json.dumps(envelope)))
+        lone = {'timestamp': '2026-12-01T00:20:00Z', 'result': [
+            {'symbol': 'BBBUSD', 'signal': 'BUY', 'sentiment_score': 0.7, 'urgency': 0.8, 'is_breaking': True,
+             'breaking_episode_id': 'stream_a:Q:2026-12-01T00:10:00Z', 'breaking_episode_start': '2026-12-01T00:10:00Z',
+             'sources': [{'article_id': 'alarm', 'title': 'Coin jumps', 'url': 'https://www.feed.test/alarm'}]}]}
+        conn.execute("INSERT INTO outcomes (pipeline_id, ts, status, envelope) VALUES ('stream_a', %s, 'success', %s)",
+                     (datetime(2026, 12, 1, 0, 20, tzinfo=UTC), json.dumps(lone)))
         conn.commit()
 
     config = _config(tmp_path, pipelines=['stream_a'], engine_topics=['central_banks_rates'], match_threshold=0.8,
@@ -249,8 +258,12 @@ def test_the_selection_reads_stories_episodes_and_the_week_ahead_from_the_journa
     # Dated by the row that cited the article (21:10), not the episode's opening (21:00, under an hour before).
     assert top.tag.startswith('Engine: flagged Mon 21:10 · stream_a AAAUSD · 6 h before')
     assert (selection.beat_top, selection.beat_caught) == (1, 1)
-    assert [(e.episode_id, e.confirmed, e.signal) for e in selection.episodes] == [(episode_id, True, 'SELL')]
-    assert selection.unconfirmed == []
+    assert [(e.episode_id, e.confirmed, e.signal) for e in selection.episodes] == [
+        (episode_id, True, 'SELL'), ('stream_a:Q:2026-12-01T00:10:00Z', False, 'BUY')]
+    # The alarm no newsletter carried, told by the article that set it off — its summary read from the corpus.
+    (alone,) = selection.unconfirmed
+    assert (alone.trigger_article_id, alone.trigger_title, alone.trigger_summary) == (
+        'alarm', 'Coin jumps', 'The coin jumped 9% in an hour.')
     # The week-ahead issue in its own order; the rate item followed by the window's story, the jobs item not.
     assert [item.headline for item in selection.week_ahead] == ['Rate decision Wednesday', 'Jobs report Friday']
     # Followed by the window's story, labelled with its newsletter and day; the jobs item not followed.

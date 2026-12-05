@@ -148,10 +148,17 @@ class BriefingJob:
             self._envelopes(self._database_url, since, until), config.pipelines, since, until))
         mark_confirmed(episodes, matches)
         unconfirmed = [episode for episode in episodes if not episode.confirmed]
+        unconfirmed = unconfirmed[-config.check_episodes:] if config.check_episodes else []
+        # 'From the feeds' tells each unconfirmed alarm by the article that set it off: its summary, one read.
+        triggers = self._store.summaries([e.trigger_article_id for e in unconfirmed if e.trigger_article_id])
+        for episode in unconfirmed:
+            title, summary = triggers.get(episode.trigger_article_id, ('', ''))
+            episode.trigger_summary = summary
+            episode.trigger_title = episode.trigger_title or title
         selection = BriefingSelection(
             since=since, until=until, stories=len(matches), top=sections.top, more=sections.more,
             tech=sections.tech, tech_more=sections.tech_more,
-            episodes=episodes, unconfirmed=unconfirmed[-config.check_episodes:] if config.check_episodes else [],
+            episodes=episodes, unconfirmed=unconfirmed,
             beat_top=sections.beat_top, beat_caught=sections.beat_caught)
         timer.time('week_ahead', lambda: self._week_ahead(selection))
         return selection

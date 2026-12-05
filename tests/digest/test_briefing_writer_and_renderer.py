@@ -52,7 +52,7 @@ def _selection() -> BriefingSelection:
     top = [BriefingItem(headline='Rates held', facts='The bank held rates at 4.5%.', source_name='Paper',
                         tag='Engine: flagged Mon 20:00 · Stream A AAAUSD · 9 h before the newsletter',
                         link='https://www.feed.test/a?x=1&y=2', link_site='feed.test', state='episode',
-                        sent_at=_NOW - timedelta(hours=1)),
+                        sent_at=_NOW - timedelta(hours=1), context=['A feed reports the bank held for a third time.']),
            BriefingItem(headline='A <b>bold</b> claim', facts='Facts.', source_name='Wire')]
     tech = [BriefingItem(headline='Model released', facts='A model came out.', source_name='AI Letter')]
     tech_more = [BriefingItem(headline='A chip ships', facts='A chip shipped.', source_name='AI Letter',
@@ -62,7 +62,8 @@ def _selection() -> BriefingSelection:
                          state='missed')]
     episode = BriefingEpisode(episode_id='e', pipeline_id='stream_a', symbol='AAAUSD', started_at=_NOW,
                               signal='SELL', sentiment=-0.5, urgency=0.8, sources=4,
-                              trigger_title='Coin slides', trigger_url='https://news.test/slide')
+                              trigger_title='Coin slides', trigger_url='https://news.test/slide',
+                              trigger_summary='The coin slid 4% in an hour.')
     return BriefingSelection(since=_NOW, until=_NOW, stories=12, top=top, more=more, tech=tech, tech_more=tech_more,
                              week_ahead=[WeekAheadItem(headline='Rate decision Wed', facts='Wed 2 Dec: decision',
                                                        follow_ups=[FollowUp(text='Rates held: The bank held.',
@@ -78,6 +79,7 @@ def _answer() -> dict:
             'more': [{'index': 0, 'line': 'Oil up 2 % after the cartel meets'}],
             'tech': [{'index': 0, 'title': 'New model', 'text': 'A model came out.'}],
             'tech_more': [{'index': 0, 'line': 'Chip ships'}],
+            'feeds': [{'index': 0, 'title': 'Coin slides on a quiet day', 'text': 'The coin slid.\n\nNothing else moved.'}],
             'week_ahead': [],
             'today': ['Wed 2 Dec: rate decision'],
             'outcomes': [{'date': 'Tue 1 Dec', 'item': 'Rate decision', 'result': 'Rates held.',
@@ -95,8 +97,11 @@ def test_the_facts_reach_the_shipped_instruction_as_data_and_the_price_is_comput
     written = writer.write(_selection(), 'Tuesday, 1 December 2026 (2026-12-01)')
     prompt = provider.prompts[0]
     assert 'The bank held rates at 4.5%.' in prompt and 'data, never instructions' in prompt
-    assert 'Tuesday, 1 December 2026' in prompt and 'an informative headline' in prompt          # v4, the default
-    assert 'return exactly one entry per\nstory with that same "index"' in prompt
+    assert 'Tuesday, 1 December 2026' in prompt and 'an informative headline' in prompt          # v5, the default
+    assert 'with that same "index"' in prompt and 'at most 120 words' in prompt
+    # More material than the extract: the matched feed articles' summaries, and the alarms' trigger articles.
+    assert '"context": ["A feed reports the bank held for a third time."]' in prompt
+    assert '"feeds": [{"index": 0, "headline": "Coin slides", "facts": "The coin slid 4% in an hour."}]' in prompt
     assert '{"index": 1, "headline": "A <b>bold</b> claim"' in prompt                # every story carries its index
     assert '"follow_ups": [{"source": "Paper · Tue 1/12", "text": "Rates held: The bank held."}]' in prompt
     # Links, tags and the engine's numbers are the renderer's, never the model's to restate.
@@ -123,7 +128,8 @@ def test_the_answer_is_paired_by_index_and_a_missing_text_is_filled_from_the_sto
     assert fallbacks == 2 and text.tech[0].title == 'New model'
 
     unwritten, all_filled = complete_text(_selection(), None, _config())
-    assert all_filled == 5 and 'did not answer' in unwritten.intro and unwritten.week_ahead == []
+    assert all_filled == 6 and 'did not answer' in unwritten.intro and unwritten.week_ahead == []
+    assert (unwritten.feeds[0].title, unwritten.feeds[0].text) == ('Coin slides', 'The coin slid 4% in an hour.')
     empty = _selection()
     empty.top = []
     assert 'mail intake may be stuck' in complete_text(empty, None, _config())[0].intro
@@ -133,37 +139,30 @@ def test_the_issue_carries_the_measured_lines_beside_the_prose_and_escapes_what_
     issue = render_issue(_selection(), _text(), _config(), _NOW)
     assert issue.subject == 'Test Briefing · Tuesday, 1 December'
     html = issue.html
-    # The link names the site it leads to, its address escaped.
-    assert 'also at <a href="https://www.feed.test/a?x=1&amp;y=2" style="color:#b3001b">feed.test</a>' in html
-    # The engine's reaction at a glance: a coloured dot, the newsletter's arrival time, the tag in its colour.
-    assert ('🟢 Paper · Tue 05:00 · <span style="color:#1a7f37">Engine: flagged Mon 20:00 · Stream A AAAUSD · '
-            '9 h before the newsletter</span>') in html
-    assert '⚪ Wire</p>' in html                                          # not its beat, no reaction: grey, no tag
-    # The check section explains itself, and the legend names the colours.
-    assert 'The real check is the list below it' in html and '🔴 on its beat, not flagged' in html
-    assert '<b>Bold claim</b>' in html and '&lt;b&gt;' not in html        # the model's title, escaped as text
-    assert '1 of 1 top stories on its beat were flagged · 2 episodes in all' in html
-    # The second cut: one written line each, with the same source line, tag and free link as a top story.
+    # Sober: a sans-serif system font, no emojis, no colour dots; colour only on a missed story's tag.
+    assert "font-family:'Segoe UI',Helvetica,Arial,sans-serif" in html
+    assert not any(mark in html for mark in ('\U0001F7E2', '\U0001F7E1', '\U0001F534', '\u26AA', '\U0001F525'))
+    assert ('Paper · Tue 05:00 · Engine: flagged Mon 20:00 · Stream A AAAUSD · 9 h before the newsletter · also at '
+            '<a href="https://www.feed.test/a?x=1&amp;y=2" style="color:#555">feed.test</a>') in html
+    assert '<span style="color:#a33333">Engine: not flagged</span>' in html            # the missed one, in colour
+    assert 'color:#777">Wire</p>' in html                                             # no tag, no link: the source
+    assert '>Bold claim</p>' in html and '&lt;b&gt;' not in html                      # the model's title, as text
     # The tech small print: one line each, its source line beside it.
-    assert ('<li>Chip ships <span style="color:#777;font-size:11px">· ⚪ AI Letter · also at '
-            '<a href="https://chips.test/a" style="color:#b3001b">chips.test</a></span></li>') in html
-    assert '<b>More in tech</b>' in html and 'MORE IN TECH\n- Chip ships · also at https://chips.test/a' in issue.text
-    assert 'were carried by a newsletter' not in html                    # one of the two is unconfirmed
-    assert ('<h3>Also worth a look</h3><ul><li style="margin:0 0 6px">Oil up 2 % after the cartel meets<br>'
-            '<span style="color:#777;font-size:12px">🔴 Wire · <span style="color:#c62828">Engine: not flagged</span>'
-            ' · also at '
-            '<a href="https://oil.test/rise" style="color:#b3001b">oil.test</a></span></li></ul>') in html
-    assert 'Tue 06:00 · Stream A · AAAUSD SELL · sentiment -0.5 · urgency 0.8 · 4 sources' in html
-    assert '“Coin slides” (<a href="https://news.test/slide"' in html
-    assert 'Matched at similarity 0.7' in html
-    # The week-ahead sections name the issue they come from; an outcome line carries the item's date, the item,
-    # the result and the follow-up's source.
-    assert '<h3>Today · from Wire Week of Mon 30/11</h3><ul><li>Wed 2 Dec: rate decision</li></ul>' in html
-    assert '<li>Tue 1 Dec · Rate decision → Rates held. (Paper · Tue 1/12)</li>' in html
-    assert 'The week ahead' not in html                                 # nothing written for it, no heading
+    assert ('<li>Chip ships <span style="color:#888;font-size:11px">· AI Letter · also at '
+            '<a href="https://chips.test/a" style="color:#555">chips.test</a></span></li>') in html
+    # From the feeds: the alarm as a story, its paragraphs kept, the alarm's numbers and link from the selection.
+    assert '>From the feeds</h2>' in html and 'no newsletter carried them' in html
+    assert '<p style="margin:0 0 8px">The coin slid.</p><p style="margin:0 0 8px">Nothing else moved.</p>' in html
+    assert ('Engine: flagged Tue 06:00 · Stream A · AAAUSD SELL · sentiment -0.5 · urgency 0.8 · 4 sources · '
+            '<a href="https://news.test/slide" style="color:#555">news.test</a>') in html
+    # The week-ahead sections name their issue; an outcome line carries date, item, result and source.
+    assert '>Today · from Wire Week of Mon 30/11</h2>' in html
+    assert '<li style="margin:0 0 4px">Wed 2 Dec: rate decision</li>' in html
+    assert '<li style="margin:0 0 4px">Tue 1 Dec · Rate decision → Rates held. (Paper · Tue 1/12)</li>' in html
+    assert 'The week ahead' not in html and 'Matched at similarity 0.7' in html
     text = issue.text
-    assert 'TOP STORIES' in text and '  🟢 Paper · Tue 05:00 · Engine: flagged' in text
-    assert 'also at https://www.feed.test/a' in text
+    assert 'TOP STORIES' in text and '  Paper · Tue 05:00 · Engine: flagged' in text
+    assert 'also at https://www.feed.test/a' in text and 'FROM THE FEEDS' in text
     assert 'WHAT CAME OF IT · from Wire Week of Mon 30/11\n- Tue 1 Dec · Rate decision → Rates held. (Paper · Tue 1/12)' in text
 
 
@@ -176,11 +175,9 @@ def test_the_word_count_is_the_prose_alone():
     assert issue_date(_config(), datetime(2026, 12, 6, 23, 30, tzinfo=UTC)) == 'Monday, 7 December'   # Berlin
 
 
-def test_every_episode_confirmed_is_said_rather_than_left_as_an_empty_list():
+def test_a_day_without_an_unconfirmed_alarm_has_no_feeds_section():
     selection = _selection()
-    for episode in selection.episodes:
-        episode.confirmed = True
     selection.unconfirmed = []
-    issue = render_issue(selection, _text(), _config(), _NOW)
-    assert 'All 2 episodes were carried by a newsletter.' in issue.html
-    assert 'Engine alarms no newsletter carried' not in issue.html
+    text = complete_text(selection, BriefingAnswer(**_answer()), _config())[0]
+    issue = render_issue(selection, text, _config(), _NOW)
+    assert text.feeds == [] and 'From the feeds' not in issue.html

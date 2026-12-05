@@ -36,21 +36,31 @@ _FALLBACK_WORDS = 30
 
 # How much of a story's facts reaches the model. A story's facts run to a few sentences; the cap only stops an
 # extract that ran long from carrying a whole newsletter into every issue.
-_FACTS_CHARS = 600
+_FACTS_CHARS = 1500              # a story may run to ~120 words, so the writer needs the whole extract
+_CONTEXT_CHARS = 500              # per matched feed article's summary lent as context
 _WEEK_AHEAD_CHARS = 300
 _MORE_CHARS = 300                 # one line each: the headline carries it, the facts only anchor the figures
+_TRIGGER_CHARS = 500              # the summary of the article that set an alarm off
 
 
 def writer_input(selection: BriefingSelection) -> Dict[str, Any]:
     """The data block the instruction reads — facts only, no links, tags or engine numbers: the model writes
     the prose, and everything it must not alter is added by the renderer afterwards."""
-    def stories(items: Sequence[BriefingItem], chars: int) -> List[Dict[str, Any]]:
-        return [{'index': index, 'headline': item.headline, 'facts': item.facts[:chars]}
-                for index, item in enumerate(items)]
-    return {'top': stories(selection.top, _FACTS_CHARS),
+    def stories(items: Sequence[BriefingItem], chars: int, context: bool = False) -> List[Dict[str, Any]]:
+        found = []
+        for index, item in enumerate(items):
+            entry: Dict[str, Any] = {'index': index, 'headline': item.headline, 'facts': item.facts[:chars]}
+            if context and item.context:
+                entry['context'] = [text[:_CONTEXT_CHARS] for text in item.context]
+            found.append(entry)
+        return found
+    return {'top': stories(selection.top, _FACTS_CHARS, context=True),
             'more': stories(selection.more, _MORE_CHARS),
-            'tech': stories(selection.tech, _FACTS_CHARS),
+            'tech': stories(selection.tech, _FACTS_CHARS, context=True),
             'tech_more': stories(selection.tech_more, _MORE_CHARS),
+            'feeds': [{'index': index, 'headline': episode.trigger_title,
+                       'facts': episode.trigger_summary[:_TRIGGER_CHARS]}
+                      for index, episode in enumerate(selection.unconfirmed)],
             'week_ahead_fresh': selection.week_ahead_fresh,
             'week_ahead': [{'item': entry.headline, 'facts': entry.facts[:_WEEK_AHEAD_CHARS],
                             'follow_ups': [{'source': follow.source, 'text': follow.text}
@@ -115,17 +125,32 @@ def complete_text(selection: BriefingSelection, answer: Optional[BriefingAnswer]
                 result.append(entry.line)
         return result
 
+    def feeds(written: Sequence[IndexedItem]) -> List[WrittenItem]:
+        # An alarm's own headline and summary stand in for a missing text, like a story's.
+        nonlocal fallbacks
+        picked = _by_index(written, len(selection.unconfirmed))
+        result: List[WrittenItem] = []
+        for index, episode in enumerate(selection.unconfirmed):
+            entry = picked.get(index)
+            if entry is None or not entry.title.strip():
+                fallbacks += 1
+                result.append(WrittenItem(title=episode.trigger_title or episode.symbol,
+                                          text=first_sentence(episode.trigger_summary)))
+            else:
+                result.append(WrittenItem(title=entry.title, text=entry.text))
+        return result
+
     if answer is None:
         intro = config.labels['unwritten'] if selection.top else config.labels['no_stories']
         fresh = [entry.headline for entry in selection.week_ahead] if selection.week_ahead_fresh else []
         text = BriefingText(intro=intro, top=items(selection.top, []), more=lines(selection.more, []),
                             tech=items(selection.tech, []), tech_more=lines(selection.tech_more, []),
-                            week_ahead=fresh, today=[], outcomes=[])
+                            feeds=feeds([]), week_ahead=fresh, today=[], outcomes=[])
         return text, fallbacks
     text = BriefingText(intro=answer.intro, top=items(selection.top, answer.top),
                         more=lines(selection.more, answer.more), tech=items(selection.tech, answer.tech),
-                        tech_more=lines(selection.tech_more, answer.tech_more), week_ahead=answer.week_ahead,
-                        today=answer.today, outcomes=answer.outcomes)
+                        tech_more=lines(selection.tech_more, answer.tech_more), feeds=feeds(answer.feeds),
+                        week_ahead=answer.week_ahead, today=answer.today, outcomes=answer.outcomes)
     return text, fallbacks
 
 

@@ -25,6 +25,6 @@
   "check_episodes": 5,
   "model": "gpt-5-mini",
   "prompt_name": "briefing",
-  "prompt_version": 4,
+  "prompt_version": 5,
   "max_words": 400
 }

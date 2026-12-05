@@ -214,7 +214,7 @@ class StoryMatcher:
             found.append((story, [StoryNeighbour(
                 article_id=hit.article.article_id, source_id=hit.article.source_id,
                 title=hit.article.title, url=hit.article.url, published_at=hit.article.published_at,
-                similarity=round(1.0 - hit.distance, 4)) for hit in hits]))
+                similarity=round(1.0 - hit.distance, 4), summary=hit.article.summary or '') for hit in hits]))
 
         wanted = {neighbour.article_id for _story, neighbours in found for neighbour in neighbours}
         catches: Dict[str, List[AppCatch]] = {}

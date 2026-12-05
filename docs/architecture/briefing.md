@@ -42,9 +42,9 @@ What an issue holds is chosen without a model (`core/digest/briefing_selector.py
   - *not flagged*: nothing, but the story is on the engine's beat;
   - **no tag**: nothing, and the story is not the engine's business.
 
-  Each state has a colour, a dot before the source line and the tag in the same colour: green for an episode,
-  amber for a citation, red for not flagged on the beat, grey for not the engine's business. The source line
-  also gives the time the (first) newsletter carrying the story arrived. A legend sits in the check section.
+  The source line also gives the time the (first) newsletter carrying the story arrived. The tag is grey; only
+  "not flagged" on the engine's beat is set in a muted red, the one colour on a source line. A one-line legend
+  closes the issue.
 
   A story is on the beat when its newsletter is declared so, or when its extract topic is one of the briefing's
   `engine_topics`. An off-beat story carries no tag at all. A label for "not its business" turned out to read
@@ -59,16 +59,24 @@ What an issue holds is chosen without a model (`core/digest/briefing_selector.py
   shows up top is never shown again under tech. A section that loses a story that way comes out shorter; the
   counts are maxima, never padded.
   The tech feeds only supply links and coverage: a story in the issue is one a newsletter's editors chose.
-- **The check section** counts how many top stories on the beat the engine flagged, and how many episodes
-  opened in the window. Its real job is the other direction: the engine's alarms that no newsletter carried,
-  which appear nowhere else in the issue. When every episode was carried, it says so in one line, so that an
-  empty list does not read like a missing section. It lists the latest unconfirmed episodes with their numbers: signal, sentiment,
-  urgency, evidence count, and the article that set each one off.
+- **From the feeds** shows the other direction: the engine's alarms that no newsletter carried, which appear
+  nowhere else in the issue. Each of the latest unconfirmed episodes (`check_episodes`) is told as a story, from
+  the article that set it off (its title and summary, read from the corpus by the id the envelope cites), with
+  the alarm's numbers beside it: time, stream, symbol and signal, sentiment, urgency, evidence count, and the
+  link. It replaced a check section of counts and a bare list, which a reader found of little use; the counts
+  stay in the census line. A day without an unconfirmed alarm has no such section.
 
-The writing call (`core/digest/briefing_writer.py`) receives the chosen stories' extracted facts as data:
-no links, no tags and no engine numbers. It returns a title and a short text for each item, in the same
-order. Everything the engine measured is added afterwards by the renderer (`core/digest/briefing_renderer.py`),
-so no measured figure passes through a model that could round it.
+The writing call (`core/digest/briefing_writer.py`) receives the chosen stories as data — the extract's facts,
+and for top and tech stories the summaries of their two closest matched feed articles as `context` — but no
+links, tags or engine numbers. It returns, per story, a title and a text as long as the story needs (at most
+about 120 words, in paragraphs); one line per story below the top ones; one or two sentences per alarm in
+"From the feeds". Everything the engine measured is added afterwards by the renderer
+(`core/digest/briefing_renderer.py`), so no measured figure passes through a model that could round it. A
+deployment can give its own instruction family style samples to write by (the public `briefing` v5 describes
+the manner in words only); the samples are other people's text and belong in the private layer.
+
+The issue is laid out soberly: a sans-serif system font, no emojis, one accent colour for the rule under the
+title and the section names, grey source lines.
 
 The call goes through the provider seam like every paid call:
 
@@ -115,7 +123,7 @@ issue of the last seven days, and its sections name that issue ("from <newslette
   first sentence of its facts. The first test week lost a whole issue to an answer with four top texts for five
   stories. A call that fails twice (no answer, a timeout, an answer outside the schema) leaves an issue made of
   headlines and facts, with a line saying the writing call did not answer. A window without a newsletter story
-  makes no call and sends what it has (tech, week ahead, the check section) with a line saying the mail intake
+  makes no call and sends what it has (tech, week ahead, "From the feeds") with a line saying the mail intake
   may be stuck. Only a window with nothing at all is skipped.
 - **A word budget.** The instruction asks for `max_words`, and the model counts loosely. An issue whose prose
   runs past `refuse_over_words` is written once more; if the second answer is still too long, the shorter of the

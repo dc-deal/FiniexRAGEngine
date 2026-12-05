@@ -15,28 +15,24 @@ SenderSection = Literal['top', 'tech', 'week_ahead']
 
 DEFAULT_LABELS: Dict[str, str] = {
     'top': 'Top stories', 'more': 'Also worth a look', 'week_ahead': 'The week ahead', 'today': 'Today',
-    'outcomes': 'What came of it', 'tech': 'Tech & AI', 'tech_more': 'More in tech', 'check': 'Engine check',
+    'outcomes': 'What came of it', 'tech': 'Tech & AI', 'tech_more': 'More in tech',
+    'feeds': 'From the feeds', 'feeds_note': 'The engine raised an alarm on these; no newsletter carried them.',
     'recognised': 'Engine: flagged', 'cited': 'Engine: cited', 'not_recognised': 'Engine: not flagged',
     'hours_before': 'h before the newsletter', 'after': 'after the newsletter', 'also_at': 'also at',
     'episode_since': 'episode open since {when}',
-    'unconfirmed': 'Engine alarms no newsletter carried, with the news that set them off:',
-    'all_confirmed': 'All {episodes} episodes were carried by a newsletter.',
+    'sentiment': 'sentiment', 'urgency': 'urgency', 'sources': 'sources',
+    'legend': 'Engine: flagged = cited inside an engine alarm · cited = read, no alarm · not flagged = on its '
+              'beat, no reaction',
+    'footer': 'Matched at similarity {threshold} · free links only',
     'unwritten': 'Today\'s issue shows the newsletters\' own headlines and facts: the writing call did not answer.',
     'no_stories': 'No newsletter story arrived in this window - the mail intake may be stuck.',
-    'check_note': 'The count sums the engine tags above. The real check is the list below it: engine alarms '
-                  'that no newsletter carried, which appear nowhere else in the issue.',
-    'legend': '\U0001F7E2 engine episode · \U0001F7E1 cited by the engine · \U0001F534 on its beat, not flagged · '
-              '\u26AA not its beat',
-    'sentiment': 'sentiment', 'urgency': 'urgency', 'sources': 'sources',
-    'check_line': '{caught} of {beat} top stories on its beat were flagged · {episodes} episodes in all',
-    'footer': 'Matched at similarity {threshold} · free links only',
     'weekdays': 'Mon Tue Wed Thu Fri Sat Sun',
     'weekday_names': 'Monday Tuesday Wednesday Thursday Friday Saturday Sunday',
     'months': 'January February March April May June July August September October November December',
     'date': '{weekday}, {day} {month}',
     'short_date': '{weekday} {day}/{month}',            # month as a number: 'Mon 30/11'
     'from_issue': 'from {source} of {date}',
-    'decimal': '.', 'quote_open': '“', 'quote_close': '”',
+    'decimal': '.',
 }
 
 
@@ -79,7 +75,7 @@ class BriefingConfig(BaseModel):
     check_episodes: int = Field(default=5, ge=0, le=20)
     model: str = 'gpt-5-mini'
     prompt_name: str = 'briefing'
-    prompt_version: int = Field(default=4, ge=1)
+    prompt_version: int = Field(default=5, ge=1)
     max_words: int = Field(default=400, ge=50, le=2000)
     # Where each run leaves its issue and its state: `<output_dir>/<briefing_id>/` — the rendered HTML of every
     # issue and the date of the last one sent, so a restart inside the slot never sends twice.

@@ -50,6 +50,7 @@ class StoryNeighbour:
     published_at: datetime
     similarity: float
     catches: List[AppCatch] = field(default_factory=list)
+    summary: str = ''                # the article's summary — context the briefing's writer may draw on
 
 
 @dataclass
@@ -108,6 +109,8 @@ class BriefingEpisode:
     sources: int = 0
     trigger_title: str = ''
     trigger_url: str = ''
+    trigger_article_id: str = ''
+    trigger_summary: str = ''        # the summary of the article that set the alarm off, for 'From the feeds'
     confirmed: bool = False          # a matched article of a newsletter story was cited inside it
 
 
@@ -124,6 +127,9 @@ class BriefingItem:
     # 'missed' (on its beat, no reaction) or 'off' (not its beat, no reaction).
     state: str = 'off'
     sent_at: Optional[datetime] = None   # when the (first) newsletter carrying it arrived
+    # The summaries of the closest matched feed articles: more of the story for the writer, never a new fact
+    # beyond what these sources say.
+    context: List[str] = field(default_factory=list)
 
 
 @dataclass
@@ -219,6 +225,7 @@ class BriefingText(BaseModel):
     tech: List[WrittenItem]
     tech_more: List[str]
     week_ahead: List[str]
+    feeds: List[WrittenItem] = []
     today: List[str]
     outcomes: List[WrittenOutcome]
 
@@ -234,6 +241,7 @@ class BriefingAnswer(BaseModel):
     more: List[IndexedLine]
     tech: List[IndexedItem]
     tech_more: List[IndexedLine]
+    feeds: List[IndexedItem]
     week_ahead: List[str]
     today: List[str]
     outcomes: List[WrittenOutcome]
