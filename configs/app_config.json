@@ -1,5 +1,5 @@
 {
-  "version": "0.3.3",
+  "version": "0.3.4",
   "schema_version": "1.0",
   "journal_names": {
     "EXAMPLE_ID": "example-only — map real ids in user_configs"
@@ -57,7 +57,7 @@
   },
   "pricing": {
     "currency": "USD",
-    "checked": "2026-10-11",
+    "checked": "2026-12-05",
     "models": {
       "text-embedding-3-small": {
         "input_per_1k": 2e-05,

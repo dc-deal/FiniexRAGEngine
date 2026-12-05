@@ -4,14 +4,15 @@
 
 **A configurable RAG engine that turns unstructured sources into typed trading signals.**
 
-> **Status:** Alpha · `v0.3.3-alpha` · a **live-capable, cost-safe signal producer** —
+> **Status:** Alpha · `v0.3.4-alpha` · a **live-capable, cost-safe signal producer** —
 > background ingest/eval workers on independent cadences over one shared corpus
 > (`--workers`), a hard budget circuit-breaker, an output-consistency guard, and a weekly
 > Telegram report make an *unattended* run safe. `GET /latest` serves the persisted outcome
-> instantly and never spends. v0.3.3 makes the engine's own numbers
-> trustworthy before it starts tuning itself: a graduated quarantine ladder, measured
-> breaking episodes grouped into **stories**, a dedicated `breaking_reason` from the model,
-> and a worker that says when it has died.
+> instantly and never spends. v0.3.4 widens what the engine reads and what it hands on:
+> sets that are only collected, curated e-mail newsletters as a source, retrieval sections
+> with their own budgets, weekly signal packages for a consumer, every LLM attempt recorded,
+> and a daily briefing that matches the newsletters' stories to the feeds and to the
+> engine's own reactions.
 
 FiniexRAGEngine fetches unstructured external content (news feeds, blogs, and later
 event/socket streams), retrieves the relevant subset via a vector store, and asks a large

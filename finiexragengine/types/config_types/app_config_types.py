@@ -236,7 +236,7 @@ class PricingConfig(BaseModel):
     # Verdicts are deliberately NOT derived from this (no STALE threshold): picking a staleness
     # number here would be inventing a policy, and ISSUE_67's pricing probe is the mechanism that
     # is supposed to *check* rather than to *remind*. This field is provenance, nothing more.
-    checked: Optional[date] = date(2026, 10, 11)
+    checked: Optional[date] = date(2026, 12, 5)
     models: Dict[str, ModelPrice] = Field(
         default_factory=lambda: dict(_DEFAULT_MODEL_PRICES))
     # The guard that checks the table above (ISSUE_67). It never writes into it — `price_cli
@@ -621,7 +621,7 @@ class OutboundMailConfig(BaseModel):
 
 
 class AppConfig(BaseModel):
-    version: str = '0.3.3'
+    version: str = '0.3.4'
     schema_version: str = '1.0'
     # Human names for the journals this engine may write into, keyed by `journal_id` — the
     # 12-char fingerprint of the database's own `system_identifier` (ISSUE_9). Reported on
