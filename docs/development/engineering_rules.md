@@ -14,8 +14,9 @@ This codebase is built pair-programming with an AI assistant (Claude Code, Anthr
 Opus/Fable). The tooling is openly acknowledged — nothing here is ghost-written and hidden;
 the product's own LLM usage (OpenAI API) is a core feature, described openly.
 
-Discipline: the assistant proposes and drafts; the human owns architecture and review;
-every change is committed manually after review.
+Discipline: the assistant proposes and drafts; the human owns architecture and review.
+Since 2026-12-05 the assistant commits and pushes finished, tested changes itself, and the human
+reviews the history rather than each change before it is committed; releases and tags stay the human's.
 
 ## What gets published — the scaffolding, not the business logic
 
