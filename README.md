@@ -4,15 +4,17 @@
 
 **A configurable RAG engine that turns unstructured sources into typed trading signals.**
 
-> **Status:** Alpha · `v0.3.4-alpha` · a **live-capable, cost-safe signal producer** —
+> **Status:** Alpha · `v0.3.5-alpha` · a **live-capable, cost-safe signal producer** —
 > background ingest/eval workers on independent cadences over one shared corpus
 > (`--workers`), a hard budget circuit-breaker, an output-consistency guard, and a weekly
 > Telegram report make an *unattended* run safe. `GET /latest` serves the persisted outcome
-> instantly and never spends. v0.3.4 widens what the engine reads and what it hands on:
+> instantly and never spends. v0.3.4 widened what the engine reads and what it hands on:
 > sets that are only collected, curated e-mail newsletters as a source, retrieval sections
 > with their own budgets, weekly signal packages for a consumer, every LLM attempt recorded,
 > and a daily briefing that matches the newsletters' stories to the feeds and to the
-> engine's own reactions.
+> engine's own reactions. v0.3.5 finishes the briefing (light and dark, bold key phrases,
+> rule-bound images, one copy per recipient) and moves every default off the `gpt-5` models
+> OpenAI shut down on 2026-12-11, to their named `gpt-6` successors.
 
 FiniexRAGEngine fetches unstructured external content (news feeds, blogs, and later
 event/socket streams), retrieves the relevant subset via a vector store, and asks a large
@@ -400,6 +402,12 @@ today, most load-bearing first:
   calibrated by a blind judged sample. A daily e-mail briefing is built on top: stories chosen by rule, one
   writing call, every measured figure added by the renderer, an issue that always goes out.
   See the [briefing quickstart](docs/guides/briefing_quickstart.md).
+- **The briefing finished, and the models moved on (#142, v0.3.5)**: the issue in light and dark (or fixed dark), a
+  hairline between stories, one copy per recipient, one bold key phrase per story and a small image by fixed
+  rules — a portrait, a product's or the company's logo, a coin or a flag, two as a split tile — from Wikidata and
+  Wikimedia Commons, cached and baked so a client's dark mode cannot darken it. OpenAI shut the `gpt-5` models
+  down on 2026-12-11: every default now names its `gpt-6` successor, and extracts that gave up during an outage can
+  be reopened.
 - **Foundation — corpus & embeddings (#2, #3, #4, #14, #19)**: RSS ingest into an idempotent,
   shared **pgvector** corpus (store everything, filter at retrieval); OpenAI embeddings
   (`text-embedding-3-small`, 1536 dims) with a query-vector cache; versioned **schema
