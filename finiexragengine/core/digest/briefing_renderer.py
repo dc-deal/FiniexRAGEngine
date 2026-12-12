@@ -1,33 +1,71 @@
 """One briefing issue as e-mail: HTML for the reader, plain text beside it (the operator's briefing, step 2).
 
 The written prose comes from the model; everything around it — the source line, the engine's tag, the link, the
-check section's numbers — comes from the selection, so no figure the engine measured passes through a model that
-could round it. Every fixed word is a label of the briefing, so an issue reads in the deployment's language.
+alarm lines of "From the feeds" — comes from the selection, so no figure the engine measured passes through a model
+that could round it. Every fixed word is a label of the briefing, so an issue reads in the deployment's language.
 
-The layout is a single column, inline styles only: mail clients strip `<style>` blocks and most of CSS.
+The layout is a single sober column (operator, 2026-12-05): a sans-serif system font, no emojis, one accent colour
+for the rule under the title and the section names, grey source lines, and colour only where it says something —
+a story on the engine's beat that the engine did not flag. Inline styles only: mail clients strip `<style>` blocks
+and most of CSS. A text the model wrote in paragraphs keeps them.
+
+With `markup` on, a written story carries its bold key phrase — marked at its first exact occurrence in the text,
+never in a title or the plain text — and, in `image_sections`, its tile: one subject, or two split by a diagonal
+(`image_cache.py`), floating right of the title, the text flowing around it (`align="right"` for Outlook's Word engine, `float:right` for every
+other client). The tiles travel inside the mail as inline parts (`BriefingIssue.images`, referred to by `cid:`), so
+no client blocks them as remote content, and a footer line credits each file.
 """
 import html
 import re
 from datetime import datetime
-from typing import List
+from typing import Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
 from finiexragengine.core.digest.briefing_selector import episode_line, local_time, short_date, site
 from finiexragengine.types.config_types.briefing_types import BriefingConfig
 from finiexragengine.types.digest_types import (
+    BriefingEpisode,
     BriefingIssue,
     BriefingItem,
     BriefingSelection,
     BriefingText,
+    InlineImage,
+    StoryImage,
+    StoryTile,
     WrittenItem,
 )
 
-_ACCENT = '#b3001b'
-# The engine's reaction at a glance: a dot before the source line, the tag in the same colour.
-_STATE_DOT = {'episode': '\U0001F7E2', 'cited': '\U0001F7E1', 'missed': '\U0001F534', 'off': '\u26AA'}
-_STATE_COLOUR = {'episode': '#1a7f37', 'cited': '#9a6700', 'missed': '#c62828', 'off': '#999999'}
-_TRIGGER_CHARS = 110
+_FONT = "'Segoe UI',Helvetica,Arial,sans-serif"
 _WORD = re.compile(r'\w+')
+# Two palettes. `missed` is the one colour on a source line: a story on the engine's beat it did not flag.
+# `divider` is the hairline between two stories of a section.
+_LIGHT: Dict[str, str] = {'text': '#1f1f1f', 'intro': '#444444', 'meta': '#777777', 'note': '#888888',
+                          'faint': '#999999', 'accent': '#8b1a1a', 'missed': '#a33333', 'link': '#555555',
+                          'divider': '#e2e2e2', 'background': '#ffffff'}
+_DARK: Dict[str, str] = {'text': '#e8e8e8', 'intro': '#c8c8c8', 'meta': '#a0a0a0', 'note': '#949494',
+                         'faint': '#858585', 'accent': '#e08585', 'missed': '#ff8f8f', 'link': '#c8c8c8',
+                         'divider': '#3a3a3a', 'background': '#1c1c1c'}
+# Element roles. With theme `auto` they carry a class each, and a `prefers-color-scheme: dark` rule recolours them
+# where the mail client honours it (Thunderbird, Apple Mail, Outlook); a client that does not keeps the light
+# inline colours. Theme `dark` writes the dark palette inline, which every client shows.
+_ROLES = ('text', 'intro', 'meta', 'note', 'faint', 'accent', 'missed', 'link')
+
+
+def _dark_rule() -> str:
+    """The `auto` theme's style block, as e-mail dark mode is done today: declare both schemes, recolour every role
+    under `prefers-color-scheme: dark` (Apple Mail, Thunderbird, the Outlook apps), and repeat the rules under
+    Outlook.com's `[data-ogsc]` / `[data-ogsb]` markers, which it sets when it forces its own dark mode instead of
+    answering the media query. A client that honours neither (Gmail) keeps the light inline colours and applies
+    its own inversion over them."""
+    def rules(prefix: str) -> List[str]:
+        found = [f'{prefix}.fx-root{{background:{_DARK["background"]} !important;color:{_DARK["text"]} !important}}']
+        found += [f'{prefix}.fx-{role}{{color:{_DARK[role]} !important}}' for role in _ROLES]
+        found.append(f'{prefix}.fx-rule{{border-color:{_DARK["accent"]} !important}}')
+        found.append(f'{prefix}.fx-divider{{border-color:{_DARK["divider"]} !important}}')
+        return found
+    return (':root{color-scheme:light dark;supported-color-schemes:light dark}'
+            '@media (prefers-color-scheme: dark){' + ''.join(rules('')) + '}'
+            + ''.join(rules('[data-ogsc] ')) + ''.join(rules('[data-ogsb] ')))
 
 
 def issue_date(config: BriefingConfig, moment: datetime) -> str:
@@ -42,9 +80,31 @@ def prose_words(text: BriefingText) -> int:
     """The words the model wrote — what the instruction's budget is about. Source lines, tags and links come on
     top and are not the model's to shorten."""
     parts: List[str] = [text.intro, *text.more, *text.tech_more, *text.week_ahead, *text.today]
-    parts += [f'{item.title} {item.text}' for item in [*text.top, *text.tech]]
+    parts += [f'{item.title} {item.text}' for item in [*text.top, *text.tech, *text.feeds]]
     parts += [f'{outcome.date} {outcome.item} {outcome.result}' for outcome in text.outcomes]
     return sum(len(_WORD.findall(part)) for part in parts)
+
+
+def paragraphs(text: str) -> List[str]:
+    """A written text's paragraphs: split at blank lines or line breaks, empty ones dropped."""
+    return [part.strip() for part in re.split(r'\n\s*\n|\n', text or '') if part.strip()]
+
+
+_BOLD_WORDS = (2, 8)               # a bold phrase outside this many words marks nothing
+
+
+def bold_once(paragraphs_html: List[str], phrase: str) -> Tuple[List[str], bool]:
+    """The escaped paragraphs with the phrase's first exact occurrence in bold, and whether it was found. The
+    phrase is escaped the same way as the text, so a quote or an ampersand in it still matches."""
+    words = len(phrase.split())
+    target = html.escape(phrase.strip())
+    if not target or not _BOLD_WORDS[0] <= words <= _BOLD_WORDS[1]:
+        return paragraphs_html, False
+    for position, part in enumerate(paragraphs_html):
+        if target in part:
+            marked = part.replace(target, f'<strong style="font-weight:700">{target}</strong>', 1)
+            return paragraphs_html[:position] + [marked] + paragraphs_html[position + 1:], True
+    return paragraphs_html, False
 
 
 def _number(value: float, config: BriefingConfig) -> str:
@@ -52,31 +112,72 @@ def _number(value: float, config: BriefingConfig) -> str:
 
 
 def render_issue(selection: BriefingSelection, text: BriefingText, config: BriefingConfig,
-                 moment: datetime) -> BriefingIssue:
+                 moment: datetime, images: Optional[Dict[Tuple[str, int], StoryTile]] = None) -> BriefingIssue:
+    """The issue as HTML and plain text. `images` maps (section, index) to the tile a story shows."""
     labels = config.labels
+    images = images or {}
+    shown: Dict[str, StoryTile] = {}            # the tiles used, by file name — each travels once
+    bolded = 0
     escape = html.escape
     subject = f'{config.title} · {issue_date(config, moment)}'
+    theme = config.theme
+    c = _DARK if theme == 'dark' else _LIGHT
+
+    def css(role: str, style: str) -> str:
+        """A role's colour inline, and its class for the dark rule."""
+        return f'class="fx-{role}" style="' + ';'.join(part for part in (style, f'color:{c[role]}') if part) + '"'
 
     def link(url: str, label: str) -> str:
-        return f'<a href="{escape(url, quote=True)}" style="color:{_ACCENT}">{escape(label)}</a>'
+        return f'<a href="{escape(url, quote=True)}" {css("link", "")}>{escape(label)}</a>'
 
     def meta(chosen: BriefingItem) -> str:
-        parts = [f'{_STATE_DOT.get(chosen.state, "")} {escape(chosen.source_name)}'.strip()]
+        parts = [escape(chosen.source_name)]
         if chosen.sent_at is not None:
             parts.append(escape(local_time(chosen.sent_at, config)))
         if chosen.tag:
-            colour = _STATE_COLOUR.get(chosen.state, '#777')
-            parts.append(f'<span style="color:{colour}">{escape(chosen.tag)}</span>')
+            tag = escape(chosen.tag)
+            parts.append(f'<span {css("missed", "")}>{tag}</span>' if chosen.state == 'missed' else tag)
         if chosen.link:
             parts.append(f'{escape(labels["also_at"])} {link(chosen.link, chosen.link_site)}')
         return ' · '.join(parts)
 
-    def items(written: List[WrittenItem], chosen: List[BriefingItem]) -> str:
-        return ''.join(
-            f'<p style="margin:0 0 4px"><b>{escape(w.title)}</b></p>'
-            f'<p style="margin:0 0 4px">{escape(w.text)}</p>'
-            f'<p style="margin:0 0 14px;color:#777;font-size:12px">{meta(c)}</p>'
-            for w, c in zip(written, chosen))
+    def alarm_meta(episode: BriefingEpisode) -> str:
+        parts = [escape(f'{labels["recognised"]} {episode_line(episode, config)}')]
+        if episode.trigger_url.startswith('http'):
+            parts.append(link(episode.trigger_url, site(episode.trigger_url)))
+        return ' · '.join(parts)
+
+    def body_of(written: str, role: str = 'text', style: str = 'margin:0 0 8px', bold: str = '') -> str:
+        nonlocal bolded
+        parts = [escape(part) for part in paragraphs(written)]
+        if bold and config.markup:
+            parts, found = bold_once(parts, bold)
+            bolded += found
+        return ''.join(f'<p {css(role, style)}>{part}</p>' for part in parts)
+
+    def tile(shows: Optional[StoryTile]) -> str:
+        if shows is None:
+            return ''
+        shown[shows.path.name] = shows
+        return (f'<img src="cid:{shows.path.stem}@briefing" width="{shows.width}" height="{shows.height}" '
+                f'align="right" alt="{escape(shows.alt, quote=True)}" '
+                'style="float:right;margin:4px 0 6px 16px;border:0">')
+
+    def stories(written: List[WrittenItem], metas: List[str], size: int, section_id: str) -> str:
+        # A hairline between two stories of a section, so one visibly ends before the next begins; none after the
+        # last, where the next section's heading does that.
+        divider = f'<div class="fx-divider" style="border-top:1px solid {c["divider"]};margin:0 0 16px"></div>'
+        return divider.join(
+            tile(images.get((section_id, index)))
+            + f'<p {css("text", f"font-weight:600;font-size:{size}px;margin:0 0 4px")}>{escape(w.title)}</p>'
+            f'{body_of(w.text, bold=w.bold)}<p {css("meta", "margin:0 0 18px;font-size:12px")}>{m}</p>'
+            for index, (w, m) in enumerate(zip(written, metas)))
+
+    def section(label: str, note: str = '') -> str:
+        style = ('font-size:13px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;'
+                 f'margin:22px 0 {"2px" if note else "10px"}')
+        heading = f'<h2 {css("accent", style)}>{escape(label)}</h2>'
+        return heading + (f'<p {css("note", "margin:0 0 12px;font-size:12px")}>{escape(note)}</p>' if note else '')
 
     # The week-ahead sections name the issue they come from: '... from Wire Week of Mon 30/11'.
     origin = ''
@@ -89,68 +190,79 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
     def heading(label: str) -> str:
         return f'{label} · {origin}' if origin else label
 
-    def more_items() -> str:
-        if not text.more:
-            return ''
-        return (f'<h3>{escape(labels["more"])}</h3><ul>' + ''.join(
-            f'<li style="margin:0 0 6px">{escape(line)}<br>'
-            f'<span style="color:#777;font-size:12px">{meta(c)}</span></li>'
-            for line, c in zip(text.more, selection.more)) + '</ul>')
-
-    def tech_small() -> str:
-        # Small print: one line each, the source line on the same line.
-        if not text.tech_more:
-            return ''
-        return (f'<p style="margin:6px 0 2px;font-size:13px"><b>{escape(labels["tech_more"])}</b></p>'
-                '<ul style="font-size:13px;margin-top:0">' + ''.join(
-                    f'<li>{escape(line)} <span style="color:#777;font-size:11px">· {meta(c)}</span></li>'
-                    for line, c in zip(text.tech_more, selection.tech_more)) + '</ul>')
-
     def lines(title: str, entries: List[str]) -> str:
         if not entries:
             return ''
-        return (f'<h3>{escape(heading(title))}</h3><ul>' + ''.join(f'<li>{escape(e)}</li>' for e in entries)
-                + '</ul>')
+        return (section(heading(title)) + '<ul style="margin:0 0 8px;padding-left:18px">'
+                + ''.join(f'<li style="margin:0 0 4px">{escape(e)}</li>' for e in entries) + '</ul>')
 
-    check_line = labels['check_line'].format(caught=selection.beat_caught, beat=selection.beat_top,
-                                             episodes=len(selection.episodes))
-    alarms = ''
-    for episode in selection.unconfirmed:
-        trigger = (f' — {labels["quote_open"]}{escape(episode.trigger_title[:_TRIGGER_CHARS])}'
-                   f'{labels["quote_close"]}' if episode.trigger_title else '')
-        source = (f' ({link(episode.trigger_url, site(episode.trigger_url))})'
-                  if episode.trigger_url.startswith('http') else '')
-        alarms += f'<li>{escape(episode_line(episode, config))}{trigger}{source}</li>'
+    more = ''
+    if text.more:
+        more = section(labels['more']) + '<ul style="margin:0 0 8px;padding-left:18px">' + ''.join(
+            f'<li style="margin:0 0 8px">{escape(line)}<br><span {css("meta", "font-size:12px")}>{meta(item)}</span></li>'
+            for line, item in zip(text.more, selection.more)) + '</ul>'
+    tech = ''
+    if text.tech:
+        tech = section(labels['tech']) + stories(text.tech, [meta(item) for item in selection.tech], 16, 'tech')
+    if text.tech_more:
+        tech += (f'<p {css("text", "margin:0 0 4px;font-size:13px;font-weight:600")}>{escape(labels["tech_more"])}</p>'
+                 '<ul style="margin:0 0 8px;padding-left:18px;font-size:13px">' + ''.join(
+                     f'<li>{escape(line)} <span {css("note", "font-size:11px")}>· {meta(item)}</span></li>'
+                     for line, item in zip(text.tech_more, selection.tech_more)) + '</ul>')
+    feeds = ''
+    if text.feeds:
+        feeds = section(labels['feeds'], labels['feeds_note']) + stories(
+            text.feeds, [alarm_meta(e) for e in selection.unconfirmed], 16, 'feeds')
     footer = labels['footer'].format(threshold=_number(config.match_threshold, config))
-    # Every episode carried by a newsletter: said so, or the empty list reads like a missing section.
-    all_confirmed = (labels['all_confirmed'].format(episodes=len(selection.episodes))
-                     if selection.episodes and all(e.confirmed for e in selection.episodes) else '')
+    top = section(labels['top']) + stories(text.top, [meta(item) for item in selection.top], 17, 'top')
+    # Every story is built by now, so `shown` holds every tile used. Each file once, with its licence; a portrait
+    # with its author, whom its licence asks to be named.
+    credited: Dict[str, StoryImage] = {}
+    for shows in shown.values():
+        for image in shows.images:
+            credited.setdefault(image.commons, image)
+    credits = '; '.join(f'{image.commons.rsplit(".", 1)[0]} ({image.licence or "licence not stated"}'
+                        + (f', {image.artist}' if image.kind == 'person' and image.artist else '') + ')'
+                        for image in credited.values())
+    credit_line = (f'<p {css("faint", "margin:6px 0 0;font-size:11px")}>'
+                   f'{escape(labels["image_credits"].format(credits=credits))}</p>') if credits else ''
 
-    body = (f'<div style="max-width:640px;margin:auto;font-family:Georgia,serif;font-size:15px;color:#222">'
-            f'<h2 style="border-bottom:3px solid {_ACCENT};padding-bottom:6px">{escape(subject)}</h2>'
-            f'<p><i>{escape(text.intro)}</i></p>'
-            f'<h3>{escape(labels["top"])}</h3>{items(text.top, selection.top)}'
-            + more_items()
+    # Every theme writes its background into the mail: a client's own recolouring is then predictable, and a dark
+    # issue is dark in every client.
+    root = (f'<div class="fx-root" style="max-width:640px;margin:auto;font-family:{_FONT};font-size:15px;'
+            f'line-height:1.5;color:{c["text"]};background:{c["background"]};padding:20px 22px">'
+            f'<h1 {css("text", "font-size:22px;font-weight:600;margin:0 0 6px")}>{escape(subject)}</h1>'
+            f'<div class="fx-rule" style="border-top:2px solid {c["accent"]};margin:0 0 14px"></div>'
+            + body_of(text.intro, 'intro', 'margin:0 0 10px')
+            + top
+            + more
             + lines(labels['week_ahead'], text.week_ahead)
             + lines(labels['today'], text.today)
             + lines(labels['outcomes'], outcome_lines)
-            + (f'<h3>{escape(labels["tech"])}</h3>{items(text.tech, selection.tech)}' if text.tech else '')
-            + tech_small()
-            + f'<h3>{escape(labels["check"])}</h3><p style="font-size:13px">{escape(check_line)}</p>'
-            + (f'<p style="font-size:13px">{escape(labels["unconfirmed"])}</p>'
-               f'<ul style="font-size:13px">{alarms}</ul>' if alarms else '')
-            + (f'<p style="font-size:13px">{escape(all_confirmed)}</p>' if all_confirmed else '')
-            + f'<p style="color:#888;font-size:11px">{escape(labels["check_note"])}<br>{escape(labels["legend"])}</p>'
-            + f'<p style="color:#999;font-size:11px">{escape(footer)}</p></div>')
+            + tech + feeds
+            + f'<p {css("faint", "margin:22px 0 0;font-size:11px")}>{escape(labels["legend"])}<br>'
+              f'{escape(footer)}</p>{credit_line}</div>')
+    # A whole document: the colour-scheme declaration and the dark rule need a head. `auto` declares both
+    # schemes and recolours in dark mode; `light` and `dark` declare their one scheme.
+    scheme = {'auto': 'light dark', 'light': 'light', 'dark': 'dark'}[theme]
+    style = f'<style>{_dark_rule()}</style>' if theme == 'auto' else ''
+    body = (f'<!doctype html><html><head><meta charset="utf-8">'
+            f'<meta name="viewport" content="width=device-width, initial-scale=1">'
+            f'<meta name="color-scheme" content="{scheme}"><meta name="supported-color-schemes" content="{scheme}">'
+            f'{style}</head><body class="fx-root" style="margin:0;padding:12px 0;background:{c["background"]}">'
+            f'{root}</body></html>')
 
-    plain: List[str] = [subject, '', text.intro, '', labels['top'].upper()]
     def plain_meta(c: BriefingItem) -> str:
         when = local_time(c.sent_at, config) if c.sent_at is not None else ''
-        return '  ' + ' · '.join(part for part in (f'{_STATE_DOT.get(c.state, "")} {c.source_name}'.strip(), when,
-                                                   c.tag, f'{labels["also_at"]} {c.link}' if c.link else '') if part)
+        return '  ' + ' · '.join(part for part in (c.source_name, when, c.tag,
+                                                   f'{labels["also_at"]} {c.link}' if c.link else '') if part)
 
+    def plain_story(w: WrittenItem, metaline: str) -> List[str]:
+        return [f'- {w.title}'] + [f'  {part}' for part in paragraphs(w.text)] + [metaline]
+
+    plain: List[str] = [subject, ''] + paragraphs(text.intro) + ['', labels['top'].upper()]
     for w, c in zip(text.top, selection.top):
-        plain += [f'- {w.title}: {w.text}', plain_meta(c)]
+        plain += plain_story(w, plain_meta(c))
     if text.more:
         plain += ['', labels['more'].upper()]
         for line, c in zip(text.more, selection.more):
@@ -162,17 +274,18 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
     if text.tech:
         plain += ['', labels['tech'].upper()]
         for w, c in zip(text.tech, selection.tech):
-            plain += [f'- {w.title}: {w.text}'] + ([f'  {labels["also_at"]} {c.link}'] if c.link else [])
+            plain += plain_story(w, plain_meta(c))
     if text.tech_more:
         plain += ['', labels['tech_more'].upper()] + [
             f'- {line}' + (f' · {labels["also_at"]} {c.link}' if c.link else '')
             for line, c in zip(text.tech_more, selection.tech_more)]
-    plain += ['', labels['check'].upper(), check_line]
-    if all_confirmed:
-        plain.append(all_confirmed)
-    if selection.unconfirmed:
-        plain += [labels['unconfirmed']] + [
-            f'- {episode_line(e, config)}' + (f' — {e.trigger_title[:_TRIGGER_CHARS]}' if e.trigger_title else '')
-            + (f' ({e.trigger_url})' if e.trigger_url.startswith('http') else '') for e in selection.unconfirmed]
-    plain += [labels['check_note'], labels['legend'], '', footer]
-    return BriefingIssue(subject=subject, html=body, text='\n'.join(plain), words=prose_words(text))
+    if text.feeds:
+        plain += ['', labels['feeds'].upper(), labels['feeds_note']]
+        for w, e in zip(text.feeds, selection.unconfirmed):
+            plain += plain_story(w, f'  {labels["recognised"]} {episode_line(e, config)}'
+                                    + (f' · {e.trigger_url}' if e.trigger_url.startswith('http') else ''))
+    plain += ['', labels['legend'], footer] + ([labels['image_credits'].format(credits=credits)] if credits else [])
+    inline = [InlineImage(cid=f'{shows.path.stem}@briefing', data=shows.path.read_bytes()) for shows in shown.values()]
+    marked = len(text.top) + len(text.tech) + len(text.feeds) if config.markup else 0
+    return BriefingIssue(subject=subject, html=body, text='\n'.join(plain), words=prose_words(text), images=inline,
+                         bold=bolded, marked=marked)

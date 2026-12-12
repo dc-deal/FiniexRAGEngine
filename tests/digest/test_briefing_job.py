@@ -27,10 +27,17 @@ from finiexragengine.types.digest_types import (
     BriefingAnswer,
     BriefingEpisode,
     BriefingItem,
+    ImageCensus,
+    ImageSubject,
     IndexedItem,
     IndexedLine,
     FollowUp,
+    MarkedBriefingAnswer,
+    MarkedItem,
+    StoryImage,
+    StoryTile,
     BriefingSelection,
+    InlineImage,
     WrittenBriefing,
 )
 
@@ -72,7 +79,7 @@ class _Writer:
         written = BriefingAnswer(intro='', top=[IndexedItem(index=i, title='a b', text=words)
                                                 for i in range(len(selection.top))],
                                  more=[IndexedLine(index=i, line='one line') for i in range(len(selection.more))],
-                                 tech=[], tech_more=[], week_ahead=[], today=[], outcomes=[])
+                                 tech=[], tech_more=[], feeds=[], week_ahead=[], today=[], outcomes=[])
         return WrittenBriefing(answer=written, prompt_tokens=1, completion_tokens=1, usd=0.01)
 
 
@@ -81,16 +88,18 @@ class _Sender:
         self.sent: List[Sequence[str]] = []
         self.result = result or SendResult(accepted=1)
 
-    def send(self, recipients: Sequence[str], subject: str, text: str, html: Optional[str] = None) -> SendResult:
+    def send(self, recipients: Sequence[str], subject: str, text: str, html: Optional[str] = None,
+             related: Sequence[InlineImage] = ()) -> SendResult:
         self.sent.append(list(recipients))
+        self.related = list(related)
         return self.result
 
 
 class _StubbedJob(BriefingJob):
     def __init__(self, config: BriefingConfig, writer: _Writer, sender: Optional[_Sender],
-                 selection: BriefingSelection) -> None:
+                 selection: BriefingSelection, images: Optional[object] = None) -> None:
         super().__init__(config, database_url='unused', store=None, mail_store=None, feed_source_ids=[],
-                         writer=writer, sender=sender)
+                         writer=writer, sender=sender, images=images)
         self._selection = selection
 
     def select(self, now: datetime, timer: Optional[StageTimer] = None) -> BriefingSelection:
@@ -101,7 +110,7 @@ def test_a_preview_keeps_the_issue_and_sends_nothing(tmp_path):
     sender = _Sender()
     result = _StubbedJob(_config(tmp_path), _Writer(40), sender, _selection()).run(_NOW, send=False)
     assert result.error is None and result.sent == 0 and not sender.sent
-    assert Path(result.preview).read_text(encoding='utf-8').startswith('<div')
+    assert Path(result.preview).read_text(encoding='utf-8').startswith('<!doctype html>')
     assert result.slot == '2026-12-01' and result.words == 40 and result.usd == pytest.approx(0.01)
     assert format_census(result).endswith('preview only')
 
@@ -144,7 +153,7 @@ def test_a_short_answer_loses_one_item_not_the_issue(tmp_path):
                                                  IndexedItem(index=0, title='First written', text='First text.'),
                                                  IndexedItem(index=0, title='Again', text='ignored'),
                                                  IndexedItem(index=7, title='Out of range', text='ignored')],
-                            more=[], tech=[], tech_more=[], week_ahead=[], today=[], outcomes=[])
+                            more=[], tech=[], tech_more=[], feeds=[], week_ahead=[], today=[], outcomes=[])
     sender = _Sender()
     result = _StubbedJob(_config(tmp_path, refuse_over_words=500), _Writer(answer), sender, selection).run(
         _NOW, send=True)
@@ -172,6 +181,12 @@ def test_a_failed_writing_call_still_sends_an_issue_and_a_failed_send_is_reporte
     assert bounced.error == 'SMTPAuthenticationError 535'
     # Not recorded: the next run of the day tries again.
     assert not (tmp_path / 'b' / 'test' / 'state.json').exists()
+    # Reached some of a list before the session failed: recorded, so a rerun never sends twice to those it reached.
+    partly = _StubbedJob(_config(tmp_path / 'p'), _Writer(40), _Sender(SendResult(accepted=2, unsent=1,
+                                                                                  error='SMTPDataError 550')),
+                         _selection()).run(_NOW, send=True)
+    assert (tmp_path / 'p' / 'test' / 'state.json').exists()
+    assert format_census(partly).endswith('sent 2, 1 not reached: SMTPDataError 550')
 
 
 def test_without_a_newsletter_story_the_issue_says_so_and_spends_nothing(tmp_path):
@@ -222,7 +237,10 @@ def test_the_selection_reads_stories_episodes_and_the_week_ahead_from_the_journa
         # issue too, a preview that must not be read as an outcome.
         _article('preview', story_url('inbox', '<p1@paper.test>', 0), week_at + timedelta(hours=2), 'inbox',
                  'Rate decision ahead'),
-    ], [_vec(1.0), _vec(0.97, 0.03), _vec(0.9, 0.1), _vec(0.0, 0.0, 1.0), _vec(0.9, 0.1)])
+        # An article no newsletter story matches, which sets off an alarm of its own.
+        _article('alarm', 'https://www.feed.test/alarm', _NOW - timedelta(hours=5), 'feed_a', 'Coin jumps',
+                 'The coin jumped 9% in an hour.'),
+    ], [_vec(1.0), _vec(0.97, 0.03), _vec(0.9, 0.1), _vec(0.0, 0.0, 1.0), _vec(0.9, 0.1), _vec(0.0, 0.0, 0.0, 1.0)])
     with psycopg.connect(clean_db) as conn:
         _mail(conn, 'k1', '<m1@paper.test>', 'daily@paper.test', story_at,
               [{'headline': 'Rates held', 'facts': 'The bank held rates.', 'topic': 'central_banks_rates'}])
@@ -233,6 +251,12 @@ def test_the_selection_reads_stories_episodes_and_the_week_ahead_from_the_journa
              'sources': [{'article_id': 'feed', 'title': 'Rates held, wire says', 'url': 'https://www.feed.test/rates'}]}]}
         conn.execute("INSERT INTO outcomes (pipeline_id, ts, status, envelope) VALUES ('stream_a', %s, 'success', %s)",
                      (datetime(2026, 11, 30, 20, 10, tzinfo=UTC), json.dumps(envelope)))
+        lone = {'timestamp': '2026-12-01T00:20:00Z', 'result': [
+            {'symbol': 'BBBUSD', 'signal': 'BUY', 'sentiment_score': 0.7, 'urgency': 0.8, 'is_breaking': True,
+             'breaking_episode_id': 'stream_a:Q:2026-12-01T00:10:00Z', 'breaking_episode_start': '2026-12-01T00:10:00Z',
+             'sources': [{'article_id': 'alarm', 'title': 'Coin jumps', 'url': 'https://www.feed.test/alarm'}]}]}
+        conn.execute("INSERT INTO outcomes (pipeline_id, ts, status, envelope) VALUES ('stream_a', %s, 'success', %s)",
+                     (datetime(2026, 12, 1, 0, 20, tzinfo=UTC), json.dumps(lone)))
         conn.commit()
 
     config = _config(tmp_path, pipelines=['stream_a'], engine_topics=['central_banks_rates'], match_threshold=0.8,
@@ -249,8 +273,12 @@ def test_the_selection_reads_stories_episodes_and_the_week_ahead_from_the_journa
     # Dated by the row that cited the article (21:10), not the episode's opening (21:00, under an hour before).
     assert top.tag.startswith('Engine: flagged Mon 21:10 · stream_a AAAUSD · 6 h before')
     assert (selection.beat_top, selection.beat_caught) == (1, 1)
-    assert [(e.episode_id, e.confirmed, e.signal) for e in selection.episodes] == [(episode_id, True, 'SELL')]
-    assert selection.unconfirmed == []
+    assert [(e.episode_id, e.confirmed, e.signal) for e in selection.episodes] == [
+        (episode_id, True, 'SELL'), ('stream_a:Q:2026-12-01T00:10:00Z', False, 'BUY')]
+    # The alarm no newsletter carried, told by the article that set it off — its summary read from the corpus.
+    (alone,) = selection.unconfirmed
+    assert (alone.trigger_article_id, alone.trigger_title, alone.trigger_summary) == (
+        'alarm', 'Coin jumps', 'The coin jumped 9% in an hour.')
     # The week-ahead issue in its own order; the rate item followed by the window's story, the jobs item not.
     assert [item.headline for item in selection.week_ahead] == ['Rate decision Wednesday', 'Jobs report Friday']
     # Followed by the window's story, labelled with its newsletter and day; the jobs item not followed.
@@ -265,3 +293,48 @@ def test_the_selection_reads_stories_episodes_and_the_week_ahead_from_the_journa
     monday = job.select(datetime(2026, 11, 30, 5, 0, 10, tzinfo=UTC))
     assert monday.week_ahead_fresh is True and len(monday.week_ahead) == 2
     assert all(item.follow_ups == [] for item in monday.week_ahead)
+
+
+class _Images:
+    """A resolver that knows one subject."""
+
+    def __init__(self, tile: Path) -> None:
+        self.tile, self.asked = tile, []
+        self.census = ImageCensus()
+
+    def resolve(self, stories):
+        self.asked = [list(subjects) for subjects in stories]
+        self.census = ImageCensus(lookups=sum(len(s) for s in stories), cache_hits=1, fetched=0)
+        image = StoryImage(kind='company', subject='Example Bank', item='Q1', commons='Example logo.svg',
+                           licence='Public domain', artist='', tile=self.tile, raw=self.tile)
+        return [StoryTile(path=self.tile, width=96, height=52, alt='Example Bank', images=(image,))
+                if any(subject.name == 'Example Bank' for subject in subjects) else None for subjects in stories]
+
+
+def test_with_markup_the_chosen_text_gets_its_images_and_the_issue_carries_them_out(tmp_path):
+    tile = tmp_path / 'tile_Q1_abcd1234.png'
+    tile.write_bytes(b'png-bytes')
+    answer = MarkedBriefingAnswer(
+        intro='', more=[], tech=[], tech_more=[], feeds=[], week_ahead=[], today=[], outcomes=[],
+        top=[MarkedItem(index=0, title='Rates held', text='The bank held rates.', bold='The bank held rates',
+                        images=[ImageSubject(kind='person', name='Jane Speaker'),       # quoted, not in the title
+                                ImageSubject(kind='company', name='Example Bank')]),
+             MarkedItem(index=1, title='Other', text='Something else.', bold='', images=[])])
+    images, sender = _Images(tile), _Sender()
+    config = _config(tmp_path / 'm', markup=True, prompt_version=6, image_sections=['top'])
+    result = _StubbedJob(config, _Writer(answer), sender, _selection(top=2), images).run(_NOW, send=True)
+    # Top only, in order; the person the title does not name is never asked for.
+    assert images.asked == [[ImageSubject(kind='company', name='Example Bank')], []]
+    assert (result.marked, result.bold, result.images, result.image_slots) == (2, 1, 1, 2)
+    assert 'bold 1/2 · images 1/2 (cache 1/1, fetched 0)' in format_census(result)
+    assert [image.cid for image in sender.related] == ['tile_Q1_abcd1234@briefing']
+    # The kept page opens on its own: the tile as a data URI; the selection record names the image.
+    kept = Path(result.preview).read_text(encoding='utf-8')
+    assert 'src="data:image/png;base64,cG5nLWJ5dGVz"' in kept and 'cid:' not in kept
+    record = json.loads(Path(result.preview).with_suffix('.json').read_text(encoding='utf-8'))
+    assert record['images'] == {'top 0': [{'kind': 'company', 'subject': 'Example Bank', 'item': 'Q1',
+                                           'commons': 'Example logo.svg', 'licence': 'Public domain'}]}
+
+    # Without markup no image is asked for, and the census says nothing of either.
+    plain = _StubbedJob(_config(tmp_path / 'p'), _Writer(40), _Sender(), _selection(), _Images(tile)).run(_NOW, send=True)
+    assert plain.image_census is None and 'bold' not in format_census(plain)

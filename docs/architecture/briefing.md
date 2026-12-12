@@ -16,6 +16,8 @@ the window: previous scheduled slot → now (the briefing's own time zone)
   └─ one structured call writes the prose ──► renderer (HTML + text) ──► SMTP ──► the recipients
 ```
 
+Setting one up from nothing, with files to copy: [`guides/briefing_quickstart.md`](../guides/briefing_quickstart.md).
+
 ## Selection is by rule; the model only writes
 
 What an issue holds is chosen without a model (`core/digest/briefing_selector.py`):
@@ -42,9 +44,9 @@ What an issue holds is chosen without a model (`core/digest/briefing_selector.py
   - *not flagged*: nothing, but the story is on the engine's beat;
   - **no tag**: nothing, and the story is not the engine's business.
 
-  Each state has a colour, a dot before the source line and the tag in the same colour: green for an episode,
-  amber for a citation, red for not flagged on the beat, grey for not the engine's business. The source line
-  also gives the time the (first) newsletter carrying the story arrived. A legend sits in the check section.
+  The source line also gives the time the (first) newsletter carrying the story arrived. The tag is grey; only
+  "not flagged" on the engine's beat is set in a muted red, the one colour on a source line. A one-line legend
+  closes the issue.
 
   A story is on the beat when its newsletter is declared so, or when its extract topic is one of the briefing's
   `engine_topics`. An off-beat story carries no tag at all. A label for "not its business" turned out to read
@@ -59,16 +61,95 @@ What an issue holds is chosen without a model (`core/digest/briefing_selector.py
   shows up top is never shown again under tech. A section that loses a story that way comes out shorter; the
   counts are maxima, never padded.
   The tech feeds only supply links and coverage: a story in the issue is one a newsletter's editors chose.
-- **The check section** counts how many top stories on the beat the engine flagged, and how many episodes
-  opened in the window. Its real job is the other direction: the engine's alarms that no newsletter carried,
-  which appear nowhere else in the issue. When every episode was carried, it says so in one line, so that an
-  empty list does not read like a missing section. It lists the latest unconfirmed episodes with their numbers: signal, sentiment,
-  urgency, evidence count, and the article that set each one off.
+- **From the feeds** shows the other direction: the engine's alarms that no newsletter carried, which appear
+  nowhere else in the issue. Each of the latest unconfirmed episodes (`check_episodes`) is told as a story, from
+  the article that set it off (its title and summary, read from the corpus by the id the envelope cites), with
+  the alarm's numbers beside it: time, stream, symbol and signal, sentiment, urgency, evidence count, and the
+  link. It replaced a check section of counts and a bare list, which a reader found of little use; the counts
+  stay in the census line. A day without an unconfirmed alarm has no such section.
 
-The writing call (`core/digest/briefing_writer.py`) receives the chosen stories' extracted facts as data:
-no links, no tags and no engine numbers. It returns a title and a short text for each item, in the same
-order. Everything the engine measured is added afterwards by the renderer (`core/digest/briefing_renderer.py`),
-so no measured figure passes through a model that could round it.
+The writing call (`core/digest/briefing_writer.py`) receives the chosen stories as data — the extract's facts,
+and for top and tech stories the summaries of their two closest matched feed articles as `context` — but no
+links, tags or engine numbers. It returns, per story, a title and a text as long as the story needs (at most
+about 120 words, in paragraphs); one line per story below the top ones; one or two sentences per alarm in
+"From the feeds". Everything the engine measured is added afterwards by the renderer
+(`core/digest/briefing_renderer.py`), so no measured figure passes through a model that could round it. A
+deployment can give its own instruction family style samples to write by (the public `briefing` v5 describes
+the manner in words only); the samples are other people's text and belong in the private layer.
+
+The issue is laid out soberly: a sans-serif system font, no emojis, one accent colour for the rule under the
+title and the section names, grey source lines, and a hairline between two stories of a section.
+
+**Light and dark.** `theme` picks the colours:
+- `auto`, the default, follows the reader's mail client, the way e-mail dark mode is done today. The mail declares
+  both colour schemes (`color-scheme: light dark`). Every coloured element carries a role class, recoloured under
+  `@media (prefers-color-scheme: dark)`; Apple Mail, Thunderbird and the Outlook apps honour that rule. The same
+  rules repeat under Outlook.com's `[data-ogsc]` and `[data-ogsb]` markers, which it sets when it forces its own
+  dark mode instead. Gmail honours neither: it keeps the light colours and applies its own inversion.
+- `light` and `dark` are fixed. `dark` writes the dark palette into the mail itself, so it is dark in every
+  client, Gmail included.
+
+Every theme writes its background into the mail, so a client's own recolouring stays predictable.
+
+## Bold and images
+
+With `markup` on (and an instruction that explains it: the public family from v6), the writing call returns two
+more fields for every written story of top, tech and feeds:
+
+- `bold`: one phrase copied exactly from the story's text, 2 to 8 words. The renderer marks its first exact
+  occurrence, escaped like the text. A phrase not found marks nothing. A title, a source line and the plain-text
+  part are never bolded.
+- `images`: who or what the story is about, every kind that fits, each named the way the English Wikipedia titles
+  it. The kinds, in their rank: a `person`, only when the story is about what that person did or what happened to
+  them (never a spokesperson who is merely quoted); a `product` with a name of its own (a model, a device line, a
+  service), by its family's Wikipedia title rather than a version; the `company`; a `symbol` (a coin, or the country
+  of a currency). Naming every kind lets a later one stand in when an earlier one has no free image (a firm without
+  a free logo, and the coin it holds). The public instruction asks for this from v8 (v9 adds the title and the
+  product family); v6 and v7 knew company, person and symbol.
+
+The schema carries these fields only with `markup`, so an older instruction never meets fields it does not
+explain. Both ride in the one writing call.
+
+**The image is chosen by rule, never by taste** (`core/digest/story_images.py`). The model names subjects; it
+never picks a picture or a URL. The code ranks them person, product, company, symbol, whatever order the answer
+gave. It shows the first two with a free file, two different items: two as a split tile, the higher rank top left,
+one alone as its own tile. None at all is the last answer — no image is more correct than a loose one:
+
+- **name → Wikidata item:** by the English Wikipedia title (redirects and disambiguated titles included), else by
+  an exact label or alias — Wikidata's search runs only when the title gave nothing;
+- **item → Commons file:** a person must be an instance of human (Q5) and gives its image (P18), and is asked for
+  only when the story's title names them — a check in code, so a spokesperson merely quoted never is; a product, a
+  company or a symbol must not be human — a product or a company gives its logo (P154), never a product photo, and
+  a symbol its logo or else its flag (P41). A product must also have a maker in Wikidata (developer, manufacturer or
+  owner): a title can name something else entirely — "Gemini 4" is a 1965 spaceflight, and its mission patch once
+  stood beside a story on a language model. Deprecated or ended claims are skipped, a preferred one comes first;
+- **file → thumbnail** at one of Commons' standard widths, with its licence and author.
+
+On the network the stage is polite and bounded: a pause between requests, a 429 or 503 waited out by its
+`Retry-After`, and `image_deadline_seconds` for the whole stage. A failed lookup is a note and is not cached, and
+the issue goes out without that image. Wikimedia throttles clients that name no contact (429 with a `Retry-After`
+of 20–45 s, measured on the first requests of a run); a run that meets it gets the rest of its images at the next
+issue, and a warm cache asks for almost nothing.
+
+**The cache** (`core/digest/image_cache.py`, `image_cache_dir`) keeps each subject's answer: the item, the file,
+its credit and the tile on disk, or "no free image". A file is fetched again after 90 days; "no free image" is
+asked again after 30. A recurring company costs no request after its first issue. **What the issue shows is a
+baked tile**: a white rounded card, transparent corners, one PNG of a few KB at twice its display size. A mail
+client in dark mode recolours backgrounds but never an image's pixels, so a dark logo keeps its white ground in
+every client and theme. A white table cell around a transparent logo was turned dark by a client's own dark mode.
+One subject is a single tile (96 × 52): a logo or a flag fitted in, a person as a round crop from the top of the
+portrait — an upright photo in a landscape card shrinks to a sliver. Two subjects share a split tile, larger
+(120 × 64) so both stay legible: a thin diagonal through the middle, the higher rank top left, the second bottom
+right. The cache keeps each subject's thumbnail beside its tile, so a split tile is baked from them on first use
+and kept under a name drawn from both.
+
+In the issue the tile floats right of the story's title and the text flows around it (`align="right"` for Outlook's
+Word engine, `float:right` for every other client). The tiles travel inside the mail as inline parts
+(`multipart/related`, referred to by `cid:`), so no client blocks them as remote content. A footer line credits
+each file with its licence, and a portrait with its author too (label `image_credits`). The kept preview carries
+the tiles as `data:` URIs, so it opens on its own. The selection JSON beside it records each story's subject, item
+and file. Wikimedia asks automated clients to name a contact: `image_contact`, the machine's, goes into the
+User-Agent when set.
 
 The call goes through the provider seam like every paid call:
 
@@ -115,7 +196,7 @@ issue of the last seven days, and its sections name that issue ("from <newslette
   first sentence of its facts. The first test week lost a whole issue to an answer with four top texts for five
   stories. A call that fails twice (no answer, a timeout, an answer outside the schema) leaves an issue made of
   headlines and facts, with a line saying the writing call did not answer. A window without a newsletter story
-  makes no call and sends what it has (tech, week ahead, the check section) with a line saying the mail intake
+  makes no call and sends what it has (tech, week ahead, "From the feeds") with a line saying the mail intake
   may be stuck. Only a window with nothing at all is skipped.
 - **A word budget.** The instruction asks for `max_words`, and the model counts loosely. An issue whose prose
   runs past `refuse_over_words` is written once more; if the second answer is still too long, the shorter of the
@@ -149,6 +230,15 @@ logged and left out, and it never stops the engine. It fails to assemble when:
 
 A missed slot is not caught up. An engine that is down at the slot's time, and stays down for more than an
 hour, skips that issue. The next issue's window starts at the previous slot, so it covers only its own period.
+
+**Several recipients.** `recipients` is a list. Each recipient gets a copy of their own, addressed to them
+alone and with its own Message-ID, all in one SMTP session, so nobody on a list sees another address. A refused
+address is counted and the others still get theirs. A session that fails part-way, at a sending quota for
+example, stops there, and the census counts the recipients it did not reach (`sent 2, 1 not reached: …`). An
+issue that reached anyone counts as the day's issue, so a rerun never sends twice to those it reached; a send
+with `--to` reaches the others. A consumer mailbox caps its sending (Gmail: about 500 recipients a day). A
+larger list needs a sending service, which would be a second implementation of the one method the job calls,
+`MailDelivery.send(recipients, subject, text, html)`.
 
 ## Configuration
 

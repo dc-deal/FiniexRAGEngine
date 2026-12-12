@@ -22,11 +22,18 @@ _DEFAULT = ModelProfile(family='default', accepts_temperature=True, strict_outpu
 # of seconds (hidden reasoning tokens), so it gets its own per-attempt ceiling instead of a global
 # timeout that would make a hung 2 s call of another family wait as long (ISSUE_128).
 #
+# `gpt-6`: the family OpenAI named as the successors when it shut gpt-5 down on 2026-12-11 (gpt-5-mini →
+# gpt-6.1-terra, gpt-5-nano → gpt-6-luna, gpt-5 → gpt-6.2-sol). It too rejects `temperature` with a hard 400 ("only
+# the default (1) value is supported", observed 2026-12-12 on gpt-6.1-terra and gpt-6-luna) and answers a strict
+# schema; treated like `gpt-5` until a measurement says otherwise.
+#
 # `gpt-4o`: the family the live public series run on (gpt-4o-mini). Its profile is pinned by a
 # test: switching it to strict output would change how those series are produced without moving
 # any fingerprint, so that is decided like a prompt bump, never as a cleanup.
 _PROFILES: Tuple[ModelProfile, ...] = (
     ModelProfile(family='gpt-5', accepts_temperature=False, strict_output=True, reasoning=True,
+                 call_timeout_seconds=120.0),
+    ModelProfile(family='gpt-6', accepts_temperature=False, strict_output=True, reasoning=True,
                  call_timeout_seconds=120.0),
     ModelProfile(family='gpt-4o', accepts_temperature=True, strict_output=False, reasoning=False),
 )

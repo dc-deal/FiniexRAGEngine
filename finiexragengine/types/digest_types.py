@@ -9,7 +9,8 @@ them.
 """
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Dict, List, Optional
+from pathlib import Path
+from typing import Dict, List, Literal, Optional, Tuple
 
 from pydantic import BaseModel, ConfigDict
 
@@ -50,6 +51,7 @@ class StoryNeighbour:
     published_at: datetime
     similarity: float
     catches: List[AppCatch] = field(default_factory=list)
+    summary: str = ''                # the article's summary — context the briefing's writer may draw on
 
 
 @dataclass
@@ -108,6 +110,8 @@ class BriefingEpisode:
     sources: int = 0
     trigger_title: str = ''
     trigger_url: str = ''
+    trigger_article_id: str = ''
+    trigger_summary: str = ''        # the summary of the article that set the alarm off, for 'From the feeds'
     confirmed: bool = False          # a matched article of a newsletter story was cited inside it
 
 
@@ -124,6 +128,9 @@ class BriefingItem:
     # 'missed' (on its beat, no reaction) or 'off' (not its beat, no reaction).
     state: str = 'off'
     sent_at: Optional[datetime] = None   # when the (first) newsletter carrying it arrived
+    # The summaries of the closest matched feed articles: more of the story for the writer, never a new fact
+    # beyond what these sources say.
+    context: List[str] = field(default_factory=list)
 
 
 @dataclass
@@ -173,12 +180,25 @@ class BriefingSelection:
     beat_caught: int = 0
 
 
+class ImageSubject(BaseModel):
+    """Who or what a story is about, as the writing call names it for its image: a person (a portrait), a product
+    (its logo), a company (its logo) or a symbol (a coin's logo, a country's flag), by the name the English
+    Wikipedia gives it. The kind is closed here, where the model produces it; the resolver ranks the kinds in that
+    order and decides whether a free file exists."""
+    model_config = ConfigDict(extra='forbid')
+
+    kind: Literal['person', 'product', 'company', 'symbol']
+    name: str
+
+
 class WrittenItem(BaseModel):
     # `forbid` puts `additionalProperties: false` into the schema — strict structured output requires it.
     model_config = ConfigDict(extra='forbid')
 
     title: str
     text: str
+    bold: str = ''                                  # the key phrase, copied from `text` ('' = none)
+    images: List[ImageSubject] = []                 # image subjects in the rule's order ([] = none)
 
 
 class IndexedItem(BaseModel):
@@ -196,6 +216,13 @@ class IndexedLine(BaseModel):
 
     index: int
     line: str
+
+
+class MarkedItem(IndexedItem):
+    """A written story with its markup — sent only to an instruction that explains it (`markup` on): the bold key
+    phrase, and the image subjects in the rule's order (person, product, company, symbol)."""
+    bold: str
+    images: List[ImageSubject]
 
 
 class WrittenOutcome(BaseModel):
@@ -219,6 +246,7 @@ class BriefingText(BaseModel):
     tech: List[WrittenItem]
     tech_more: List[str]
     week_ahead: List[str]
+    feeds: List[WrittenItem] = []
     today: List[str]
     outcomes: List[WrittenOutcome]
 
@@ -234,9 +262,91 @@ class BriefingAnswer(BaseModel):
     more: List[IndexedLine]
     tech: List[IndexedItem]
     tech_more: List[IndexedLine]
+    feeds: List[IndexedItem]
     week_ahead: List[str]
     today: List[str]
     outcomes: List[WrittenOutcome]
+
+
+class MarkedBriefingAnswer(BriefingAnswer):
+    """The answer with markup on the written stories. A model of its own, so the schema an older instruction
+    receives never asks for fields it does not explain."""
+    top: List[MarkedItem]
+    tech: List[MarkedItem]
+    feeds: List[MarkedItem]
+
+
+@dataclass(frozen=True)
+class StoryImage:
+    """A story's image as the resolver found it: the subject that won, its Wikidata item and Commons file, the
+    credit the issue prints, and the baked tile on disk.
+
+    Args:
+        kind: 'person', 'product', 'company' or 'symbol' — the rule step that found a file.
+        subject: The name the writing call gave.
+        item: The Wikidata item, e.g. 'Q182477'.
+        commons: The Commons file name, e.g. 'NVIDIA logo.svg'.
+        licence: The file's short licence name, as Commons states it.
+        artist: The file's author as plain text ('' when none is stated).
+        tile: The subject's own baked tile (a PNG) in the image cache.
+        raw: The thumbnail it was baked from, kept for a split tile.
+    """
+    kind: str
+    subject: str
+    item: str
+    commons: str
+    licence: str
+    artist: str
+    tile: Path
+    raw: Path
+
+
+@dataclass(frozen=True)
+class StoryTile:
+    """What one story shows: a single subject's tile, or a split tile of its first two (the higher rank top left).
+
+    Args:
+        path: The baked PNG.
+        width: Its display width, CSS pixels.
+        height: Its display height.
+        alt: The alternative text — the subjects' names.
+        images: The subjects it shows, each credited in the footer.
+    """
+    path: Path
+    width: int
+    height: int
+    alt: str
+    images: Tuple[StoryImage, ...]
+
+
+@dataclass(frozen=True)
+class CommonsFile:
+    """A free file the resolver found for a subject: its Wikidata item, the Commons file, its credit, and the
+    thumbnail's bytes as Commons scaled them."""
+    item: str
+    commons: str
+    licence: str
+    artist: str
+    data: bytes
+
+
+@dataclass(frozen=True)
+class InlineImage:
+    """An image carried inside a mail (`multipart/related`), referred to from the HTML as `cid:<cid>`."""
+    cid: str
+    data: bytes
+    subtype: str = 'png'
+
+
+@dataclass
+class ImageCensus:
+    """One run of the image stage: subjects looked up, answered from the cache, fetched, and what went wrong."""
+    lookups: int = 0
+    cache_hits: int = 0
+    fetched: int = 0
+    requests: int = 0
+    splits: int = 0                  # stories that show two subjects
+    notes: List[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -255,6 +365,9 @@ class BriefingIssue:
     html: str
     text: str
     words: int
+    images: List[InlineImage] = field(default_factory=list)   # the tiles the HTML refers to by `cid:`
+    bold: int = 0                    # written stories whose bold phrase was found in their text
+    marked: int = 0                  # written stories that could carry one (markup on)
 
 
 @dataclass
@@ -275,9 +388,15 @@ class BriefingRunResult:
     beat_caught: int = 0             # of those, the ones the engine cited
     words: int = 0                   # the prose the model wrote
     usd: Optional[float] = None
+    marked: int = 0                  # written stories that could carry markup (markup on)
+    bold: int = 0                    # of those, the ones with a bold phrase found in their text
+    images: int = 0                  # of those in `image_sections`, the ones with an image
+    image_slots: int = 0             # the stories in `image_sections`
+    image_census: Optional[ImageCensus] = None
     sent: int = 0
     refused: List[str] = field(default_factory=list)
     error: Optional[str] = None
+    unsent: int = 0                  # recipients a failed send did not reach
     skipped: Optional[str] = None
     fallbacks: int = 0               # items shown with their own headline and facts: the answer had no text for them
     notes: List[str] = field(default_factory=list)   # what went wrong on the way, though the issue went out

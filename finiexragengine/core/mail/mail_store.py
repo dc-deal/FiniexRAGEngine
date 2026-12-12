@@ -100,6 +100,28 @@ class MailStore:
             (version, source_id, MAX_EXTRACT_ATTEMPTS))
         return int(row[0]) if row else 0
 
+    def failed(self, source_id: str, version: int, since: datetime) -> List[Tuple[str, str, datetime, str]]:
+        """Accepted mails sent at or after `since` whose extract at `version` gave up — every attempt failed, no
+        stories, the retry cap reached: (mail_id, message_id, sent_at, sender), oldest first. They count in no
+        backlog, so without this they stay unread."""
+        rows = self._all(
+            'SELECT r.mail_id, r.message_id, r.sent_at, r.sender FROM mail_raw r '
+            'JOIN mail_extracts e ON e.mail_id = r.mail_id AND e.extract_version = %s '
+            "WHERE r.source_id = %s AND r.verdict = 'accepted' AND e.stories IS NULL AND e.attempts >= %s "
+            'AND r.sent_at >= %s ORDER BY r.sent_at',
+            (version, source_id, MAX_EXTRACT_ATTEMPTS, since))
+        return [(row[0], row[1], row[2], row[3]) for row in rows]
+
+    def reopen(self, mail_ids: Sequence[str], version: int) -> int:
+        """Give failed extracts their attempts back, so the service takes them up again on its next pass — after
+        the cause is gone (a model the vendor shut down, a long outage). Returns how many were reopened."""
+        if not mail_ids:
+            return 0
+        return self._execute(
+            'UPDATE mail_extracts SET attempts = 0, error = NULL '
+            'WHERE extract_version = %s AND mail_id = ANY(%s) AND stories IS NULL',
+            (version, list(mail_ids)))
+
     def record_extract(self, mail_id: str, version: int, *, model: str, prompt_hash: str,
                        stories: Sequence[MailStory], dropped: Sequence[str], prompt_tokens: int,
                        completion_tokens: int, usd: Optional[float], duration_ms: int) -> None:

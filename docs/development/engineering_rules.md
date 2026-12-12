@@ -393,6 +393,11 @@ route by route, and is not an opening to widen casually.
   Public-repo standard: English, compact, professional — no session/tooling
   references, no narration, no changelog/version notes; trace a step to its issue
   with `ISSUE_N` where relevant.
+- **Light and dark are both base themes** (operator, 2026-12-05). Anything made to be looked at — an
+  e-mail, an HTML page or report, a chart, a preview or mock — is designed and checked in both from the
+  start, never dark as an afterthought: one palette per theme by role, an explicit background in each,
+  and by default the viewer's own setting decides (`prefers-color-scheme`). How it is done for e-mail,
+  with a fixed theme for clients that ignore the setting: `briefing.md`, "Light and dark".
 
 ## Engine output contract (envelope invariants)
 
@@ -676,8 +681,8 @@ tests/                  pytest suite — one folder per domain, mirroring the pa
 ## After each feature (six-point review)
 
 "Code done" is not "done". When a feature or fix is finished, walk these six and state
-what each needs (the operator decides and applies), and **end the report with a proposed commit
-message** — one short line naming what changed:
+what each needs, and **end the report with the commits made** — each one short line naming what
+changed:
 
 1. **Tests** — new behavior gets tests; changed behavior updates them.
 2. **Docs** — always review; new structures/features get documented, touched flows get

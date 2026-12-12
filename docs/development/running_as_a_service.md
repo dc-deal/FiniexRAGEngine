@@ -454,12 +454,14 @@ Each step aborts the run on failure, and nothing after it runs. A failure after 
 stopped and says so in red. The script never waits for input: git runs without a pager, and pip without a
 prompt. `-Now` skips the wait.
 
-`scripts/windows/enable_briefing.ps1 -Briefing <id> -Recipient <address> [-SmtpHost … -FromMailbox …]
-[-SenderName …]`
+`scripts/windows/enable_briefing.ps1 -Briefing <id> -Recipient <address>[,<address>…] [-SmtpHost … -FromMailbox …]
+[-SenderName …] [-ImageContact …]`
 writes a briefing's machine half the same way: `user_configs/briefings/<id>.json` and `outbound_mail`
 (`docs/architecture/briefing.md`). It then checks the result with the engine and puts both files back byte
 for byte on any failure. `-SenderName` puts a display name in front of the account that signs in, so
-nobody types the address. `-Disable` switches the briefing off. Neither script opens an editor.
+nobody types the address. `-ImageContact` puts a contact (an address or a URL) into the User-Agent of the
+image lookups, which Wikimedia asks automated clients for; given alone it changes nothing else, and `none`
+removes it. `-Disable` switches the briefing off. Neither script opens an editor.
 
 `scripts/windows/allow_mail_senders.ps1 -Source <mail source id> -Sender a@example.com,b@example.com` adds
 newsletter senders to an e-mail source's allowlist (`mail.mailboxes.<id>.senders`) the same way: lower-cased,

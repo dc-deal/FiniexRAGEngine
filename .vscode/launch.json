@@ -130,6 +130,22 @@
             }
         },
         {
+            // Mails whose every extract attempt failed are given up and count in no backlog. After the cause is
+            // gone (a model the vendor shut down, a long outage), this gives them their attempts back so the
+            // service takes them up again. Extracts nothing itself, so allowed in live mode. Dry run first.
+            "name": "\ud83d\uddc4 RAGEngine: Email Reopen Failed (dry run)",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/finiexragengine/cli/email_extract_cli.py",
+            "args": ["--source", "<source_id>", "--reopen-failed", "--since", "<ISO>", "--dry-run"],
+            "console": "integratedTerminal",
+            "justMyCode": false,
+            "presentation": {
+                "group": "03_stage_clis",
+                "order": 9
+            }
+        },
+        {
             "name": "💸 RAGEngine: Ingest (fetch→embed→upsert, paid)",
             "type": "debugpy",
             "request": "launch",

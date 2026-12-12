@@ -1,6 +1,6 @@
 """pgvector-backed vector store (PostgreSQL)."""
 from datetime import datetime
-from typing import Any, List, Optional, Sequence, Set
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 import psycopg
 
@@ -144,6 +144,19 @@ class PgVectorStore(AbstractVectorStore):
                 return {row[0] for row in cur.fetchall()}
         except psycopg.Error as exc:
             raise VectorStoreError(f'existing_ids query failed: {exc}') from exc
+
+    def summaries(self, article_ids: Sequence[str]) -> Dict[str, Tuple[str, str]]:
+        """(title, summary) of the given articles, by id — one round trip. Ids the corpus does not hold are
+        simply absent. The briefing reads the article that set an alarm off this way."""
+        if not article_ids:
+            return {}
+        try:
+            with self._raw_connect() as conn, conn.cursor() as cur:
+                cur.execute(f'SELECT article_id, title, summary FROM {_TABLE} WHERE article_id = ANY(%s)',
+                            (list(article_ids),))
+                return {row[0]: (row[1] or '', row[2] or '') for row in cur.fetchall()}
+        except psycopg.Error as exc:
+            raise VectorStoreError(f'summaries query failed: {exc}') from exc
 
     def count_neighbors(self, vector: List[float], since: datetime, max_distance: float,
                         source_ids: Optional[Set[str]] = None) -> NeighbourCount:

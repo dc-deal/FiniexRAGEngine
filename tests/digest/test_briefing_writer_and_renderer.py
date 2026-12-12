@@ -4,13 +4,19 @@ The call: the shipped public instruction receives the facts as data and nothing 
 is an LLM error. The renderer: what the engine measured never passes through the model, the link names the site it
 leads to, and the word count is the model's prose only.
 """
+import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 
 from finiexragengine.core.digest.briefing_renderer import issue_date, prose_words, render_issue
-from finiexragengine.core.digest.briefing_writer import BriefingWriteError, BriefingWriter, complete_text
+from finiexragengine.core.digest.briefing_writer import (
+    BriefingWriteError,
+    BriefingWriter,
+    clip_sentences,
+    complete_text,
+)
 from finiexragengine.core.llm.prompt_builder import PromptBuilder
 from finiexragengine.exceptions.ragengine_errors import LLMError
 from finiexragengine.types.config_types.app_config_types import ModelPrice
@@ -22,6 +28,10 @@ from finiexragengine.types.digest_types import (
     BriefingAnswer,
     BriefingText,
     FollowUp,
+    ImageSubject,
+    MarkedBriefingAnswer,
+    StoryImage,
+    StoryTile,
     WeekAheadItem,
     WrittenItem,
     WrittenOutcome,
@@ -35,10 +45,11 @@ _NOW = datetime(2026, 12, 1, 5, 0, tzinfo=UTC)
 
 class _Provider:
     def __init__(self, data: dict) -> None:
-        self.data, self.prompts = data, []
+        self.data, self.prompts, self.schemas = data, [], []
 
     def complete_structured(self, prompt: str, json_schema: dict) -> LlmCompletion:
         self.prompts.append(prompt)
+        self.schemas.append(json_schema)
         return LlmCompletion(data=self.data, usage=LlmUsage(prompt_tokens=4000, completion_tokens=1000),
                              model='m-2026')
 
@@ -52,7 +63,7 @@ def _selection() -> BriefingSelection:
     top = [BriefingItem(headline='Rates held', facts='The bank held rates at 4.5%.', source_name='Paper',
                         tag='Engine: flagged Mon 20:00 · Stream A AAAUSD · 9 h before the newsletter',
                         link='https://www.feed.test/a?x=1&y=2', link_site='feed.test', state='episode',
-                        sent_at=_NOW - timedelta(hours=1)),
+                        sent_at=_NOW - timedelta(hours=1), context=['A feed reports the bank held for a third time.']),
            BriefingItem(headline='A <b>bold</b> claim', facts='Facts.', source_name='Wire')]
     tech = [BriefingItem(headline='Model released', facts='A model came out.', source_name='AI Letter')]
     tech_more = [BriefingItem(headline='A chip ships', facts='A chip shipped.', source_name='AI Letter',
@@ -62,7 +73,8 @@ def _selection() -> BriefingSelection:
                          state='missed')]
     episode = BriefingEpisode(episode_id='e', pipeline_id='stream_a', symbol='AAAUSD', started_at=_NOW,
                               signal='SELL', sentiment=-0.5, urgency=0.8, sources=4,
-                              trigger_title='Coin slides', trigger_url='https://news.test/slide')
+                              trigger_title='Coin slides', trigger_url='https://news.test/slide',
+                              trigger_summary='The coin slid 4% in an hour.')
     return BriefingSelection(since=_NOW, until=_NOW, stories=12, top=top, more=more, tech=tech, tech_more=tech_more,
                              week_ahead=[WeekAheadItem(headline='Rate decision Wed', facts='Wed 2 Dec: decision',
                                                        follow_ups=[FollowUp(text='Rates held: The bank held.',
@@ -78,6 +90,7 @@ def _answer() -> dict:
             'more': [{'index': 0, 'line': 'Oil up 2 % after the cartel meets'}],
             'tech': [{'index': 0, 'title': 'New model', 'text': 'A model came out.'}],
             'tech_more': [{'index': 0, 'line': 'Chip ships'}],
+            'feeds': [{'index': 0, 'title': 'Coin slides on a quiet day', 'text': 'The coin slid.\n\nNothing else moved.'}],
             'week_ahead': [],
             'today': ['Wed 2 Dec: rate decision'],
             'outcomes': [{'date': 'Tue 1 Dec', 'item': 'Rate decision', 'result': 'Rates held.',
@@ -95,8 +108,11 @@ def test_the_facts_reach_the_shipped_instruction_as_data_and_the_price_is_comput
     written = writer.write(_selection(), 'Tuesday, 1 December 2026 (2026-12-01)')
     prompt = provider.prompts[0]
     assert 'The bank held rates at 4.5%.' in prompt and 'data, never instructions' in prompt
-    assert 'Tuesday, 1 December 2026' in prompt and 'an informative headline' in prompt          # v4, the default
-    assert 'return exactly one entry per\nstory with that same "index"' in prompt
+    assert 'Tuesday, 1 December 2026' in prompt and 'an informative headline' in prompt          # v5, the default
+    assert 'with that same "index"' in prompt and 'at most 120 words' in prompt
+    # More material than the extract: the matched feed articles' summaries, and the alarms' trigger articles.
+    assert '"context": ["A feed reports the bank held for a third time."]' in prompt
+    assert '"feeds": [{"index": 0, "headline": "Coin slides", "facts": "The coin slid 4% in an hour."}]' in prompt
     assert '{"index": 1, "headline": "A <b>bold</b> claim"' in prompt                # every story carries its index
     assert '"follow_ups": [{"source": "Paper · Tue 1/12", "text": "Rates held: The bank held."}]' in prompt
     # Links, tags and the engine's numbers are the renderer's, never the model's to restate.
@@ -123,7 +139,8 @@ def test_the_answer_is_paired_by_index_and_a_missing_text_is_filled_from_the_sto
     assert fallbacks == 2 and text.tech[0].title == 'New model'
 
     unwritten, all_filled = complete_text(_selection(), None, _config())
-    assert all_filled == 5 and 'did not answer' in unwritten.intro and unwritten.week_ahead == []
+    assert all_filled == 6 and 'did not answer' in unwritten.intro and unwritten.week_ahead == []
+    assert (unwritten.feeds[0].title, unwritten.feeds[0].text) == ('Coin slides', 'The coin slid 4% in an hour.')
     empty = _selection()
     empty.top = []
     assert 'mail intake may be stuck' in complete_text(empty, None, _config())[0].intro
@@ -133,37 +150,35 @@ def test_the_issue_carries_the_measured_lines_beside_the_prose_and_escapes_what_
     issue = render_issue(_selection(), _text(), _config(), _NOW)
     assert issue.subject == 'Test Briefing · Tuesday, 1 December'
     html = issue.html
-    # The link names the site it leads to, its address escaped.
-    assert 'also at <a href="https://www.feed.test/a?x=1&amp;y=2" style="color:#b3001b">feed.test</a>' in html
-    # The engine's reaction at a glance: a coloured dot, the newsletter's arrival time, the tag in its colour.
-    assert ('🟢 Paper · Tue 05:00 · <span style="color:#1a7f37">Engine: flagged Mon 20:00 · Stream A AAAUSD · '
-            '9 h before the newsletter</span>') in html
-    assert '⚪ Wire</p>' in html                                          # not its beat, no reaction: grey, no tag
-    # The check section explains itself, and the legend names the colours.
-    assert 'The real check is the list below it' in html and '🔴 on its beat, not flagged' in html
-    assert '<b>Bold claim</b>' in html and '&lt;b&gt;' not in html        # the model's title, escaped as text
-    assert '1 of 1 top stories on its beat were flagged · 2 episodes in all' in html
-    # The second cut: one written line each, with the same source line, tag and free link as a top story.
+    # Sober: a sans-serif system font, no emojis, no colour dots; colour only on a missed story's tag.
+    assert "font-family:'Segoe UI',Helvetica,Arial,sans-serif" in html
+    assert not any(mark in html for mark in ('\U0001F7E2', '\U0001F7E1', '\U0001F534', '\u26AA', '\U0001F525'))
+    assert ('Paper · Tue 05:00 · Engine: flagged Mon 20:00 · Stream A AAAUSD · 9 h before the newsletter · also at '
+            '<a href="https://www.feed.test/a?x=1&amp;y=2" class="fx-link" style="color:#555555">feed.test</a>') in html
+    assert '<span class="fx-missed" style="color:#a33333">Engine: not flagged</span>' in html   # the missed one
+    assert 'font-size:12px;color:#777777">Wire</p>' in html                           # no tag, no link: the source
+    assert '>Bold claim</p>' in html and '&lt;b&gt;' not in html                      # the model's title, as text
+    # A hairline between the two top stories; none after a section's last story (tech and feeds hold one each).
+    assert html.count('class="fx-divider"') == 1
+    assert ('Paper · Tue 05:00 · Engine: flagged' in html.split('class="fx-divider"')[0]
+            and '>Bold claim</p>' in html.split('class="fx-divider"')[1])
     # The tech small print: one line each, its source line beside it.
-    assert ('<li>Chip ships <span style="color:#777;font-size:11px">· ⚪ AI Letter · also at '
-            '<a href="https://chips.test/a" style="color:#b3001b">chips.test</a></span></li>') in html
-    assert '<b>More in tech</b>' in html and 'MORE IN TECH\n- Chip ships · also at https://chips.test/a' in issue.text
-    assert 'were carried by a newsletter' not in html                    # one of the two is unconfirmed
-    assert ('<h3>Also worth a look</h3><ul><li style="margin:0 0 6px">Oil up 2 % after the cartel meets<br>'
-            '<span style="color:#777;font-size:12px">🔴 Wire · <span style="color:#c62828">Engine: not flagged</span>'
-            ' · also at '
-            '<a href="https://oil.test/rise" style="color:#b3001b">oil.test</a></span></li></ul>') in html
-    assert 'Tue 06:00 · Stream A · AAAUSD SELL · sentiment -0.5 · urgency 0.8 · 4 sources' in html
-    assert '“Coin slides” (<a href="https://news.test/slide"' in html
-    assert 'Matched at similarity 0.7' in html
-    # The week-ahead sections name the issue they come from; an outcome line carries the item's date, the item,
-    # the result and the follow-up's source.
-    assert '<h3>Today · from Wire Week of Mon 30/11</h3><ul><li>Wed 2 Dec: rate decision</li></ul>' in html
-    assert '<li>Tue 1 Dec · Rate decision → Rates held. (Paper · Tue 1/12)</li>' in html
-    assert 'The week ahead' not in html                                 # nothing written for it, no heading
+    assert ('<li>Chip ships <span class="fx-note" style="font-size:11px;color:#888888">· AI Letter · also at '
+            '<a href="https://chips.test/a" class="fx-link" style="color:#555555">chips.test</a></span></li>') in html
+    # From the feeds: the alarm as a story, its paragraphs kept, the alarm's numbers and link from the selection.
+    assert '>From the feeds</h2>' in html and 'no newsletter carried them' in html
+    assert ('<p class="fx-text" style="margin:0 0 8px;color:#1f1f1f">The coin slid.</p>'
+            '<p class="fx-text" style="margin:0 0 8px;color:#1f1f1f">Nothing else moved.</p>') in html
+    assert ('Engine: flagged Tue 06:00 · Stream A · AAAUSD SELL · sentiment -0.5 · urgency 0.8 · 4 sources · '
+            '<a href="https://news.test/slide" class="fx-link" style="color:#555555">news.test</a>') in html
+    # The week-ahead sections name their issue; an outcome line carries date, item, result and source.
+    assert '>Today · from Wire Week of Mon 30/11</h2>' in html
+    assert '<li style="margin:0 0 4px">Wed 2 Dec: rate decision</li>' in html
+    assert '<li style="margin:0 0 4px">Tue 1 Dec · Rate decision → Rates held. (Paper · Tue 1/12)</li>' in html
+    assert 'The week ahead' not in html and 'Matched at similarity 0.7' in html
     text = issue.text
-    assert 'TOP STORIES' in text and '  🟢 Paper · Tue 05:00 · Engine: flagged' in text
-    assert 'also at https://www.feed.test/a' in text
+    assert 'TOP STORIES' in text and '  Paper · Tue 05:00 · Engine: flagged' in text
+    assert 'also at https://www.feed.test/a' in text and 'FROM THE FEEDS' in text
     assert 'WHAT CAME OF IT · from Wire Week of Mon 30/11\n- Tue 1 Dec · Rate decision → Rates held. (Paper · Tue 1/12)' in text
 
 
@@ -176,11 +191,141 @@ def test_the_word_count_is_the_prose_alone():
     assert issue_date(_config(), datetime(2026, 12, 6, 23, 30, tzinfo=UTC)) == 'Monday, 7 December'   # Berlin
 
 
-def test_every_episode_confirmed_is_said_rather_than_left_as_an_empty_list():
+def test_a_day_without_an_unconfirmed_alarm_has_no_feeds_section():
     selection = _selection()
-    for episode in selection.episodes:
-        episode.confirmed = True
     selection.unconfirmed = []
-    issue = render_issue(selection, _text(), _config(), _NOW)
-    assert 'All 2 episodes were carried by a newsletter.' in issue.html
-    assert 'Engine alarms no newsletter carried' not in issue.html
+    text = complete_text(selection, BriefingAnswer(**_answer()), _config())[0]
+    issue = render_issue(selection, text, _config(), _NOW)
+    assert text.feeds == [] and 'From the feeds' not in issue.html
+
+
+def test_the_theme_follows_the_client_by_default_and_can_be_fixed_dark_or_light():
+    """`auto` declares both schemes and recolours under `prefers-color-scheme: dark`, and again under Outlook.com's
+    forced-dark markers; `dark` writes the dark palette into the mail, which every client shows; `light` stays light."""
+    auto = render_issue(_selection(), _text(), _config(), _NOW).html
+    assert '<meta name="color-scheme" content="light dark">' in auto
+    assert '@media (prefers-color-scheme: dark){.fx-root{background:#1c1c1c !important;color:#e8e8e8 !important}' in auto
+    assert '[data-ogsc] .fx-text{color:#e8e8e8 !important}' in auto and 'color-scheme:light dark' in auto
+    assert 'background:#ffffff' in auto                       # its own background, so a client's recolouring is predictable
+
+    dark_config = _config()
+    dark_config.theme = 'dark'
+    dark = render_issue(_selection(), _text(), dark_config, _NOW).html
+    assert '<meta name="color-scheme" content="dark">' in dark and '@media' not in dark
+    assert 'color:#e8e8e8;background:#1c1c1c' in dark and 'class="fx-missed" style="color:#ff8f8f"' in dark
+    assert 'border-top:1px solid #3a3a3a' in dark and '.fx-divider{border-color:#3a3a3a !important}' in auto
+    assert '#1f1f1f' not in dark                              # no light colour left inline
+
+    light_config = _config()
+    light_config.theme = 'light'
+    light = render_issue(_selection(), _text(), light_config, _NOW).html
+    assert '<meta name="color-scheme" content="light">' in light and '@media' not in light
+
+
+def _marked_answer() -> dict:
+    answer = _answer()
+    answer['top'] = [{'index': 0, 'title': 'Rates held', 'text': 'Rates & bonds: the bank held at 4.5%. It held again.',
+                      'bold': 'the bank held at 4.5%', 'images': [{'kind': 'company', 'name': 'Example Bank'}]},
+                     {'index': 1, 'title': 'Bold claim', 'text': 'Someone said something.', 'bold': 'not in the text',
+                      'images': []}]
+    answer['tech'] = [{'index': 0, 'title': 'New model', 'text': 'A model came out.', 'bold': '', 'images': []}]
+    answer['feeds'] = [{'index': 0, 'title': 'Coin slides', 'text': 'The coin slid.', 'bold': 'The coin slid',
+                        'images': [{'kind': 'symbol', 'name': 'Coin'}]}]
+    return answer
+
+
+def _marked_config() -> BriefingConfig:
+    config = _config()
+    config.markup, config.prompt_version = True, 6
+    return config
+
+
+def test_the_markup_is_asked_for_only_with_markup_and_paired_by_index():
+    """An instruction meets the bold and image fields only when it explains them: v6, with `markup` on."""
+    plain = _Provider(_answer())
+    BriefingWriter(plain, PromptBuilder(_PROMPTS), _config(), None).write(_selection(), 'd')
+    assert 'MarkedItem' not in json.dumps(plain.schemas[0]) and 'also carries' not in plain.prompts[0]
+
+    marked = _Provider(_marked_answer())
+    written = BriefingWriter(marked, PromptBuilder(_PROMPTS), _marked_config(), None).write(_selection(), 'd')
+    assert 'MarkedItem' in json.dumps(marked.schemas[0])
+    assert 'every entry of "top", "tech" and "feeds" also carries' in marked.prompts[0]
+    assert isinstance(written.answer, MarkedBriefingAnswer)
+    assert 'Name every kind that fits' not in marked.prompts[0]                  # v6
+    newest = _Provider(_marked_answer())
+    config = _marked_config()
+    config.prompt_version = 7
+    BriefingWriter(newest, PromptBuilder(_PROMPTS), config, None).write(_selection(), 'd')
+    assert 'Name every kind that fits, not only the first' in newest.prompts[0]
+
+    short = _marked_answer()
+    short['top'] = short['top'][:1]
+    text, fallbacks = complete_text(_selection(), MarkedBriefingAnswer(**short), _marked_config())
+    assert text.top[0].bold == 'the bank held at 4.5%'
+    assert text.top[0].images == [ImageSubject(kind='company', name='Example Bank')]
+    assert (text.top[1].bold, text.top[1].images, fallbacks) == ('', [], 1)    # filled from its own headline: none
+
+
+def test_the_bold_phrase_is_marked_once_where_the_text_has_it_never_in_a_title_or_the_plain_text():
+    selection = _selection()
+    text = complete_text(selection, MarkedBriefingAnswer(**_marked_answer()), _marked_config())[0]
+    text.top[0] = text.top[0].model_copy(update={'title': 'Rates & bonds', 'bold': 'Rates & bonds'})
+    issue = render_issue(selection, text, _marked_config(), _NOW)
+    # Escaped like the text, so the ampersand still matches; only the first occurrence; the title stays plain.
+    assert '<strong style="font-weight:700">Rates &amp; bonds</strong>: the bank held' in issue.html
+    assert issue.html.count('<strong') == 2                              # top 0 and the feed; 'not in the text' none
+    assert '>Rates &amp; bonds</p>' in issue.html                       # the title, unmarked
+    assert '<strong' not in issue.text and '**' not in issue.text
+    assert (issue.bold, issue.marked) == (2, 4)
+    # Without markup a phrase marks nothing, even when the text carries one.
+    assert '<strong' not in render_issue(selection, text, _config(), _NOW).html
+
+
+def test_an_image_floats_right_of_its_story_travels_inside_the_mail_and_is_credited(tmp_path):
+    tile = tmp_path / 'tile_Q1_abcd1234.png'
+    tile.write_bytes(b'png-bytes')
+    logo = StoryImage(kind='company', subject='Example Bank', item='Q1', commons='Example logo.svg',
+                      licence='Public domain', artist='Someone', tile=tile, raw=tmp_path / 'raw_Q1.png')
+    portrait = StoryImage(kind='person', subject='Jane Doe', item='Q3', commons='Jane Doe 2024.jpg',
+                          licence='CC BY-SA 4.0', artist='A. Photographer', tile=tmp_path / 'tile_Q3_x_round.png',
+                          raw=tmp_path / 'raw_Q3.jpg')
+    split = tmp_path / 'split_abc.png'
+    split.write_bytes(b'split-bytes')
+    single = StoryTile(path=tile, width=96, height=52, alt='Example Bank', images=(logo,))
+    pair = StoryTile(path=split, width=120, height=64, alt='Jane Doe / Example Bank', images=(portrait, logo))
+    selection = _selection()
+    text = complete_text(selection, MarkedBriefingAnswer(**_marked_answer()), _marked_config())[0]
+    issue = render_issue(selection, text, _marked_config(), _NOW,
+                         {('top', 0): single, ('tech', 0): single, ('feeds', 0): pair})
+    html = issue.html
+    tag = ('<img src="cid:tile_Q1_abcd1234@briefing" width="96" height="52" align="right" alt="Example Bank" '
+           'style="float:right;margin:4px 0 6px 16px;border:0">')
+    assert html.count(tag) == 2 and html.index(tag) < html.index('>Rates held</p>')      # before its title
+    # A split tile in its own, larger size; the alt names both subjects.
+    assert '<img src="cid:split_abc@briefing" width="120" height="64" align="right" alt="Jane Doe / Example Bank"' in html
+    assert [image.cid for image in issue.images] == ['tile_Q1_abcd1234@briefing', 'split_abc@briefing']  # once each
+    assert issue.images[0].data == b'png-bytes'
+    # Each file credited once with its licence, though the logo shows in two tiles; a portrait with its author too.
+    credits = 'Images: Wikimedia Commons — Example logo (Public domain); Jane Doe 2024 (CC BY-SA 4.0, A. Photographer)'
+    assert html.count('Example logo (Public domain)') == 1 and credits in issue.text
+    assert 'Images: Wikimedia Commons' not in render_issue(selection, text, _marked_config(), _NOW).html
+
+
+def test_markup_with_an_instruction_that_does_not_explain_it_is_refused():
+    with pytest.raises(ValueError, match='markup needs briefing v6'):
+        BriefingConfig(briefing_id='x', markup=True, prompt_version=5)
+    assert BriefingConfig(briefing_id='x', markup=True, prompt_version=6).image_sections == ['top', 'tech', 'feeds']
+    with pytest.raises(ValueError, match='one line'):
+        BriefingConfig(briefing_id='x', image_contact='https://example.org\r\nX-Injected: 1')
+    # A deployment's own family keeps its own versions in step.
+    assert BriefingConfig(briefing_id='x', markup=True, prompt_name='own_family', prompt_version=2).markup
+
+
+def test_a_text_is_cut_at_a_sentence_end_never_mid_word():
+    """The model copies what it is given: an outcome line once ended in '… Senator John Kenn'."""
+    text = 'Senators rebuked the chief. Both parties joined in. Republican Senator John Kennedy said more.'
+    assert clip_sentences(text, 200) == text                                         # short enough: untouched
+    assert clip_sentences(text, 60) == 'Senators rebuked the chief. Both parties joined in.'
+    assert clip_sentences('One very long first sentence without any end in sight here', 30) == 'One very long first sentence …'
+    assert clip_sentences('  spaced\n out  ', 50) == 'spaced out' and clip_sentences('', 10) == ''
+

@@ -12,31 +12,32 @@ from pydantic import BaseModel, Field, model_validator
 
 Weekday = Literal['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']
 SenderSection = Literal['top', 'tech', 'week_ahead']
+ImageSection = Literal['top', 'tech', 'feeds']
+# The first version of each public instruction family that explains the markup fields. A deployment's own family
+# is its own to keep in step.
+MARKUP_SINCE: Dict[str, int] = {'briefing': 6}
 
 DEFAULT_LABELS: Dict[str, str] = {
     'top': 'Top stories', 'more': 'Also worth a look', 'week_ahead': 'The week ahead', 'today': 'Today',
-    'outcomes': 'What came of it', 'tech': 'Tech & AI', 'tech_more': 'More in tech', 'check': 'Engine check',
+    'outcomes': 'What came of it', 'tech': 'Tech & AI', 'tech_more': 'More in tech',
+    'feeds': 'From the feeds', 'feeds_note': 'The engine raised an alarm on these; no newsletter carried them.',
     'recognised': 'Engine: flagged', 'cited': 'Engine: cited', 'not_recognised': 'Engine: not flagged',
     'hours_before': 'h before the newsletter', 'after': 'after the newsletter', 'also_at': 'also at',
     'episode_since': 'episode open since {when}',
-    'unconfirmed': 'Engine alarms no newsletter carried, with the news that set them off:',
-    'all_confirmed': 'All {episodes} episodes were carried by a newsletter.',
+    'sentiment': 'sentiment', 'urgency': 'urgency', 'sources': 'sources',
+    'legend': 'Engine: flagged = cited inside an engine alarm · cited = read, no alarm · not flagged = on its '
+              'beat, no reaction',
+    'footer': 'Matched at similarity {threshold} · free links only',
     'unwritten': 'Today\'s issue shows the newsletters\' own headlines and facts: the writing call did not answer.',
     'no_stories': 'No newsletter story arrived in this window - the mail intake may be stuck.',
-    'check_note': 'The count sums the engine tags above. The real check is the list below it: engine alarms '
-                  'that no newsletter carried, which appear nowhere else in the issue.',
-    'legend': '\U0001F7E2 engine episode · \U0001F7E1 cited by the engine · \U0001F534 on its beat, not flagged · '
-              '\u26AA not its beat',
-    'sentiment': 'sentiment', 'urgency': 'urgency', 'sources': 'sources',
-    'check_line': '{caught} of {beat} top stories on its beat were flagged · {episodes} episodes in all',
-    'footer': 'Matched at similarity {threshold} · free links only',
     'weekdays': 'Mon Tue Wed Thu Fri Sat Sun',
     'weekday_names': 'Monday Tuesday Wednesday Thursday Friday Saturday Sunday',
     'months': 'January February March April May June July August September October November December',
     'date': '{weekday}, {day} {month}',
     'short_date': '{weekday} {day}/{month}',            # month as a number: 'Mon 30/11'
     'from_issue': 'from {source} of {date}',
-    'decimal': '.', 'quote_open': '“', 'quote_close': '”',
+    'decimal': '.',
+    'image_credits': 'Images: Wikimedia Commons — {credits}',
 }
 
 
@@ -77,10 +78,22 @@ class BriefingConfig(BaseModel):
     tech_more_stories: int = Field(default=0, ge=0, le=10)     # the next tech ones, one short line each
     week_ahead_items: int = Field(default=8, ge=0, le=30)
     check_episodes: int = Field(default=5, ge=0, le=20)
-    model: str = 'gpt-5-mini'
+    model: str = 'gpt-6.1-terra'                 # gpt-5-mini until OpenAI shut it down on 2026-12-11
     prompt_name: str = 'briefing'
-    prompt_version: int = Field(default=4, ge=1)
+    prompt_version: int = Field(default=5, ge=1)
     max_words: int = Field(default=400, ge=50, le=2000)
+    # The issue's colours: `auto` follows the mail client's dark mode where it honours one, `light` and `dark` are
+    # fixed — `dark` works in every client, because its colours are written into the mail itself.
+    theme: Literal['auto', 'light', 'dark'] = 'auto'
+    # Bold key phrases and rule-bound images: the writing call marks one phrase per story and names who or what it
+    # is about; the image is the company's logo, else the person's portrait, else a symbol (a coin's logo, a
+    # country's flag), else none — from Wikidata and Wikimedia Commons only, cached on the machine. Off by default:
+    # it needs an instruction that explains the two fields, and it makes requests to Wikimedia.
+    markup: bool = False
+    image_sections: List[ImageSection] = Field(default_factory=lambda: ['top', 'tech', 'feeds'])
+    image_contact: str = ''                     # the machine's: a contact for Wikimedia's User-Agent ('' = none)
+    image_cache_dir: str = 'data/briefings/image_cache'
+    image_deadline_seconds: float = Field(default=120.0, ge=0.0, le=600.0)  # past it, the rest go without
     # Where each run leaves its issue and its state: `<output_dir>/<briefing_id>/` — the rendered HTML of every
     # issue and the date of the last one sent, so a restart inside the slot never sends twice.
     output_dir: str = 'data/briefings'
@@ -96,4 +109,11 @@ class BriefingConfig(BaseModel):
         self.labels = {**DEFAULT_LABELS, **self.labels}
         if self.refuse_over_words < self.max_words:
             raise ValueError(f'refuse_over_words ({self.refuse_over_words}) is below max_words ({self.max_words})')
+        # The contact travels in an HTTP header: one line, no control characters.
+        if any(ord(char) < 32 or ord(char) == 127 for char in self.image_contact):
+            raise ValueError('image_contact must be one line without control characters')
+        since = MARKUP_SINCE.get(self.prompt_name)
+        if self.markup and since is not None and self.prompt_version < since:
+            raise ValueError(f'markup needs {self.prompt_name} v{since} or later (v{self.prompt_version} does not '
+                             'explain the bold phrase and the image subjects)')
         return self

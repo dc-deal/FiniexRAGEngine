@@ -4,15 +4,17 @@
 
 **A configurable RAG engine that turns unstructured sources into typed trading signals.**
 
-> **Status:** Alpha · `v0.3.4-alpha` · a **live-capable, cost-safe signal producer** —
+> **Status:** Alpha · `v0.3.5-alpha` · a **live-capable, cost-safe signal producer** —
 > background ingest/eval workers on independent cadences over one shared corpus
 > (`--workers`), a hard budget circuit-breaker, an output-consistency guard, and a weekly
 > Telegram report make an *unattended* run safe. `GET /latest` serves the persisted outcome
-> instantly and never spends. v0.3.4 widens what the engine reads and what it hands on:
+> instantly and never spends. v0.3.4 widened what the engine reads and what it hands on:
 > sets that are only collected, curated e-mail newsletters as a source, retrieval sections
 > with their own budgets, weekly signal packages for a consumer, every LLM attempt recorded,
 > and a daily briefing that matches the newsletters' stories to the feeds and to the
-> engine's own reactions.
+> engine's own reactions. v0.3.5 finishes the briefing (light and dark, bold key phrases,
+> rule-bound images, one copy per recipient) and moves every default off the `gpt-5` models
+> OpenAI shut down on 2026-12-11, to their named `gpt-6` successors.
 
 FiniexRAGEngine fetches unstructured external content (news feeds, blogs, and later
 event/socket streams), retrieves the relevant subset via a vector store, and asks a large
@@ -150,6 +152,16 @@ pytest -m paid -v    # live tests against the real OpenAI API — fractions of a
 ```
 
 CI runs the free suite on every pull request and merge (see `.github/workflows/tests.yml`).
+
+### Your own daily briefing
+
+Point the engine at a mailbox that receives the newsletters you read, and it sends you a short issue every
+morning. Each newsletter story is matched to the feeds the engine ingests and to its own reactions, so the issue
+says what happened and also whether the engine had the story first and whether a stream flagged it. The alarms
+no newsletter carried get a section of their own. Optionally each story gets one bold key phrase and a small image
+by fixed rules — a portrait, a product's or the company's logo, or a symbol from Wikimedia Commons, two of them as
+a split tile, never a decorative picture — in light and dark. It works with the two public pipelines, costs about a cent per
+issue, and is set up in eight steps: **[the briefing quickstart](docs/guides/briefing_quickstart.md)**.
 
 ---
 
@@ -383,14 +395,26 @@ today, most load-bearing first:
   article next to the untouched original) — and if the provider rejects an input anyway, the batch
   is bisected so that item costs only itself instead of the whole ingest pass. Found in production:
   one over-long article had been failing a pass every five minutes for 30 hours, silently.
+- **Newsletters as a reference, and a daily briefing (#137, #138, #140)**: curated e-mail newsletters
+  arrive through a read-only mailbox with a sender gate and become stories with their own embeddings, in a set
+  no pipeline reads. Each story is matched to the feed articles that carried it and to the envelope rows that
+  cited them — when the corpus had the story, and whether the engine flagged it — with the match threshold
+  calibrated by a blind judged sample. A daily e-mail briefing is built on top: stories chosen by rule, one
+  writing call, every measured figure added by the renderer, an issue that always goes out.
+  See the [briefing quickstart](docs/guides/briefing_quickstart.md).
+- **The briefing finished, and the models moved on (#142, v0.3.5)**: the issue in light and dark (or fixed dark), a
+  hairline between stories, one copy per recipient, one bold key phrase per story and a small image by fixed
+  rules — a portrait, a product's or the company's logo, a coin or a flag, two as a split tile — from Wikidata and
+  Wikimedia Commons, cached and baked so a client's dark mode cannot darken it. OpenAI shut the `gpt-5` models
+  down on 2026-12-11: every default now names its `gpt-6` successor, and extracts that gave up during an outage can
+  be reopened.
 - **Foundation — corpus & embeddings (#2, #3, #4, #14, #19)**: RSS ingest into an idempotent,
   shared **pgvector** corpus (store everything, filter at retrieval); OpenAI embeddings
   (`text-embedding-3-small`, 1536 dims) with a query-vector cache; versioned **schema
   migrations** so a populated database evolves without drop-and-recreate.
 
-Next up: **connection security (#98)** — the API has no authentication yet — then the
-**collector handshake (#9)**: the durable JSONL archive plus a live SSE stream carrying the full
-cadence. See the
+Next up: **v0.4, the self-tuning engine** — thresholds the engine sets from what it observes (#55, #68),
+configuration applied to a running engine (#115), and a profile of what each stream actually said (#132). See the
 full **[Vision & Roadmap](https://github.com/dc-deal/FiniexRAGEngine/issues/1)** (issue #1).
 
 ---

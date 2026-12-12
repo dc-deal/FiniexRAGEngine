@@ -17,6 +17,7 @@ from finiexragengine.core.digest.briefing_selector import (
     select_tech,
     select_tech_more,
     select_top,
+    story_context,
 )
 from finiexragengine.types.config_types.briefing_types import BriefingConfig, BriefingSenderConfig
 from finiexragengine.types.digest_types import AppCatch, StoryMatch, StoryNeighbour
@@ -189,6 +190,14 @@ def test_a_story_shown_up_top_is_not_shown_again_among_the_tech_stories():
     assert [i.headline for i in sections.tech] == ['Model released', 'Model also reads third story']
     fewer = select_sections([paper, ai_same], _config(top_stories=1, more_stories=0, tech_stories=2), embeddings)
     assert fewer.tech == [] and len(fewer.top) == 1
+
+
+def test_a_story_lends_the_summaries_of_its_closest_feed_articles_as_context():
+    near, far, third = _neighbour('near', 0.95), _neighbour('far', 0.80), _neighbour('third', 0.78)
+    near.summary, far.summary, third.summary = 'The bank held.', 'The bank held.', 'Markets shrugged.'
+    mail = _neighbour('mail', 0.99)
+    mail.url, mail.summary = 'mail://inbox/m@x#0', 'The newsletter itself.'
+    assert story_context(_match('h', 'x', [far, mail, near, third])) == ['The bank held.', 'Markets shrugged.']
 
 
 def test_the_beat_count_takes_the_topic_or_the_senders_flag():

@@ -42,6 +42,12 @@ apscheduler>=3.10.0,<4
 # blocking boot, because a diagnostic must never be the reason a deploy fails to come up.
 psutil>=5.9.0
 
+# Briefing images — each story's logo, portrait or flag baked into a white rounded tile (core/digest/image_cache.py).
+# A mail client's dark mode recolours backgrounds but never an image's pixels, so a dark logo on a transparent ground
+# needs its white card inside the picture itself; a white table cell around it was turned dark by a client's own
+# dark mode. Drawing, scaling and PNG encoding are what Pillow is for; the standard library has no image codec.
+Pillow>=11.0.0
+
 # Console
 rich>=14.0.0
 

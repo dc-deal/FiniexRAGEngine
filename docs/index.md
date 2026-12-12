@@ -6,6 +6,11 @@ per-stage flow maps; the development docs cover running and operating it.
 New here? Read in this order: **Architecture overview → the two flow maps → the stage docs
 you need.**
 
+## Guides
+
+- [Your own daily briefing](guides/briefing_quickstart.md) — from a newsletter mailbox to the first issue, in
+  eight steps, with files to copy in [guides/examples/](guides/examples/).
+
 ## Architecture
 
 - [Pipeline engine architecture](architecture/pipeline_engine_architecture.md) — how the

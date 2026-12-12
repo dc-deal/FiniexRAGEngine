@@ -426,6 +426,13 @@ An e-mail source (#138) is visible in three places, from fast to deep:
   `GET /v1/reports/mail_intake`) — per day of intake and source: seen, accepted, refused by reason
   (sender / DMARC / size), stories, extract USD and seconds.
 
+**Mails whose extraction gave up.** A mail is tried `MAX_EXTRACT_ATTEMPTS` (3) times; after that it counts in no
+backlog — `extract_backlog: 0` in `/v1/mail/status` does not mean every mail was read. When the cause is gone (a
+model the vendor shut down, a long outage), give them their attempts back:
+`python -m finiexragengine.cli.email_extract_cli --source <id> --reopen-failed --since <ISO> --dry-run` lists them,
+without `--dry-run` it reopens them (`reopen · <id> · extract v2 · since … · 7 given up · reopened 7`) and the service
+extracts them on its next pass. It spends nothing itself, so it runs in `live` mode too.
+
 **Working off a backlog without the service** (#138 addendum). With `mail.mailboxes.<id>.extract.mode:
 "manual"` the service takes mails in and delivers stories but extracts nothing; a separate run does, batch
 by batch, oldest first — `python -m finiexragengine.cli.email_extract_cli --source <id> --limit 10` (💸,
@@ -465,17 +472,24 @@ Every briefing run logs one census line — `grep '\[BRIEFING\]'` in the engine 
 
 ```
 [BRIEFING] daily 2026-12-01 · 38 stories · 5 top (4 on beat, 2 flagged) · 5 more · 2 tech · week ahead 9 ·
-6 episodes, 3 unconfirmed · 412 words · $0.0121 · match 41.2s · episodes 3.0s · week_ahead 0.4s · write 21.5s ·
-sent 1
+6 episodes, 3 unconfirmed · 412 words · $0.0121 · bold 9/10 · images 9/10 (2 split, cache 11/12, fetched 1) · match 41.2s ·
+episodes 3.0s · week_ahead 0.4s · write 21.5s · images 1.4s · sent 1
 ```
+
+With `markup` on, `bold n/m` counts the written stories whose bold phrase was found in their text, and
+`images n/m (s split, cache h/l, fetched f)` the stories of `image_sections` that got an image, how many show two
+subjects, how many subject lookups the cache answered and how many files were fetched. A throttle (`429 · waited 3s`), a lookup that failed
+or the image deadline shows as a `note:`; the issue goes out regardless.
 
 The end of the line is the outcome:
 
-- `sent N`: delivered;
+- `sent N`: delivered, one copy per recipient; `, refused N` names addresses the server refused, and
+  `, N not reached: …` a session that failed part-way (it still counts as the day's issue);
 - `preview only`;
-- `skipped: …`: already sent today, or no top story in the window — nothing was spent;
-- `NOT SENT: …`: the writing call failed, the prose ran past `refuse_over_words` twice, SMTP refused (named by
-  class and code only), or no outbound account is configured on this machine.
+- `skipped: …`: already sent today, or nothing in the window — nothing was spent;
+- `NOT SENT: …`: SMTP failed before any copy went out (named by class and code only), every recipient was
+  refused, there are no recipients, or no outbound account is configured on this machine. A failed writing call
+  or an over-long answer does not stop an issue: it goes out with a `note:`.
 
 The rendered issue is kept under `<output_dir>/<briefing_id>/issue_<date>_<time>.html` either way, its
 selection beside it as `.json` (why each story is in it), and the last sent issue date in `state.json`. At startup the engine logs `briefing <id> scheduled — next

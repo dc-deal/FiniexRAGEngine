@@ -32,6 +32,8 @@ from finiexragengine.types.digest_types import (
 )
 
 _WEEKDAYS = ('mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun')
+# How many matched feed articles lend their summary to a story as context for the writer.
+_CONTEXT_ARTICLES = 2
 
 
 def previous_slot(config: BriefingConfig, now: datetime) -> datetime:
@@ -100,7 +102,20 @@ def item(match: StoryMatch, sender: BriefingSenderConfig, config: BriefingConfig
     state = ('episode' if catch.episode_id else 'cited') if catch is not None else ('missed' if on_beat else 'off')
     return BriefingItem(headline=match.headline, facts=match.facts, source_name=sender.name,
                         tag=engine_tag(match, on_beat, config), link=link, link_site=site(link) if link else '',
-                        state=state, sent_at=match.sent_at)
+                        state=state, sent_at=match.sent_at, context=story_context(match))
+
+
+def story_context(match: StoryMatch, count: int = _CONTEXT_ARTICLES) -> List[str]:
+    """The summaries of the closest matched feed articles — more of the story than the newsletter's extract
+    carries, for the writer to draw on. Feed articles only (a mail story is the newsletter itself), each once."""
+    found: List[str] = []
+    for neighbour in sorted(match.matched, key=lambda n: -n.similarity):
+        text = neighbour.summary.strip()
+        if text and neighbour.url.startswith('http') and text not in found:
+            found.append(text)
+        if len(found) >= count:
+            break
+    return found
 
 
 def _senders(config: BriefingConfig) -> Dict[str, BriefingSenderConfig]:
@@ -285,7 +300,7 @@ def collect_episodes(rows: Iterable[Tuple[str, Any]], pipelines: Sequence[str], 
                 sentiment=float(score) if isinstance(score, (int, float)) else None,
                 urgency=float(urgency) if isinstance(urgency, (int, float)) else None,
                 sources=len(sources), trigger_title=str(first.get('title') or ''),
-                trigger_url=str(first.get('url') or ''))
+                trigger_url=str(first.get('url') or ''), trigger_article_id=str(first.get('article_id') or ''))
     return sorted(found.values(), key=lambda episode: episode.started_at)
 
 

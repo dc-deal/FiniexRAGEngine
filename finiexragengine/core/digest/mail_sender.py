@@ -1,8 +1,12 @@
 """Outbound e-mail over SMTP — the briefing's delivery, usable by any part of the engine.
 
-Standard library only (`smtplib`, `email.message`): one multipart message with a plain-text part and an HTML
-part, sent through STARTTLS on the submission port. The credentials come from `outbound_mail`, or from one mail
-source's mailbox when `from_mailbox` names it — a provider's app password usually signs both reading and sending.
+Standard library only (`smtplib`, `email.message`): a multipart message with a plain-text part and an HTML part,
+sent through STARTTLS on the submission port. The credentials come from `outbound_mail`, or from one mail source's
+mailbox when `from_mailbox` names it — a provider's app password usually signs both reading and sending.
+
+**Every recipient gets a copy of their own**, addressed to them alone, so a list stays private as it grows. The
+caller depends only on `MailDelivery.send`; a sending service for a list larger than a mailbox may send (Gmail
+allows about 500 recipients a day) would be a second implementation of that one method.
 
 **Nothing secret leaves this unit.** A failure is reported by its exception class and the SMTP code, never by
 its text: an authentication error's text can echo the account, and a connection error's can carry the host
@@ -12,23 +16,33 @@ import smtplib
 from dataclasses import dataclass, field
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid, parseaddr
-from typing import Callable, Dict, List, Optional, Sequence
+from typing import Callable, Dict, List, Optional, Protocol, Sequence
 
 from finiexragengine.types.config_types.app_config_types import MailboxConfig, OutboundMailConfig
+from finiexragengine.types.digest_types import InlineImage
 
 SmtpFactory = Callable[..., smtplib.SMTP]
 
 
 @dataclass
 class SendResult:
-    """What one send did: how many recipients the server accepted, which it refused, and why it failed."""
+    """What one send did: how many recipients the server accepted, which it refused, why it failed, and how many
+    recipients a failure left unreached."""
     accepted: int = 0
     refused: List[str] = field(default_factory=list)
     error: Optional[str] = None
+    unsent: int = 0
 
     @property
     def ok(self) -> bool:
         return self.error is None and self.accepted > 0
+
+
+class MailDelivery(Protocol):
+    """What a caller needs from outbound mail: one issue to a list of recipients, and a result that never raises."""
+
+    def send(self, recipients: Sequence[str], subject: str, text: str, html: Optional[str] = None,
+             related: Sequence[InlineImage] = ()) -> SendResult: ...
 
 
 @dataclass(frozen=True)
@@ -69,8 +83,10 @@ def resolve_account(config: OutboundMailConfig,
 
 
 def build_message(sender: str, recipients: Sequence[str], subject: str, text: str,
-                  html: Optional[str] = None) -> EmailMessage:
-    """A multipart message: the plain text first, the HTML as its alternative (what most clients show)."""
+                  html: Optional[str] = None, related: Sequence[InlineImage] = ()) -> EmailMessage:
+    """A multipart message: the plain text first, the HTML as its alternative (what most clients show), and the
+    HTML's images inside it (`multipart/related`), which the HTML refers to as `cid:<cid>` — carried in the mail,
+    so no client blocks them as remote content."""
     message = EmailMessage()
     message['From'] = sender
     message['To'] = ', '.join(recipients)
@@ -81,6 +97,10 @@ def build_message(sender: str, recipients: Sequence[str], subject: str, text: st
     message.set_content(text)
     if html is not None:
         message.add_alternative(html, subtype='html')
+        html_part = message.get_payload()[1]
+        for image in related:
+            html_part.add_related(image.data, maintype='image', subtype=image.subtype, cid=f'<{image.cid}>',
+                                  filename=f'{image.cid.split("@")[0]}.{image.subtype}')
     return message
 
 
@@ -91,21 +111,36 @@ class MailSender:
         self._account = account
         self._smtp_factory = smtp_factory
 
-    def send(self, recipients: Sequence[str], subject: str, text: str,
-             html: Optional[str] = None) -> SendResult:
-        """Never raises: the result says what happened, with the failure named by class and code only."""
+    def send(self, recipients: Sequence[str], subject: str, text: str, html: Optional[str] = None,
+             related: Sequence[InlineImage] = ()) -> SendResult:
+        """One message per recipient, in one session: each copy is addressed to its reader alone, with its own
+        Message-ID. A recipient the server refuses is named in `refused` and the others still get theirs; a failure
+        of the session itself (the connection, the login, a sending quota) stops there, and the recipients not
+        reached are counted in `unsent`. Never raises: the failure is named by class and code only."""
         if not recipients:
             return SendResult(error='no recipients')
         account = self._account
-        message = build_message(account.sender, recipients, subject, text, html)
+        result = SendResult()
         try:
             with self._smtp_factory(account.host, account.port, timeout=account.timeout_seconds) as smtp:
                 if account.starttls:
                     smtp.starttls()
                 smtp.login(account.username, account.password)
-                refused = smtp.send_message(message) or {}
+                for recipient in recipients:
+                    try:
+                        refused = smtp.send_message(build_message(account.sender, [recipient], subject, text, html,
+                                                                  related))
+                    except smtplib.SMTPRecipientsRefused:
+                        # This reader's address only: smtplib has reset the transaction, the session goes on.
+                        refused = {recipient: None}
+                    if refused:
+                        result.refused.append(recipient)
+                    else:
+                        result.accepted += 1
         except smtplib.SMTPResponseException as exc:
-            return SendResult(error=f'{type(exc).__name__} {exc.smtp_code}')
+            result.error = f'{type(exc).__name__} {exc.smtp_code}'
         except (smtplib.SMTPException, OSError) as exc:
-            return SendResult(error=type(exc).__name__)
-        return SendResult(accepted=len(recipients) - len(refused), refused=sorted(refused))
+            result.error = type(exc).__name__
+        if result.error:
+            result.unsent = len(recipients) - result.accepted - len(result.refused)
+        return result

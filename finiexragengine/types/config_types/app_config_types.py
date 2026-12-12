@@ -124,7 +124,8 @@ class LlmConfig(BaseModel):
     # assembly — fail fast, before any spend. Override the list in the gitignored
     # user_configs to admit e.g. a fine-tuned `ft:...` model without touching tracked config.
     allowed_models: List[str] = Field(
-        default_factory=lambda: ['gpt-4o-mini', 'gpt-4o', 'gpt-5-nano', 'gpt-5-mini', 'gpt-5'])
+        default_factory=lambda: ['gpt-4o-mini', 'gpt-4o', 'gpt-5-nano', 'gpt-5-mini', 'gpt-5', 'gpt-6-luna',
+                                 'gpt-6.1-terra', 'gpt-6.2-sol'])
     # Optional OpenAI-compatible endpoint (vLLM, Ollama, ...) for self-hosted models —
     # private infrastructure, so it belongs in the user_configs override.
     base_url: Optional[str] = None
@@ -191,6 +192,10 @@ _DEFAULT_MODEL_PRICES = {
     # The reasoning-model family beside nano, priced before first use like nano was.
     'gpt-5-mini': ModelPrice(input_per_1k=0.00025, output_per_1k=0.002),
     'gpt-5': ModelPrice(input_per_1k=0.00125, output_per_1k=0.01),
+    # The successors OpenAI named when it shut gpt-5 down on 2026-12-11 (its pricing page, 2026-12-12).
+    'gpt-6-luna': ModelPrice(input_per_1k=0.0001, output_per_1k=0.0005),
+    'gpt-6.1-terra': ModelPrice(input_per_1k=0.001, output_per_1k=0.005),
+    'gpt-6.2-sol': ModelPrice(input_per_1k=0.002, output_per_1k=0.01),
 }
 
 
@@ -236,7 +241,7 @@ class PricingConfig(BaseModel):
     # Verdicts are deliberately NOT derived from this (no STALE threshold): picking a staleness
     # number here would be inventing a policy, and ISSUE_67's pricing probe is the mechanism that
     # is supposed to *check* rather than to *remind*. This field is provenance, nothing more.
-    checked: Optional[date] = date(2026, 12, 5)
+    checked: Optional[date] = date(2026, 12, 12)
     models: Dict[str, ModelPrice] = Field(
         default_factory=lambda: dict(_DEFAULT_MODEL_PRICES))
     # The guard that checks the table above (ISSUE_67). It never writes into it — `price_cli
@@ -566,7 +571,7 @@ class PackagesConfig(BaseModel):
 
 class MailExtractConfig(BaseModel):
     """The extract step of one mail source (#138): which instruction, which model, how many per pass."""
-    model: str = 'gpt-5-mini'
+    model: str = 'gpt-6.1-terra'          # gpt-5-mini until OpenAI shut it down on 2026-12-11
     prompt_name: str = 'mail_extract'
     # v2 (2026-11-09): v1 plus "the newsletter itself is never a story" and "a list pointing to other
     # articles is not either" — found by judging the first staged batch per format (#138 addendum).
@@ -621,7 +626,7 @@ class OutboundMailConfig(BaseModel):
 
 
 class AppConfig(BaseModel):
-    version: str = '0.3.4'
+    version: str = '0.3.5'
     schema_version: str = '1.0'
     # Human names for the journals this engine may write into, keyed by `journal_id` — the
     # 12-char fingerprint of the database's own `system_identifier` (ISSUE_9). Reported on

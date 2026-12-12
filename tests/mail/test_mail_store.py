@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from finiexragengine.cli.email_extract_cli import reopen_failed
 from finiexragengine.core.mail.email_backfill import backfill
 from finiexragengine.core.mail.mail_message import mail_id
 from finiexragengine.core.mail.mail_store import MAX_EXTRACT_ATTEMPTS, MailStore
@@ -55,6 +56,26 @@ def test_a_failing_mail_is_retried_only_up_to_the_cap(store):
         assert store.backlog('newsletter_a', 1) == 1
         store.record_failure(key, 1, model='m', prompt_hash='h', error='LLMError: down')
     assert store.backlog('newsletter_a', 1) == 0 and store.pending('newsletter_a', 1, 10) == []
+
+
+def test_a_given_up_mail_is_listed_and_reopened_for_the_service(store, capsys):
+    """A mail whose every attempt failed counts in no backlog. Reopened after the cause is gone (a model the vendor
+    shut down), the service takes it up again; one older than --since stays as it was."""
+    for n in (1, 2):
+        store.store_mail('newsletter_a', 'INBOX', 9, n, _mail(n), GateVerdict(True))
+        for _ in range(MAX_EXTRACT_ATTEMPTS):
+            store.record_failure(mail_id(f'<m{n}@example.com>'), 1, model='m', prompt_hash='h', error='404 shut down')
+    assert store.backlog('newsletter_a', 1) == 0
+    since = _SENT + timedelta(hours=2)                                    # mail 2 only
+    assert [row[1] for row in store.failed('newsletter_a', 1, since)] == ['<m2@example.com>']
+
+    assert reopen_failed(store, 'newsletter_a', 1, since, dry_run=True) == 0
+    assert store.backlog('newsletter_a', 1) == 0                         # a dry run changes nothing
+    assert 'would reopen 1' in capsys.readouterr().out
+    assert reopen_failed(store, 'newsletter_a', 1, since, dry_run=False) == 1
+    assert [mail.message_id for mail in store.pending('newsletter_a', 1, 10)] == ['<m2@example.com>']
+    assert store.failed('newsletter_a', 1, _SENT) == [(mail_id('<m1@example.com>'), '<m1@example.com>',
+                                                       _SENT + timedelta(hours=1), 'briefing@example.com')]
 
 
 def test_a_new_extract_version_retires_the_older_versions_articles_when_delivered(clean_db, store):

@@ -122,7 +122,8 @@ model keeps the behaviour it had before profiles). The provider asks it what to 
 
 | Family | `temperature` | Schema | Reasoning | Timeout per attempt |
 |---|---|---|---|---|
-| `gpt-5` (`gpt-5`, `-mini`, `-nano`) | omitted — a hard 400 otherwise | **strict** | yes | 120 s |
+| `gpt-5` (`gpt-5`, `-mini`, `-nano`; shut down by OpenAI 2026-12-11) | omitted — a hard 400 otherwise | **strict** | yes | 120 s |
+| `gpt-6` (`-luna`, `.1-terra`, `.2-sol`, the named successors) | omitted — a hard 400 otherwise (observed 2026-12-12) | **strict** | yes | 120 s |
 | `gpt-4o` (`gpt-4o`, `-mini`) | sent | hint | no | `llm.timeout_seconds` (30) |
 | anything else | sent | hint | no | `llm.timeout_seconds` (30) |
 
