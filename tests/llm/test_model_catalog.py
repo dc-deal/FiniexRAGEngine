@@ -53,7 +53,7 @@ def test_sections_share_one_endpoint_by_default(monkeypatch):
     def _factory(base_url=None, **options):
         built.append((base_url, options))
         return _Client(ids=['text-embedding-3-small', 'gpt-4o-mini', 'gpt-4o', 'gpt-5-nano',
-                            'gpt-5-mini', 'gpt-5'])
+                            'gpt-5-mini', 'gpt-5', 'gpt-6-luna', 'gpt-6.1-terra', 'gpt-6.2-sol'])
 
     monkeypatch.setattr('finiexragengine.core.llm.model_catalog.OpenAI', _factory)
     sections = check_configured_models(AppConfig())
@@ -62,7 +62,8 @@ def test_sections_share_one_endpoint_by_default(monkeypatch):
     assert built == [(None, {'timeout': 15.0, 'max_retries': 0})]
     assert sections[0] == ('ingest — embedding model', {'text-embedding-3-small': True})
     assert sections[1][1] == {'gpt-4o-mini': True, 'gpt-4o': True, 'gpt-5-nano': True,
-                              'gpt-5-mini': True, 'gpt-5': True}
+                              'gpt-5-mini': True, 'gpt-5': True, 'gpt-6-luna': True, 'gpt-6.1-terra': True,
+                              'gpt-6.2-sol': True}
 
 
 def test_embedding_checks_default_endpoint_with_custom_llm_base_url(monkeypatch):

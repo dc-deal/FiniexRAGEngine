@@ -31,4 +31,4 @@ def test_a_configured_source_gets_the_versioned_instruction():
     config = AppConfig()
     config.mail.mailboxes['newsletter_a'] = MailboxConfig()
     extractor = _assembler(config).build_mail_extractor('newsletter_a')
-    assert (extractor.version, extractor.model, len(extractor.prompt_hash)) == (2, 'gpt-5-mini', 12)
+    assert (extractor.version, extractor.model, len(extractor.prompt_hash)) == (2, 'gpt-6.1-terra', 12)

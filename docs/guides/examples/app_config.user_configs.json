@@ -6,7 +6,7 @@
         "app_password": "abcd efgh ijkl mnop",
         "authserv_id": "mx.google.com",
         "senders": ["news@example.com", "ai@example.com", "week@example.com"],
-        "extract": {"model": "gpt-5-mini", "mode": "live"}
+        "extract": {"model": "gpt-6.1-terra", "mode": "live"}
       }
     }
   },

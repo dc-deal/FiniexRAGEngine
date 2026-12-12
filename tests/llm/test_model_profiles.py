@@ -10,6 +10,8 @@ from finiexragengine.types.llm_types import ModelProfile
     ('gpt-5-mini', 'gpt-5'),
     ('gpt-5-mini-2025-08-07', 'gpt-5'),          # a dated snapshot is its family
     ('gpt-5-nano', 'gpt-5'),
+    ('gpt-6.1-terra', 'gpt-6'),                  # the successors named at gpt-5's shutdown
+    ('gpt-6-luna', 'gpt-6'),
     ('gpt-4o-mini', 'gpt-4o'),
     ('ft:gpt-4o-mini:org:custom:abc', 'gpt-4o'),  # a fine-tune is its base model
     ('ft:gpt-5-mini:org:custom:abc', 'gpt-5'),

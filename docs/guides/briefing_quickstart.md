@@ -44,7 +44,7 @@ your machine's `user_configs/app_config.json`:
   senders without an editor.
 
 Restart the engine. `GET /v1/mail/status` (grant `mail:status`) or the report `mail_intake` show what came in.
-Each accepted newsletter is cut into stories with gpt-5-mini, at roughly 0.2 to 1 cent per mail.
+Each accepted newsletter is cut into stories with gpt-6.1-terra, at roughly 0.4 cent per mail.
 
 ## 5 · The briefing itself
 
@@ -93,7 +93,7 @@ python -m finiexragengine.cli.briefing_cli --briefing <your id> --send --to you@
 ```
 
 The preview lands under `data/briefings/<your id>/` as HTML, with the selection beside it as JSON. Each run
-makes one writing call, about 1 cent with gpt-5-mini. A test send to `--to` is not counted as the day's issue.
+makes one writing call, about 1.5 cents with gpt-6.1-terra. A test send to `--to` is not counted as the day's issue.
 
 ## 8 · Switch it on
 

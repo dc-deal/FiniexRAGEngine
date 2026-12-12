@@ -78,7 +78,7 @@ class BriefingConfig(BaseModel):
     tech_more_stories: int = Field(default=0, ge=0, le=10)     # the next tech ones, one short line each
     week_ahead_items: int = Field(default=8, ge=0, le=30)
     check_episodes: int = Field(default=5, ge=0, le=20)
-    model: str = 'gpt-5-mini'
+    model: str = 'gpt-6.1-terra'                 # gpt-5-mini until OpenAI shut it down on 2026-12-11
     prompt_name: str = 'briefing'
     prompt_version: int = Field(default=5, ge=1)
     max_words: int = Field(default=400, ge=50, le=2000)

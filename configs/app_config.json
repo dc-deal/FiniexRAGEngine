@@ -34,7 +34,10 @@
       "gpt-4o",
       "gpt-5-nano",
       "gpt-5-mini",
-      "gpt-5"
+      "gpt-5",
+      "gpt-6-luna",
+      "gpt-6.1-terra",
+      "gpt-6.2-sol"
   ],
     "base_url": null
   },
@@ -85,6 +88,18 @@
       },
       "gpt-5": {
         "input_per_1k": 0.00125,
+        "output_per_1k": 0.01
+      },
+      "gpt-6-luna": {
+        "input_per_1k": 0.0001,
+        "output_per_1k": 0.0005
+      },
+      "gpt-6.1-terra": {
+        "input_per_1k": 0.001,
+        "output_per_1k": 0.005
+      },
+      "gpt-6.2-sol": {
+        "input_per_1k": 0.002,
         "output_per_1k": 0.01
       }
     },
