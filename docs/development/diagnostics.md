@@ -426,6 +426,13 @@ An e-mail source (#138) is visible in three places, from fast to deep:
   `GET /v1/reports/mail_intake`) — per day of intake and source: seen, accepted, refused by reason
   (sender / DMARC / size), stories, extract USD and seconds.
 
+**Mails whose extraction gave up.** A mail is tried `MAX_EXTRACT_ATTEMPTS` (3) times; after that it counts in no
+backlog — `extract_backlog: 0` in `/v1/mail/status` does not mean every mail was read. When the cause is gone (a
+model the vendor shut down, a long outage), give them their attempts back:
+`python -m finiexragengine.cli.email_extract_cli --source <id> --reopen-failed --since <ISO> --dry-run` lists them,
+without `--dry-run` it reopens them (`reopen · <id> · extract v2 · since … · 7 given up · reopened 7`) and the service
+extracts them on its next pass. It spends nothing itself, so it runs in `live` mode too.
+
 **Working off a backlog without the service** (#138 addendum). With `mail.mailboxes.<id>.extract.mode:
 "manual"` the service takes mails in and delivers stories but extracts nothing; a separate run does, batch
 by batch, oldest first — `python -m finiexragengine.cli.email_extract_cli --source <id> --limit 10` (💸,
