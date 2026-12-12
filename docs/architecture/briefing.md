@@ -115,8 +115,14 @@ never picks a picture or a URL. The code ranks them person, product, company, sy
 gave. It shows the first two with a free file, two different items: two as a split tile, the higher rank top left,
 one alone as its own tile. None at all is the last answer — no image is more correct than a loose one:
 
-- **name → Wikidata item:** by the English Wikipedia title (redirects and disambiguated titles included), else by
-  an exact label or alias — Wikidata's search runs only when the title gave nothing;
+- **name → Wikidata item:** by the English Wikipedia title (redirects and disambiguated titles included). **The
+  title wins:** when its item is of the right kind, the story gets that item's file or nothing, never a namesake's
+  (a domestic agency without a logo does not borrow a foreign one's). Only when the title gives no item of the
+  right kind — a disambiguation page, a place, a person — is Wikidata's search asked for an exact label or alias;
+- **a category per kind**, on the item's classes (P31) or one level above them (P279): a company must be an
+  organization (a business, a bank, a central bank, an agency …), a symbol a cryptocurrency, a blockchain, a
+  currency or a country; a disambiguation page is never anything. "Solana" so finds the blockchain, not the town in
+  the Philippines whose flag once stood beside a story on the coin;
 - **item → Commons file:** a person must be an instance of human (Q5) and gives its image (P18), and is asked for
   only when the story's title names them — a check in code, so a spokesperson merely quoted never is; a product, a
   company or a symbol must not be human — a product or a company gives its logo (P154), never a product photo, and
@@ -133,7 +139,8 @@ issue, and a warm cache asks for almost nothing.
 
 **The cache** (`core/digest/image_cache.py`, `image_cache_dir`) keeps each subject's answer: the item, the file,
 its credit and the tile on disk, or "no free image". A file is fetched again after 90 days; "no free image" is
-asked again after 30. A recurring company costs no request after its first issue. **What the issue shows is a
+asked again after 30. Each answer carries the rule it was found under; when a rule tightens, the answers of the
+kinds it touches are asked again (a portrait keeps its answer). A recurring company costs no request after its first issue. **What the issue shows is a
 baked tile**: a white rounded card, transparent corners, one PNG of a few KB at twice its display size. A mail
 client in dark mode recolours backgrounds but never an image's pixels, so a dark logo keeps its white ground in
 every client and theme. A white table cell around a transparent logo was turned dark by a client's own dark mode.

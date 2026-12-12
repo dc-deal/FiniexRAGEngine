@@ -96,16 +96,19 @@ def test_no_free_image_is_cached_shorter_and_a_lost_file_or_an_entry_without_a_t
     assert ImageCache(tmp_path, today=lambda: today[0]).get('symbol', 'Coin') == (False, None)
 
 
-def test_a_product_answered_before_the_maker_rule_is_asked_again(tmp_path):
+def test_an_answer_found_under_an_older_rule_is_asked_again_a_portrait_kept(tmp_path):
     cache = ImageCache(tmp_path)
     cache.put('product', 'Exa 4', _file('Q30'))
+    cache.put('symbol', 'Coin', _file('Q8'))
     cache.put('company', 'Example Corp', _file('Q1'))
+    cache.put('person', 'Jane Doe', _file('Q3'))
     cache.save()
-    index = (tmp_path / 'index.json').read_text(encoding='utf-8').replace('"rule": 2', '"rule": 1')
+    index = (tmp_path / 'index.json').read_text(encoding='utf-8').replace('"rule": 3', '"rule": 2')
     (tmp_path / 'index.json').write_text(index, encoding='utf-8')
     older = ImageCache(tmp_path)
-    assert older.get('product', 'Exa 4') == (False, None)                # re-checked under the maker rule
-    assert older.get('company', 'Example Corp')[0]                       # other kinds keep their answer
+    for kind, name in (('product', 'Exa 4'), ('symbol', 'Coin'), ('company', 'Example Corp')):
+        assert older.get(kind, name) == (False, None)                   # re-checked under the category rule
+    assert older.get('person', 'Jane Doe')[0]                           # a portrait's rule did not change
 
 
 def test_bytes_that_are_no_image_count_as_no_image_and_a_damaged_index_starts_empty(tmp_path):

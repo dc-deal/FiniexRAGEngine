@@ -37,9 +37,13 @@ class _Wiki:
     def __init__(self) -> None:
         self.titles: Dict[str, str] = {'Example Corp': 'Q1', 'Ripple (company)': 'Q2', 'Jane Doe': 'Q3',
                                        'Canada': 'Q16', 'Bitcoin': 'Q8', 'Nofile Corp': 'Q7', 'Exa Model': 'Q20',
-                                       'Exa Device': 'Q21', 'Exa 4': 'Q30'}
+                                       'Exa Device': 'Q21', 'Exa 4': 'Q30', 'Solana': 'Q40', 'Maple': 'Q60',
+                                       'Watch Agency': 'Q50', 'Exa Exchange': 'Q70'}
         self.search: Dict[str, List[Dict[str, Any]]] = {
-            'Hyperthing': [{'id': 'Q10', 'label': 'Hyperthing Labs'}, {'id': 'Q9', 'label': 'Hyperthing'}]}
+            'Hyperthing': [{'id': 'Q10', 'label': 'Hyperthing Labs'}, {'id': 'Q9', 'label': 'Hyperthing'}],
+            'Solana': [{'id': 'Q41', 'label': 'Solana'}, {'id': 'Q42', 'label': 'Solana'}],
+            'Maple': [{'id': 'Q61', 'label': 'Maple'}],
+            'Watch Agency': [{'id': 'Q51', 'label': 'Watch Agency'}]}
         self.claims: Dict[str, Dict[str, List[Dict[str, Any]]]] = {
             'Q1': {'P31': [_claim(BUSINESS)], 'P154': [_claim('Example logo.svg')]},
             'Q2': {'P31': [_claim(BUSINESS)], 'P154': [_claim('Ripple logo.svg')]},
@@ -53,6 +57,19 @@ class _Wiki:
             'Q20': {'P31': [_claim(SOFTWARE)], 'P178': [_claim({'id': 'Q1'})], 'P154': [_claim('Exa Model logo.svg')]},
             # A title that names something else entirely: a spaceflight with a mission patch, no maker.
             'Q30': {'P31': [_claim({'id': 'Q752783'})], 'P154': [_claim('Exa Four patch.png')]},
+            # The week of 2026-12-07: a title that is a disambiguation page, a town with a flag, the coin itself.
+            'Q40': {'P31': [_claim({'id': 'Q4167410'})]},
+            'Q41': {'P31': [_claim({'id': 'Q24764'})], 'P41': [_claim('Flag of Solana, Cagayan.svg')]},
+            'Q42': {'P31': [_claim({'id': 'Q13479982'})], 'P154': [_claim('Solana logo.svg')]},
+            # A software of the company's name, with a logo; the title itself is a plant genus.
+            'Q60': {'P31': [_claim({'id': 'Q16521'})]},
+            'Q61': {'P31': [_claim({'id': 'Q830340'})], 'P154': [_claim('Maple software logo.svg')]},
+            # The title's agency has no logo; a namesake abroad has one.
+            'Q50': {'P31': [_claim({'id': 'Q47913'})], 'P41': [_claim('Agency seal.svg')]},
+            'Q51': {'P31': [_claim({'id': 'Q327333'})], 'P154': [_claim('Other agency logo.svg')]},
+            # A class known only through its parent: a kind of exchange that is a business.
+            'Q70': {'P31': [_claim({'id': 'Q999'})], 'P154': [_claim('Exa Exchange logo.svg')]},
+            'Q999': {'P279': [_claim({'id': 'Q4830453'})]},
             'Q21': {'P31': [_claim({'id': 'Q1183543'})], 'P18': [_claim('Exa Device photo.jpg')]},   # a photo only
         }
         self.throttle: List[int] = []           # status codes to answer before the next Commons answer
@@ -157,6 +174,19 @@ def test_a_product_needs_a_maker_in_wikidata_so_a_namesake_never_lends_its_logo(
                                           [_s('product', 'Exa Model')]])
     assert [image.commons for image in namesake.images] == ['Example logo.svg']        # the company alone
     assert product.images[0].commons == 'Exa Model logo.svg'                            # a developer: shown
+
+
+def test_each_kind_has_its_category_and_the_title_wins_over_a_namesake(tmp_path):
+    """The images of the week of 2026-12-07 that were wrong: a town's flag for a coin, a software's logo for a
+    lending firm, a foreign agency's logo for a domestic one."""
+    coin, software, agency, exchange = _resolver(tmp_path, _Wiki()).resolve([
+        [_s('symbol', 'Solana')],               # title: a disambiguation page → search → the town fails, the coin fits
+        [_s('company', 'Maple')],               # title: a plant genus → search → a software is no organization
+        [_s('company', 'Watch Agency')],        # the title's agency fits but has no logo: no namesake's logo instead
+        [_s('company', 'Exa Exchange')]])       # its class is a business one level up
+    assert coin.images[0].commons == 'Solana logo.svg'
+    assert software is None and agency is None
+    assert exchange.images[0].commons == 'Exa Exchange logo.svg'
 
 
 def test_a_person_counts_only_when_the_headline_names_them():
