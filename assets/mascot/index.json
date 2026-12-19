@@ -741,7 +741,8 @@
    "tone": null,
    "reads_on": [
     "dark"
-   ]
+   ],
+   "derived_from": "brand.wordmark"
   }
  ],
  "vocabulary": {

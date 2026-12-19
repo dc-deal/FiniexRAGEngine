@@ -105,9 +105,19 @@ sheets, outside the repository; the character is `PERSONA.md`.
 
 ## Where it comes from
 
-Three generated sheets (a grid of 15 poses, the briefing hero, a brand sheet), cut by program. The sheets, the
-cutting scripts and the check images are kept outside the repository; `source` and `box` in `index.json` say which
-sheet and which region each picture was cut from, so a cut can be redone.
+Three generated sheets (a grid of 15 poses, the briefing hero, a brand sheet) in `sources/`, cut by program —
+`scripts/mascot/cut_sheets.py`, which needs numpy and scipy (`scripts/mascot/requirements.txt`). `source` and `box`
+in `index.json` name the sheet and the region each picture was cut from, so the whole set is cut again with one
+command whenever the method improves; `derived_from` marks a picture made from another one (the wordmark for a
+dark ground):
+
+```
+python -m scripts.mascot.cut_sheets cut --set assets/mascot --check <file.png>      # every picture, again
+python -m scripts.mascot.cut_sheets find <sheet.png> --preview <file.png>           # a new sheet's figures
+```
+
+A new round is drawn from `GENERATION_BRIEF.md`; `find` numbers the figures of each new sheet and prints their
+boxes, which become the new entries of `index.json` with their category, emotion and moment.
 
 Cutting:
 1. The figures are separated as connected regions; small marks (sparkles, a question mark) join the nearest
@@ -117,4 +127,4 @@ Cutting:
    lowest row is closed with a straight edge first: the sticker's cut.
 3. The white ground (every channel ≥ 215) becomes transparent from the border inwards, and only through openings
    wider than 6 px, so a gap in an outline does not let it into the figure.
-4. Checked on dark, on magenta (any hole shows at once) and on white.
+4. Checked on dark, on magenta (any hole shows at once) and on white: `cut --check`.

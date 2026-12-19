@@ -1,0 +1,4 @@
+# The mascot's cutting tool (`python -m scripts.mascot.cut_sheets`) — a development tool, not the engine's: region
+# labelling, morphology and hole filling are what scipy.ndimage is for; Pillow comes with the engine's requirements.
+numpy>=2.0
+scipy>=1.13
