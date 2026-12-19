@@ -160,7 +160,10 @@ morning. Each newsletter story is matched to the feeds the engine ingests and to
 says what happened and also whether the engine had the story first and whether a stream flagged it. The alarms
 no newsletter carried get a section of their own. Optionally each story gets one bold key phrase and a small image
 by fixed rules — a portrait, a product's or the company's logo, or a symbol from Wikimedia Commons, two of them as
-a split tile, never a decorative picture — in light and dark. It works with the two public pipelines, costs about a cent per
+a split tile, never a decorative picture — in light and dark. It can be written by the park's mascot, Pip (its
+pictures and character card in `assets/mascot/`, open at `/v1/mascot` for every surface): a short lead, its picture
+for the day's mood, now and then a dry closing line. An issue leaves out what a recent one already showed, and public holidays
+are days off. It works with the two public pipelines, costs about a cent per
 issue, and is set up in eight steps: **[the briefing quickstart](docs/guides/briefing_quickstart.md)**.
 
 ---

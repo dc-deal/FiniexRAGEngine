@@ -6,13 +6,16 @@ index, plus the week-ahead lines. `complete_text` pairs the answer with the sele
 left out is shown with its own headline and facts, and an issue whose call failed entirely is shown that way
 throughout — an issue always goes out. With `markup` on, the answer also carries per written story a bold key
 phrase and the subjects its image may show (`MarkedBriefingAnswer`); the schema asks for them only then, so an
-instruction never meets fields it does not explain. The call goes through the provider seam like the mail extract (`core/mail/mail_extractor.py`):
+instruction never meets fields it does not explain. Written as a persona (`persona` on), the instruction also
+reads the persona's character card, and the answer names one emotion for the issue (`mood`, from the mascot's closed
+list) and may add closing lines (`outro`). The call goes through the provider seam like the mail extract (`core/mail/mail_extractor.py`):
 budget guard, retry loop, one `cost_log` row per attempt under its own section, and a versioned instruction whose
 body hash is resolved at assembly, so a missing template fails before the first issue rather than at 06:00.
 """
 import json
 import re
-from typing import Any, Dict, List, Optional, Sequence, Tuple, TypeVar
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Type, TypeVar
 
 from pydantic import ValidationError
 
@@ -30,6 +33,8 @@ from finiexragengine.types.digest_types import (
     IndexedLine,
     MarkedBriefingAnswer,
     MarkedItem,
+    PersonaBriefingAnswer,
+    PersonaMarkedBriefingAnswer,
     WrittenBriefing,
     WrittenItem,
 )
@@ -166,6 +171,11 @@ def complete_text(selection: BriefingSelection, answer: Optional[BriefingAnswer]
                 fallbacks += 1
                 result.append(WrittenItem(title=episode.trigger_title or episode.symbol,
                                           text=first_sentence(episode.trigger_summary)))
+            elif not episode.trigger_summary.strip():
+                # An alarm whose article had no summary gave the model nothing but a headline: whatever text it
+                # wrote is filler ('… carries the report.', 2026-12-14). The title and its image subjects stay.
+                written_item = _written(entry)
+                result.append(written_item.model_copy(update={'text': '', 'bold': ''}))
             else:
                 result.append(_written(entry))
         return result
@@ -180,8 +190,16 @@ def complete_text(selection: BriefingSelection, answer: Optional[BriefingAnswer]
     text = BriefingText(intro=answer.intro, top=items(selection.top, answer.top),
                         more=lines(selection.more, answer.more), tech=items(selection.tech, answer.tech),
                         tech_more=lines(selection.tech_more, answer.tech_more), feeds=feeds(answer.feeds),
-                        week_ahead=answer.week_ahead, today=answer.today, outcomes=answer.outcomes)
+                        week_ahead=answer.week_ahead, today=answer.today, outcomes=answer.outcomes,
+                        mood=getattr(answer, 'mood', ''), outro=getattr(answer, 'outro', ''))
     return text, fallbacks
+
+
+def answer_shape(config: BriefingConfig) -> Type[BriefingAnswer]:
+    """The answer model for the briefing's switches — only the fields its instruction explains."""
+    if config.persona.enabled:
+        return PersonaMarkedBriefingAnswer if config.markup else PersonaBriefingAnswer
+    return MarkedBriefingAnswer if config.markup else BriefingAnswer
 
 
 class BriefingWriter:
@@ -195,6 +213,8 @@ class BriefingWriter:
         self._price = price
         # Resolved once: a missing template fails at assembly, not on the morning of an issue.
         self._prompt_hash = prompts.metadata(config.prompt_name, str(config.prompt_version)).content_hash
+        # The persona's character card, read once; a missing card fails at assembly too.
+        self._card = Path(config.persona.card).read_text(encoding='utf-8') if config.persona.enabled else ''
 
     @property
     def prompt_hash(self) -> str:
@@ -204,9 +224,10 @@ class BriefingWriter:
         config = self._config
         prompt = self._prompts.render(
             config.prompt_name, str(config.prompt_version), title=config.title, max_words=config.max_words,
-            issue_date=issue_date, data=json.dumps(writer_input(selection), ensure_ascii=False))
-        # The marked schema only for an instruction that explains it (`markup`, checked against the version).
-        shape = MarkedBriefingAnswer if config.markup else BriefingAnswer
+            issue_date=issue_date, data=json.dumps(writer_input(selection), ensure_ascii=False),
+            persona=self._card, persona_name=config.persona.name)
+        # The marked and persona schemas only for an instruction that explains them (checked against the version).
+        shape = answer_shape(config)
         completion = self._provider.complete_structured(prompt, shape.model_json_schema())
         usage = completion.usage
         usd = (round(usage.prompt_tokens / 1000 * self._price.input_per_1k

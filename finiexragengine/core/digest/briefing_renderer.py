@@ -14,6 +14,11 @@ never in a title or the plain text — and, in `image_sections`, its tile: one s
 (`image_cache.py`), floating right of the title, the text flowing around it (`align="right"` for Outlook's Word engine, `float:right` for every
 other client). The tiles travel inside the mail as inline parts (`BriefingIssue.images`, referred to by `cid:`), so
 no client blocks them as remote content, and a footer line credits each file.
+
+Written as a persona, the issue shows the mascot's picture for its emotion beside the intro and, when the persona
+added closing lines, its sign-off picture beside them with its name below — in a two-cell table, the layout every
+client keeps side by side (Outlook's Word engine ignores most floats). The pictures are transparent PNGs drawn for
+light and dark grounds alike.
 """
 import html
 import re
@@ -30,6 +35,8 @@ from finiexragengine.types.digest_types import (
     BriefingSelection,
     BriefingText,
     InlineImage,
+    MascotPicture,
+    MascotShown,
     StoryImage,
     StoryTile,
     WrittenItem,
@@ -79,7 +86,7 @@ def issue_date(config: BriefingConfig, moment: datetime) -> str:
 def prose_words(text: BriefingText) -> int:
     """The words the model wrote — what the instruction's budget is about. Source lines, tags and links come on
     top and are not the model's to shorten."""
-    parts: List[str] = [text.intro, *text.more, *text.tech_more, *text.week_ahead, *text.today]
+    parts: List[str] = [text.intro, text.outro, *text.more, *text.tech_more, *text.week_ahead, *text.today]
     parts += [f'{item.title} {item.text}' for item in [*text.top, *text.tech, *text.feeds]]
     parts += [f'{outcome.date} {outcome.item} {outcome.result}' for outcome in text.outcomes]
     return sum(len(_WORD.findall(part)) for part in parts)
@@ -112,8 +119,10 @@ def _number(value: float, config: BriefingConfig) -> str:
 
 
 def render_issue(selection: BriefingSelection, text: BriefingText, config: BriefingConfig,
-                 moment: datetime, images: Optional[Dict[Tuple[str, int], StoryTile]] = None) -> BriefingIssue:
-    """The issue as HTML and plain text. `images` maps (section, index) to the tile a story shows."""
+                 moment: datetime, images: Optional[Dict[Tuple[str, int], StoryTile]] = None,
+                 mascot: Optional[MascotShown] = None) -> BriefingIssue:
+    """The issue as HTML and plain text. `images` maps (section, index) to the tile a story shows; `mascot` holds
+    the persona's pictures and name."""
     labels = config.labels
     images = images or {}
     shown: Dict[str, StoryTile] = {}            # the tiles used, by file name — each travels once
@@ -173,6 +182,17 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
             f'{body_of(w.text, bold=w.bold)}<p {css("meta", "margin:0 0 18px;font-size:12px")}>{m}</p>'
             for index, (w, m) in enumerate(zip(written, metas)))
 
+    def beside(picture: Optional[MascotPicture], content: str) -> str:
+        """A block with the mascot's picture to its left, or the block alone."""
+        if picture is None:
+            return content
+        return ('<table role="presentation" cellpadding="0" cellspacing="0" border="0" '
+                'style="border-collapse:collapse;margin:0 0 4px"><tr>'
+                f'<td valign="top" width="{picture.width}" style="width:{picture.width}px;padding:2px 14px 0 0">'
+                f'<img src="cid:{picture.image.cid}" width="{picture.width}" height="{picture.height}" '
+                f'alt="{escape(picture.alt, quote=True)}" style="display:block;border:0"></td>'
+                f'<td valign="top">{content}</td></tr></table>')
+
     def section(label: str, note: str = '') -> str:
         style = ('font-size:13px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;'
                  f'margin:22px 0 {"2px" if note else "10px"}')
@@ -213,6 +233,13 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
     if text.feeds:
         feeds = section(labels['feeds'], labels['feeds_note']) + stories(
             text.feeds, [alarm_meta(e) for e in selection.unconfirmed], 16, 'feeds')
+    outro = ''
+    if text.outro.strip():
+        signature = (f'<p {css("meta", "margin:4px 0 0;font-size:13px")}>— {escape(mascot.name)}</p>'
+                     if mascot is not None and mascot.name else '')
+        outro = (f'<div class="fx-divider" style="border-top:1px solid {c["divider"]};margin:22px 0 14px"></div>'
+                 + beside(mascot.outro if mascot is not None else None,
+                          body_of(text.outro, 'intro', 'margin:0 0 8px') + signature))
     footer = labels['footer'].format(threshold=_number(config.match_threshold, config))
     top = section(labels['top']) + stories(text.top, [meta(item) for item in selection.top], 17, 'top')
     # Every story is built by now, so `shown` holds every tile used. Each file once, with its licence; a portrait
@@ -233,13 +260,13 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
             f'line-height:1.5;color:{c["text"]};background:{c["background"]};padding:20px 22px">'
             f'<h1 {css("text", "font-size:22px;font-weight:600;margin:0 0 6px")}>{escape(subject)}</h1>'
             f'<div class="fx-rule" style="border-top:2px solid {c["accent"]};margin:0 0 14px"></div>'
-            + body_of(text.intro, 'intro', 'margin:0 0 10px')
+            + beside(mascot.intro if mascot is not None else None, body_of(text.intro, 'intro', 'margin:0 0 10px'))
             + top
             + more
             + lines(labels['week_ahead'], text.week_ahead)
             + lines(labels['today'], text.today)
             + lines(labels['outcomes'], outcome_lines)
-            + tech + feeds
+            + tech + feeds + outro
             + f'<p {css("faint", "margin:22px 0 0;font-size:11px")}>{escape(labels["legend"])}<br>'
               f'{escape(footer)}</p>{credit_line}</div>')
     # A whole document: the colour-scheme declaration and the dark rule need a head. `auto` declares both
@@ -284,8 +311,15 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
         for w, e in zip(text.feeds, selection.unconfirmed):
             plain += plain_story(w, f'  {labels["recognised"]} {episode_line(e, config)}'
                                     + (f' · {e.trigger_url}' if e.trigger_url.startswith('http') else ''))
+    if text.outro.strip():
+        plain += [''] + paragraphs(text.outro) + ([f'— {mascot.name}'] if mascot is not None and mascot.name else [])
     plain += ['', labels['legend'], footer] + ([labels['image_credits'].format(credits=credits)] if credits else [])
     inline = [InlineImage(cid=f'{shows.path.stem}@briefing', data=shows.path.read_bytes()) for shows in shown.values()]
+    if mascot is not None:
+        # Each picture once, though the intro and the outro may show the same one.
+        pictures = {picture.image.cid: picture.image for picture in (mascot.intro, mascot.outro)
+                    if picture is not None}
+        inline += list(pictures.values())
     marked = len(text.top) + len(text.tech) + len(text.feeds) if config.markup else 0
     return BriefingIssue(subject=subject, html=body, text='\n'.join(plain), words=prose_words(text), images=inline,
                          bold=bolded, marked=marked)

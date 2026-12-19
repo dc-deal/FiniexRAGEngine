@@ -10,6 +10,7 @@ from finiexragengine.core.digest.briefing_selector import (
     engine_tag,
     episode_line,
     free_link,
+    is_day_off,
     mark_confirmed,
     previous_slot,
     select_more,
@@ -64,6 +65,21 @@ def test_the_window_starts_at_the_previous_slot_and_monday_covers_the_weekend():
     assert previous_slot(config, tuesday_issue) == datetime(2026, 11, 30, 5, 0, tzinfo=UTC)
     afternoon_preview = datetime(2026, 12, 1, 13, 0, tzinfo=UTC)          # today's issue went out at 06:00
     assert previous_slot(config, afternoon_preview) == datetime(2026, 12, 1, 5, 0, tzinfo=UTC)
+
+
+def test_a_day_off_has_no_slot_and_the_issue_after_it_reaches_back_over_it():
+    """Christmas Day and New Year's Day off (`skip_dates`): the issue that follows covers the holiday too."""
+    config = _config(weekdays=['mon', 'tue', 'wed', 'thu', 'fri'], skip_dates=['2026-12-25', '2027-01-01'])
+    after_christmas = datetime(2026, 12, 28, 5, 0, 20, tzinfo=UTC)          # Mon 06:00:20 CET
+    assert previous_slot(config, after_christmas) == datetime(2026, 12, 24, 5, 0, tzinfo=UTC)   # Thursday's slot
+    after_new_year = datetime(2027, 1, 4, 5, 0, 20, tzinfo=UTC)
+    assert previous_slot(config, after_new_year) == datetime(2026, 12, 31, 5, 0, tzinfo=UTC)
+    assert previous_slot(_config(weekdays=['mon', 'tue', 'wed', 'thu', 'fri']), after_christmas) == \
+        datetime(2026, 12, 25, 5, 0, tzinfo=UTC)                            # without the day off
+    # The day off is the briefing's local date: 00:30 in Berlin on the 25th is already off, 23:00 the day before not.
+    assert is_day_off(config, datetime(2026, 12, 24, 23, 30, tzinfo=UTC))
+    assert not is_day_off(config, datetime(2026, 12, 24, 22, 0, tzinfo=UTC))
+    assert not is_day_off(_config(), datetime(2026, 12, 25, 5, 0, tzinfo=UTC))
 
 
 def test_the_slot_keeps_its_local_hour_across_daylight_saving():
@@ -190,6 +206,29 @@ def test_a_story_shown_up_top_is_not_shown_again_among_the_tech_stories():
     assert [i.headline for i in sections.tech] == ['Model released', 'Model also reads third story']
     fewer = select_sections([paper, ai_same], _config(top_stories=1, more_stories=0, tech_stories=2), embeddings)
     assert fewer.tech == [] and len(fewer.top) == 1
+
+
+def test_a_story_a_recent_issue_showed_is_left_out_and_the_next_one_down_takes_its_place():
+    """17 and 18 December carried the same scandal story twice, from two days' newsletters. A story alike to one
+    shown in the last days (`shown_before`) is not ranked; a story that reads differently stays in."""
+    config = _config(top_stories=1, more_stories=1, tech_stories=1)
+    again = _match('Scandal: shares halve', 'daily@paper.test', [_neighbour(f'a{k}') for k in range(4)])
+    fresh = _match('Bank holds rates', 'wire@wire.test', [_neighbour('b0'), _neighbour('b1')])
+    third = _match('Port strike', 'wire@wire.test', [_neighbour('c0')])
+    ai_again = _match('Scandal: the chip maker', 'ai@ai.test', [_neighbour('d0')])
+    ai_fresh = _match('Model released', 'ai@ai.test', [])
+    embeddings = {'Scandal: shares halve': [1.0, 0.0, 0.0], 'Scandal: the chip maker': [0.95, 0.05, 0.0],
+                  'Bank holds rates': [0.0, 1.0, 0.0], 'Port strike': [0.0, 0.0, 1.0],
+                  'Model released': [0.5, -0.5, 0.5]}
+    shown_before = [[0.98, 0.02, 0.0]]                                              # yesterday's scandal story
+    sections = select_sections([again, fresh, third, ai_again, ai_fresh], config, embeddings, shown_before)
+    assert [i.headline for i in sections.top] == ['Bank holds rates']
+    assert [i.headline for i in sections.more] == ['Port strike']
+    assert [i.headline for i in sections.tech] == ['Model released']
+    assert sections.repeats == 1                                                    # one group, two tellings
+    unchanged = select_sections([again, fresh, third, ai_again, ai_fresh], config, embeddings)
+    assert [i.headline for i in unchanged.top] == ['Scandal: shares halve'] and unchanged.repeats == 0
+    assert sections.top[0].article_id == 'Bank holds rates'                         # kept for the next issue's memory
 
 
 def test_a_story_lends_the_summaries_of_its_closest_feed_articles_as_context():

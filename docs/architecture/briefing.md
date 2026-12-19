@@ -7,13 +7,15 @@ For each top story it says whether the engine flagged it, and it lists the engin
 carried.
 
 ```
-the window: previous scheduled slot → now (the briefing's own time zone)
+the window: previous scheduled slot → now (the briefing's own time zone; a day off has no slot)
   ├─ newsletter stories of the window ── story matcher ──► matched feed articles · the engine's first reaction
-  │     └─ by rule: the tellings of one story merged · ranked (coverage + sender priority) · top stories, the
-  │        next ones as one-line stories · tech stories the same way, the next ones in small print
+  │     └─ by rule: the tellings of one story merged · what the last issues showed left out · ranked (coverage +
+  │        sender priority) · top stories, the next ones as one-line stories · tech stories the same way, the
+  │        next ones in small print
   ├─ breaking episodes that opened in the window ── confirmed when a matched article was cited inside one
   ├─ the newest week-ahead issue (≤ 7 days) ── its dated items · the window's stories that followed each
-  └─ one structured call writes the prose ──► renderer (HTML + text) ──► SMTP ──► the recipients
+  └─ one structured call writes the prose (optionally as a persona) ──► renderer (HTML + text) ──► SMTP ──►
+     the recipients
 ```
 
 Setting one up from nothing, with files to copy: [`guides/briefing_quickstart.md`](../guides/briefing_quickstart.md).
@@ -31,6 +33,14 @@ What an issue holds is chosen without a model (`core/digest/briefing_selector.py
   - it is dated from the first newsletter that had it;
   - its reaction is the engine's first reaction to any telling;
   - it is on the engine's beat when any telling is.
+- **Not twice in a row.** A story an issue of the last `repeat_days` days (default 3) already showed is left out
+  before ranking, so the next story down takes its place. The test is the grouping's own: one telling alike to a
+  shown story at the match threshold is enough. A newsletter that retells yesterday's story the next morning is
+  the case it is for (one story stood in two issues running, told by two days' newsletters); a development of a
+  story reads differently and stays in. What an issue showed is read from the selections the runs keep (below),
+  by article id and, for a selection kept before it carried the ids, by headline, and matched to the stored
+  stories' embeddings. Only scheduled issues count: a test send at another hour is not an issue the reader had.
+  The census counts the groups left out (`2 shown recently, left out`).
 - **Top stories** are ranked by how many feed articles carried the story (at or above the match threshold),
   plus the priority of the newsletter that sent it, with the earlier mail first on a tie. The coverage counts
   the matcher's `match_top_k` nearest articles, so it saturates there and a sender's priority weighs as much as
@@ -66,7 +76,9 @@ What an issue holds is chosen without a model (`core/digest/briefing_selector.py
   the article that set it off (its title and summary, read from the corpus by the id the envelope cites), with
   the alarm's numbers beside it: time, stream, symbol and signal, sentiment, urgency, evidence count, and the
   link. It replaced a check section of counts and a bare list, which a reader found of little use; the counts
-  stay in the census line. A day without an unconfirmed alarm has no such section.
+  stay in the census line. A day without an unconfirmed alarm has no such section. An alarm whose article had no
+  summary gave the model nothing but a headline, and whatever it wrote was filler ("… carries the report."); such
+  an entry keeps its title, its image and its numbers, and its text is dropped.
 
 The writing call (`core/digest/briefing_writer.py`) receives the chosen stories as data — the extract's facts,
 and for top and tech stories the summaries of their two closest matched feed articles as `context` — but no
@@ -152,7 +164,9 @@ and kept under a name drawn from both.
 
 In the issue the tile floats right of the story's title and the text flows around it (`align="right"` for Outlook's
 Word engine, `float:right` for every other client). The tiles travel inside the mail as inline parts
-(`multipart/related`, referred to by `cid:`), so no client blocks them as remote content. A footer line credits
+(`multipart/related`, referred to by `cid:`, `Content-Disposition: inline` without a file name), so no client
+blocks them as remote content. A part that carries a file name is listed as an attachment by Thunderbird, beside
+the issue that already shows it. A footer line credits
 each file with its licence, and a portrait with its author too (label `image_credits`). The kept preview carries
 the tiles as `data:` URIs, so it opens on its own. The selection JSON beside it records each story's subject, item
 and file. Wikimedia asks automated clients to name a contact: `image_contact`, the machine's, goes into the
@@ -166,6 +180,37 @@ The call goes through the provider seam like every paid call:
 - a versioned instruction (`prompts/briefing/briefing_vN.md`, or a deployment's own family in the private
   layer) whose hash is resolved at assembly.
 
+## Written as a persona
+
+With `persona` on (and an instruction that explains it: the public family from v10), a character writes the
+issue — the park's mascot, whose pictures and character card live in `assets/mascot/` (the format in its
+`INDEX.md`, the character in `PERSONA.md`). The card goes into the instruction; the voice changes, the rules do
+not: the same facts only, the same figures, no advice.
+
+- **The intro** becomes a short lead: one sentence on the situation, the day's three most important stories as a
+  list, one line each, and, only when a story invites it, a sentence on where it may lead (70 to 110 words, the
+  parts set apart by blank lines — readability first).
+- **`mood`**: the answer names one emotion for the issue from the mascot's closed list (`MascotEmotion`: joy,
+  playful, confident, grateful, amused, calm, pensive, determined, unsure, serious). It follows the news; on a day
+  of bad news for people, never amused or playful.
+- **`outro`**: one to three sentences of dry humour that close the issue, drawn from one of its stories — only
+  when a story invites it, never about a disaster, a death or people losing their jobs, and an empty string on a
+  day with nothing to smile about. It counts as prose toward the word budget.
+
+**The picture is chosen by code, never by the model** (`core/digest/mascot.py`). The model names an emotion; the
+mascot's index files each picture under one emotion and the moment it suits. Beside the intro stands the picture
+of the issue's emotion whose moment fits a morning issue best (`morning`, then `greeting`, then `default`); an
+emotion with no picture of its own yet falls back by its tone (positive, neutral, concerned) to the set's
+happy, content or thinking picture. Beside the outro stands the `sign-off` picture, with the persona's name under
+the lines. A test asserts the closed list, the index's vocabulary and the pictures never drift apart. The pictures
+travel inline like the tiles, at twice their shown width (`picture_px`, default 56). A call that failed names no
+emotion, so the issue that still goes out shows no mascot.
+
+A deployment's own instruction family can carry a sample of the outro it wants, in the private layer; the
+sample is other people's text. The same index serves the rest of the park: `GET /v1/mascot` (open) returns it with
+a `sha256` per picture, `GET /v1/mascot/file?name=…` a listed file, so a viewer or a sibling project shows the
+same character without a copy of its own.
+
 ## The week ahead
 
 A sender in section `week_ahead` publishes dated items for the coming days. The briefing reads the newest such
@@ -174,7 +219,10 @@ issue of the last seven days, and its sections name that issue ("from <newslette
 - **its preview** is written only in the first issue after it arrived;
 - **an item dated on the issue's day** reappears under *Today*;
 - **an item that a story of the window followed** reappears under *What came of it*. A story follows an item
-  when its similarity to the item is at or above the match threshold. Each line carries the item's date, the
+  when its similarity to the item is at or above `follow_up_threshold` (default 0.5). That is lower than the
+  match threshold on purpose: a preview and the report of what happened share a subject, not a wording. Measured
+  on one week's pair, a rate-decision preview and the story of the decision were 0.585 alike and the next story
+  0.257; at the match threshold of 0.6 no item found a follow-up for a whole week. Each line carries the item's date, the
   item, what came of it, and the follow-up's newsletter and day: `Tue 1/12 · Border crossings close → closed
   for six months (Wire, Wed 2/12)`. The model writes the result from the follow-ups only, and copies their
   source label.
@@ -196,6 +244,10 @@ issue of the last seven days, and its sections name that issue ("from <newslette
    follow-ups. A question about an issue later is answered from there;
 5. send.
 
+- **Days off.** `skip_dates` lists dates without an issue, in the briefing's own zone (a public holiday). On such
+  a date the scheduled run sends nothing and spends nothing; a preview and a send with `--force` still work. The
+  day has no slot, so the next issue's window reaches back over it to the last day that had one: the issue after
+  Christmas covers the holiday too.
 - **Once a day.** The issue date of the last send is recorded beside the issues. A restart inside the slot, or
   a second run the same day, does not send again. A send with `--force` does.
 - **An issue always goes out.** The answer is paired with the selection by the index each story carries, never
@@ -215,16 +267,23 @@ Every run logs one census line, whether or not anything went out, after a stage 
 writing and sending:
 
 ```
-[BRIEFING] daily 2026-12-01 · 38 stories · 5 top (4 on beat, 2 flagged) · 5 more · 2 tech · week ahead 9 ·
-6 episodes, 3 unconfirmed · 412 words · $0.0121 · match 41.2s · episodes 3.0s · week_ahead 0.4s · write 21.5s ·
-sent 1
+[BRIEFING] daily 2026-12-01 · 38 stories · 5 top (4 on beat, 2 flagged) · 5 more · 2 tech · week ahead 9
+(2 followed up) · 6 episodes, 3 unconfirmed · 1 shown recently, left out · 412 words · $0.0121 · mood calm
+(emotes.coffee), outro 24 words · match 41.2s · episodes 3.0s · week_ahead 0.4s · write 21.5s · sent 1
 ```
+
+A day off reads `daily 2026-12-25 · skipped: a day off (skip_dates) — the next issue covers it`.
+
+**The kept issues, read remotely.** `GET /v1/briefings/{briefing_id}/issues?from=&to=` lists a briefing's kept
+files, newest first, and `GET /v1/briefings/{briefing_id}/issues/{name}` serves one, the page or its selection.
+Both sit behind the grant `briefings:<briefing_id>`, because an issue carries newsletter content. Only files of
+the issue pattern are listed, and only a listed file is served.
 
 ## Schedule and process
 
 Each enabled briefing is a cron job in the engine's one scheduler (`core/alerts/weekly_scheduler.py`). It runs
 on its own weekdays, hour and minute, in its own time zone, so an issue at 06:00 stays at 06:00 across daylight
-saving. The job does not depend on Telegram.
+saving. A date in `skip_dates` has no issue (above). The job does not depend on Telegram.
 
 It runs only in the process that runs the workers. That process holds the journal's run lock, so a second,
 API-only process on the same journal never sends the same issue again. A briefing that does not assemble is
@@ -259,8 +318,9 @@ One file per briefing, `briefings/<id>.json`, through the three layers (`docs/de
 
 Every fixed word the issue prints is a label, so an issue reads in the deployment's language. A label that
 is not named keeps its English default. `match_threshold` is declared. It is best calibrated by a judged
-sample on the deployment's own corpus, as `story_matching.md` describes. The week-ahead follow-up uses the
-same value, and for mail-to-mail similarity that value is uncalibrated.
+sample on the deployment's own corpus, as `story_matching.md` describes. The week-ahead follow-up has its own
+`follow_up_threshold` (above); the memory across issues uses the match threshold and `repeat_days`. `skip_dates`
+and `persona` (`enabled`, `name`, `card`, `assets`, `picture_px`) are the deployment's.
 
 Delivery uses `outbound_mail` in `app_config.json` (`core/digest/mail_sender.py`): STARTTLS on the submission
 port, credentials from the machine's overlay, or `from_mailbox` to sign in with one mail source's account.
@@ -280,5 +340,6 @@ issue's file and the spend.
 
 - It changes no pipeline's evidence. It reads articles, mails and envelopes, never prices, and no pipeline
   configuration, so no fingerprint moves.
-- It sends no images. Articles carry no image field.
-- The follow-up threshold for week-ahead items is not separately calibrated.
+- It shows no article photos. An image is a logo, a flag or a portrait chosen by rule (Bold and images), or the
+  mascot.
+- The follow-up threshold rests on one measured pair, not on a judged sample.

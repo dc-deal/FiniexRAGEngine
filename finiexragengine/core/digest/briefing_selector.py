@@ -4,7 +4,9 @@ Pure functions over the story matcher's output, the episodes of the window and t
 every choice is testable without a database:
 
 - **the window**: from the previous scheduled slot to now, in the briefing's own time zone — Monday's issue covers
-  the weekend when Sunday has no slot;
+  the weekend when Sunday has no slot, and an issue after a day off (`skip_dates`) covers that day too;
+- **the memory**: a story alike to one an issue of the last `repeat_days` days showed is left out — the same story
+  told again by a later newsletter is not news twice;
 - **the top stories**: the stories most feeds carried, a sender's priority added. Two newsletter stories are one
   story when they share a matched feed article or are themselves alike at the match threshold — its tellings are
   merged, not dropped: the feeds of all of them, the engine's first reaction to any of them, and on the engine's
@@ -37,15 +39,23 @@ _CONTEXT_ARTICLES = 2
 
 
 def previous_slot(config: BriefingConfig, now: datetime) -> datetime:
-    """The scheduled slot before `now` (a minute's grace, so a run at its own slot finds the one before it)."""
+    """The scheduled slot before `now` (a minute's grace, so a run at its own slot finds the one before it). A day
+    off (`skip_dates`) has no slot: the issue after it reaches back to the last day that had one."""
     zone = ZoneInfo(config.timezone)
     local = now.astimezone(zone)
-    for days_back in range(0, 8):
+    skipped = set(config.skip_dates)
+    for days_back in range(0, 8 + len(skipped)):
         day = (local - timedelta(days=days_back)).date()
         slot = datetime(day.year, day.month, day.day, config.hour, config.minute, tzinfo=zone)
-        if _WEEKDAYS[slot.weekday()] in config.weekdays and slot < local - timedelta(minutes=1):
+        if (_WEEKDAYS[slot.weekday()] in config.weekdays and day not in skipped
+                and slot < local - timedelta(minutes=1)):
             return slot
     return local - timedelta(days=1)
+
+
+def is_day_off(config: BriefingConfig, now: datetime) -> bool:
+    """Whether `now` falls on one of the briefing's days off, in its own zone."""
+    return now.astimezone(ZoneInfo(config.timezone)).date() in set(config.skip_dates)
 
 
 def site(url: str) -> str:
@@ -102,7 +112,8 @@ def item(match: StoryMatch, sender: BriefingSenderConfig, config: BriefingConfig
     state = ('episode' if catch.episode_id else 'cited') if catch is not None else ('missed' if on_beat else 'off')
     return BriefingItem(headline=match.headline, facts=match.facts, source_name=sender.name,
                         tag=engine_tag(match, on_beat, config), link=link, link_site=site(link) if link else '',
-                        state=state, sent_at=match.sent_at, context=story_context(match))
+                        state=state, sent_at=match.sent_at, context=story_context(match),
+                        article_id=match.article_id)
 
 
 def story_context(match: StoryMatch, count: int = _CONTEXT_ARTICLES) -> List[str]:
@@ -196,19 +207,39 @@ def _ranked(entries: List[Tuple[StoryMatch, BriefingSenderConfig, bool]]) -> Lis
     return ranked
 
 
+def repeated(groups: Sequence[Sequence[StoryMatch]], embeddings: Dict[str, Sequence[float]],
+             shown_before: Sequence[Sequence[float]], threshold: float) -> Set[int]:
+    """The groups a recent issue already showed: one telling alike to a shown story at the threshold is enough."""
+    before = [unit for unit in (_unit(vector) for vector in shown_before) if unit is not None]
+    if not before:
+        return set()
+    found: Set[int] = set()
+    for group_id, group in enumerate(groups):
+        for match in group:
+            mine = _unit(embeddings.get(match.article_id))
+            if mine is not None and any(sum(x * y for x, y in zip(mine, other)) >= threshold for other in before):
+                found.add(group_id)
+                break
+    return found
+
+
 def select_sections(matches: Sequence[StoryMatch], config: BriefingConfig,
-                    embeddings: Optional[Dict[str, Sequence[float]]] = None) -> BriefingSections:
+                    embeddings: Optional[Dict[str, Sequence[float]]] = None,
+                    shown_before: Sequence[Sequence[float]] = ()) -> BriefingSections:
     """Every story section of the issue, each story in exactly one.
 
     The top and tech newsletters' stories are grouped together (`group_tellings`), so one story told by a top and
     a tech newsletter is one group. The top section ranks the groups that hold a top telling; the groups it shows
     (top stories and the ones below them) are taken, and the tech section ranks what is left that holds a tech
-    telling. A section may come out shorter than its count — fewer stories is fewer, never padded.
+    telling. A section may come out shorter than its count — fewer stories is fewer, never padded. A group alike to a
+    story of `shown_before` (the embeddings of what recent issues showed) is left out before ranking, so the next
+    story down takes its place.
     """
     senders = _senders(config)
     candidates = [m for m in matches if m.headline and senders.get(m.sender.lower()) is not None
                   and senders[m.sender.lower()].section in ('top', 'tech')]
     groups = group_tellings(candidates, embeddings or {}, config.match_threshold)
+    seen = repeated(groups, embeddings or {}, shown_before, config.match_threshold)
 
     def entries(section: str, skip: Set[int]) -> List[Tuple[int, Tuple[StoryMatch, BriefingSenderConfig, bool]]]:
         found = []
@@ -222,10 +253,10 @@ def select_sections(matches: Sequence[StoryMatch], config: BriefingConfig,
         order = {id(entry): group_id for group_id, entry in found}
         return [(order[id(entry)], entry) for entry in _ranked([entry for _group_id, entry in found])]
 
-    top_ranked = ranked(entries('top', set()))
+    top_ranked = ranked(entries('top', seen))
     shown = top_ranked[:config.top_stories + config.more_stories]
-    tech_ranked = ranked(entries('tech', {group_id for group_id, _entry in shown}))
-    sections = BriefingSections()
+    tech_ranked = ranked(entries('tech', seen | {group_id for group_id, _entry in shown}))
+    sections = BriefingSections(repeats=len(seen))
     for story, sender, on_beat in (entry for _group_id, entry in shown[:config.top_stories]):
         sections.beat_top += on_beat
         sections.beat_caught += on_beat and story.app is not None

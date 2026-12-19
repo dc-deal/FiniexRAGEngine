@@ -278,6 +278,24 @@ class PgVectorStore(AbstractVectorStore):
         return [EmbeddedArticle(article=Article(*row[:n]), embedding=_to_float_list(row[n]))
                 for row in rows]
 
+    def embeddings_of(self, source_ids: Sequence[str], since: datetime, until: datetime,
+                      article_ids: Sequence[str], titles: Sequence[str] = ()) -> List[List[float]]:
+        """The embeddings of chosen articles of the given sources published in `[since, until)` — named by id, or by
+        exact title for a caller that kept only the title. The briefing's memory across issues reads the few stories
+        recent issues showed this way, instead of every story of the days before."""
+        if not source_ids or not (article_ids or titles):
+            return []
+        try:
+            with self._connect() as conn, conn.cursor() as cur:
+                cur.execute(f'SELECT embedding FROM {_TABLE} '
+                            'WHERE source_id = ANY(%s) AND published_at >= %s AND published_at < %s '
+                            'AND (article_id = ANY(%s) OR title = ANY(%s)) ORDER BY published_at, article_id',
+                            (list(source_ids), since, until, list(article_ids), list(titles)))
+                rows = cur.fetchall()
+        except psycopg.Error as exc:
+            raise VectorStoreError(f'embedding read failed: {exc}') from exc
+        return [_to_float_list(row[0]) for row in rows]
+
     def query(self, vector: List[float], top_k: int, since: datetime,
               min_importance: Optional[int] = None,
               until: Optional[datetime] = None,

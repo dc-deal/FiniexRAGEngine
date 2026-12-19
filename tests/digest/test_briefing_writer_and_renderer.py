@@ -14,13 +14,14 @@ from finiexragengine.core.digest.briefing_renderer import issue_date, prose_word
 from finiexragengine.core.digest.briefing_writer import (
     BriefingWriteError,
     BriefingWriter,
+    answer_shape,
     clip_sentences,
     complete_text,
 )
 from finiexragengine.core.llm.prompt_builder import PromptBuilder
 from finiexragengine.exceptions.ragengine_errors import LLMError
 from finiexragengine.types.config_types.app_config_types import ModelPrice
-from finiexragengine.types.config_types.briefing_types import BriefingConfig
+from finiexragengine.types.config_types.briefing_types import BriefingConfig, BriefingPersonaConfig
 from finiexragengine.types.digest_types import (
     BriefingEpisode,
     BriefingItem,
@@ -29,7 +30,12 @@ from finiexragengine.types.digest_types import (
     BriefingText,
     FollowUp,
     ImageSubject,
+    InlineImage,
     MarkedBriefingAnswer,
+    MascotPicture,
+    MascotShown,
+    PersonaBriefingAnswer,
+    PersonaMarkedBriefingAnswer,
     StoryImage,
     StoryTile,
     WeekAheadItem,
@@ -199,6 +205,22 @@ def test_a_day_without_an_unconfirmed_alarm_has_no_feeds_section():
     assert text.feeds == [] and 'From the feeds' not in issue.html
 
 
+def test_an_alarm_whose_article_had_no_summary_keeps_its_title_and_loses_the_filler_text():
+    """14 December: an alarm with nothing but a headline came back as '… carries the report.' The model had nothing
+    to tell; the title and its image subjects stay, the text goes."""
+    selection = _selection()
+    selection.unconfirmed = [selection.unconfirmed[0].__class__(**{**selection.unconfirmed[0].__dict__,
+                                                                   'trigger_summary': ''})]
+    answer = _marked_answer()
+    answer['feeds'] = [{'index': 0, 'title': 'Coin slides', 'text': 'A report carries the report.',
+                        'bold': 'carries the report', 'images': [{'kind': 'symbol', 'name': 'Coin'}]}]
+    text, fallbacks = complete_text(selection, MarkedBriefingAnswer(**answer), _marked_config())
+    assert (text.feeds[0].title, text.feeds[0].text, text.feeds[0].bold) == ('Coin slides', '', '')
+    assert text.feeds[0].images == [ImageSubject(kind='symbol', name='Coin')] and fallbacks == 0
+    issue = render_issue(selection, text, _marked_config(), _NOW)
+    assert 'carries the report' not in issue.html and 'Coin slides' in issue.html
+
+
 def test_the_theme_follows_the_client_by_default_and_can_be_fixed_dark_or_light():
     """`auto` declares both schemes and recolours under `prefers-color-scheme: dark`, and again under Outlook.com's
     forced-dark markers; `dark` writes the dark palette into the mail, which every client shows; `light` stays light."""
@@ -319,6 +341,92 @@ def test_markup_with_an_instruction_that_does_not_explain_it_is_refused():
         BriefingConfig(briefing_id='x', image_contact='https://example.org\r\nX-Injected: 1')
     # A deployment's own family keeps its own versions in step.
     assert BriefingConfig(briefing_id='x', markup=True, prompt_name='own_family', prompt_version=2).markup
+
+
+# ── the persona ──────────────────────────────────────────────────────────────
+
+def _persona_config(tmp_path: Path, **overrides: object) -> BriefingConfig:
+    card = tmp_path / 'CARD.md'
+    card.write_text('# Kit — character card\n\nA dry, exact machine that likes people.', encoding='utf-8')
+    values = dict(briefing_id='test', title='Test Briefing', timezone='Europe/Berlin', prompt_version=10,
+                  persona=BriefingPersonaConfig(enabled=True, name='Kit', card=str(card)))
+    values.update(overrides)
+    return BriefingConfig(**values)
+
+
+def _persona_answer() -> dict:
+    return {**_answer(), 'mood': 'calm', 'outro': 'And finally: the horse won.\n\nThe robot asked for a rematch.'}
+
+
+def test_the_answer_shape_follows_the_switches_so_an_instruction_meets_only_the_fields_it_explains(tmp_path):
+    assert answer_shape(_config()) is BriefingAnswer
+    assert answer_shape(_marked_config()) is MarkedBriefingAnswer
+    assert answer_shape(_persona_config(tmp_path)) is PersonaBriefingAnswer
+    assert answer_shape(_persona_config(tmp_path, markup=True)) is PersonaMarkedBriefingAnswer
+
+
+def test_written_as_a_persona_the_instruction_carries_the_card_and_the_answer_its_mood_and_outro(tmp_path):
+    provider = _Provider(_persona_answer())
+    written = BriefingWriter(provider, PromptBuilder(_PROMPTS), _persona_config(tmp_path), None).write(_selection(), 'd')
+    prompt, schema = provider.prompts[0], json.dumps(provider.schemas[0])
+    assert 'A dry, exact machine that likes people.' in prompt and 'described by this character card' in prompt
+    assert '70 to 110 words' in prompt and 'each line starting\n  "- "' in prompt
+    assert '"mood"' in schema and '"outro"' in schema and '"serious"' in schema
+    assert isinstance(written.answer, PersonaBriefingAnswer) and written.answer.mood == 'calm'
+    # v10 without a card reads as v9: no card, no mood, the short lead.
+    plain = _Provider(_answer())
+    config = _config()
+    config.prompt_version = 10
+    BriefingWriter(plain, PromptBuilder(_PROMPTS), config, None).write(_selection(), 'd')
+    assert 'character card' not in plain.prompts[0] and 'mood' not in plain.prompts[0]
+    assert 'a short lead of 2 to 4 sentences' in plain.prompts[0] and '"mood"' not in json.dumps(plain.schemas[0])
+    # An emotion outside the closed list does not match the schema.
+    wrong = _Provider({**_persona_answer(), 'mood': 'furious'})
+    with pytest.raises(BriefingWriteError, match='schema'):
+        BriefingWriter(wrong, PromptBuilder(_PROMPTS), _persona_config(tmp_path), None).write(_selection(), 'd')
+
+
+def test_a_persona_needs_an_instruction_that_explains_it():
+    with pytest.raises(ValueError, match='persona needs briefing v10'):
+        BriefingConfig(briefing_id='x', prompt_version=9, persona=BriefingPersonaConfig(enabled=True))
+    assert BriefingConfig(briefing_id='x', prompt_name='own_family', prompt_version=6,
+                          persona=BriefingPersonaConfig(enabled=True)).persona.enabled
+
+
+def _picture(asset_id: str, emotion: str) -> MascotPicture:
+    cid = 'mascot-' + asset_id.replace('.', '-') + '@briefing'
+    return MascotPicture(image=InlineImage(cid=cid, data=asset_id.encode()), width=56, height=48,
+                         alt=f'Kit, {emotion}', asset_id=asset_id)
+
+
+def test_the_mascot_stands_beside_the_intro_and_signs_the_outro_in_both_renderings(tmp_path):
+    config = _persona_config(tmp_path)
+    selection = _selection()
+    text = complete_text(selection, PersonaBriefingAnswer(**_persona_answer()), config)[0]
+    assert (text.mood, text.outro.split('\n')[0]) == ('calm', 'And finally: the horse won.')
+    coffee, wink = _picture('emotes.coffee', 'calm'), _picture('emotes.wink', 'playful')
+    issue = render_issue(selection, text, config, _NOW, mascot=MascotShown(intro=coffee, outro=wink, name='Kit'))
+    html = issue.html
+    intro_img = '<img src="cid:mascot-emotes-coffee@briefing" width="56" height="48" alt="Kit, calm"'
+    assert intro_img in html and html.index(intro_img) < html.index('A calm day.') < html.index('Rates held')
+    # The outro closes the stories — after the feeds, before the legend — and carries the name.
+    assert html.index('Coin slides') < html.index('And finally: the horse won.') < html.index('— Kit')
+    assert html.index('cid:mascot-emotes-wink@briefing') < html.index('And finally')
+    assert html.index('— Kit') < html.index('Engine: flagged = cited inside an engine alarm')      # the legend
+    assert 'The robot asked for a rematch.' in issue.text and issue.text.count('— Kit') == 1
+    assert [image.cid for image in issue.images] == ['mascot-emotes-coffee@briefing', 'mascot-emotes-wink@briefing']
+    # The outro is prose: it counts toward the limit.
+    assert issue.words == prose_words(text) and prose_words(text) - prose_words(
+        text.model_copy(update={'outro': ''})) == 11
+    # The same picture twice travels once; no outro, no sign-off and no name.
+    once = render_issue(selection, text, config, _NOW, mascot=MascotShown(intro=wink, outro=wink, name='Kit'))
+    assert [image.cid for image in once.images] == ['mascot-emotes-wink@briefing']
+    quiet = render_issue(selection, text.model_copy(update={'outro': ''}), config, _NOW,
+                         mascot=MascotShown(intro=coffee, name='Kit'))
+    assert '— Kit' not in quiet.html and '— Kit' not in quiet.text
+    # Without the mascot the outro still closes the issue, unsigned and without a picture.
+    bare = render_issue(selection, text, config, _NOW)
+    assert 'And finally: the horse won.' in bare.html and 'cid:' not in bare.html and '— Kit' not in bare.html
 
 
 def test_a_text_is_cut_at_a_sentence_end_never_mid_word():

@@ -236,3 +236,16 @@ def test_a_later_pass_by_the_other_path_never_erases_a_recorded_vocabulary(store
         trigger, keywords, feeds = cur.fetchone()
 
     assert (trigger, keywords, feeds) == ('cluster', ['hack'], 5)
+
+
+def test_the_embeddings_of_chosen_articles_by_id_or_title_inside_the_window_and_sources(store):
+    """The briefing's memory reads only the stories recent issues showed, named by id or by exact title."""
+    store.upsert([_article('shown', _BASE, source_id='inbox'), _article('by-title', _BASE, source_id='inbox'),
+                  _article('other', _BASE, source_id='inbox'), _article('feed', _BASE, source_id='feed'),
+                  _article('late', _BASE + timedelta(days=2), source_id='inbox')],
+                 [_vec(1.0), _vec(0.0, 1.0), _vec(0.5, 0.5), _vec(0.0, 0.0, 1.0), _vec(1.0)])
+    since, until = _BASE - timedelta(days=1), _BASE + timedelta(days=1)
+    found = store.embeddings_of(['inbox'], since, until, ['shown', 'feed', 'late'], ['title-by-title'])
+    assert found == [_vec(0.0, 1.0), _vec(1.0)]          # by time, then id; not the feed's, not a later one
+    assert store.embeddings_of(['inbox'], since, until, []) == []
+    assert store.embeddings_of([], since, until, ['shown']) == []

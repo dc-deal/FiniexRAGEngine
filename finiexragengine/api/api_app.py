@@ -32,6 +32,7 @@ from finiexragengine.api.endpoints.config_router import build_config_router
 from finiexragengine.api.endpoints.dashboard_router import build_dashboard_router
 from finiexragengine.api.endpoints.diagnose_router import build_diagnose_router
 from finiexragengine.api.endpoints.mail_router import build_mail_router
+from finiexragengine.api.endpoints.mascot_router import build_mascot_router
 from finiexragengine.api.endpoints.package_router import build_package_routers, public_package_names
 from finiexragengine.configuration.abstract_config_view import AbstractConfigView
 from finiexragengine.configuration.app_config_manager import AppConfigManager
@@ -667,8 +668,11 @@ def create_app(attach_runners: Optional[bool] = None,
                  if registry.is_private(pipeline.get_config().pipeline_id)]))
         package_public.append(open_packages)
         package_protected.append(gated_packages)
+    # The park's mascot (2026-12-19): its index and pictures, open — how the service presents itself, read from
+    # the repository's own `assets/mascot/`, so a new set is a deploy away.
+    mascot = build_mascot_router(Path(__file__).resolve().parents[2] / 'assets' / 'mascot')
     app.include_router(_build_public_router(
-        api_config, [router for router, is_public in exempt if is_public] + package_public))
+        api_config, [router for router, is_public in exempt if is_public] + package_public + [mascot]))
     # Diagnostic reports (ISSUE_104) — protected like everything else, and only where there is a
     # store to read: without a database the catalog has nothing to answer from, and a route that
     # can only 503 is worse than one that is honestly absent.

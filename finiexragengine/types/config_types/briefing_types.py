@@ -6,6 +6,7 @@ public directory holds a disabled template, the private layer holds a deployment
 newsletters, their priority, the labels, the prompt), and the machine's `user_configs/briefings/` adds what is
 only that machine's — the recipients and the switch.
 """
+from datetime import date
 from typing import Dict, List, Literal
 
 from pydantic import BaseModel, Field, model_validator
@@ -16,6 +17,8 @@ ImageSection = Literal['top', 'tech', 'feeds']
 # The first version of each public instruction family that explains the markup fields. A deployment's own family
 # is its own to keep in step.
 MARKUP_SINCE: Dict[str, int] = {'briefing': 6}
+# The first version of each public instruction family that writes as a persona (a mood and an outro).
+PERSONA_SINCE: Dict[str, int] = {'briefing': 10}
 
 DEFAULT_LABELS: Dict[str, str] = {
     'top': 'Top stories', 'more': 'Also worth a look', 'week_ahead': 'The week ahead', 'today': 'Today',
@@ -50,6 +53,18 @@ class BriefingSenderConfig(BaseModel):
     on_engine_beat: bool = False                # every story of it is the engine's business (the check section)
 
 
+class BriefingPersonaConfig(BaseModel):
+    """A mascot that writes the issue. Its character card goes into the instruction; the answer names one emotion
+    for the issue and may add a short outro; the renderer shows the mascot's picture for that emotion beside the
+    intro, and its sign-off picture and name beside the outro. The pictures and the card live in one directory with
+    an `index.json` (`assets/mascot/`, the format in its `INDEX.md`)."""
+    enabled: bool = False
+    name: str = ''                                  # signs the outro ('' = unsigned)
+    card: str = 'assets/mascot/PERSONA.md'          # the character card the instruction reads
+    assets: str = 'assets/mascot'                   # index.json and the pictures
+    picture_px: int = Field(default=56, ge=32, le=128)   # the shown width; the file is sent at twice that
+
+
 class BriefingConfig(BaseModel):
     briefing_id: str
     enabled: bool = False
@@ -60,6 +75,9 @@ class BriefingConfig(BaseModel):
     hour: int = Field(default=6, ge=0, le=23)
     minute: int = Field(default=0, ge=0, le=59)
     timezone: str = 'UTC'
+    # Days without an issue, in the briefing's own zone (a public holiday): nothing goes out on them, and the next
+    # issue's window reaches back to the last slot that had one — Monday after a Friday off covers Thursday on.
+    skip_dates: List[date] = Field(default_factory=list)
     mail_source: str = ''                       # the e-mail source whose stories are read (a mail.mailboxes key)
     senders: List[BriefingSenderConfig] = Field(default_factory=list)
     # Extract topics that are the engine's business — a story on them that no stream cited is "not recognised".
@@ -77,6 +95,15 @@ class BriefingConfig(BaseModel):
     tech_stories: int = Field(default=2, ge=0, le=10)
     tech_more_stories: int = Field(default=0, ge=0, le=10)     # the next tech ones, one short line each
     week_ahead_items: int = Field(default=8, ge=0, le=30)
+    # A week-ahead item's follow-up is a later story at or above this similarity — lower than `match_threshold` on
+    # purpose: a preview and its outcome share a subject, not the story ('rate decision due Wednesday' against
+    # 'central bank raises its key rate to 2.75 %' measured 0.585, the next unrelated story 0.257 — one pair,
+    # declared, not calibrated).
+    follow_up_threshold: float = Field(default=0.5, ge=0.0, le=1.0)
+    # A story shown in an issue of the last `repeat_days` days is not shown again: a story alike to one of them at
+    # `match_threshold` is left out of the ranking. A development of a story reads differently and stays in.
+    # 0 = no memory across issues.
+    repeat_days: int = Field(default=3, ge=0, le=14)
     check_episodes: int = Field(default=5, ge=0, le=20)
     model: str = 'gpt-6.1-terra'                 # gpt-5-mini until OpenAI shut it down on 2026-12-11
     prompt_name: str = 'briefing'
@@ -103,6 +130,7 @@ class BriefingConfig(BaseModel):
     # Every fixed word the issue prints, so a deployment writes its issue in its own language. A deployment
     # names only the labels it changes; the rest keep these defaults.
     labels: Dict[str, str] = Field(default_factory=lambda: dict(DEFAULT_LABELS))
+    persona: BriefingPersonaConfig = Field(default_factory=BriefingPersonaConfig)
 
     @model_validator(mode='after')
     def _complete(self) -> 'BriefingConfig':
@@ -116,4 +144,8 @@ class BriefingConfig(BaseModel):
         if self.markup and since is not None and self.prompt_version < since:
             raise ValueError(f'markup needs {self.prompt_name} v{since} or later (v{self.prompt_version} does not '
                              'explain the bold phrase and the image subjects)')
+        since = PERSONA_SINCE.get(self.prompt_name)
+        if self.persona.enabled and since is not None and self.prompt_version < since:
+            raise ValueError(f'persona needs {self.prompt_name} v{since} or later (v{self.prompt_version} does '
+                             'not ask for the mood and the outro)')
         return self

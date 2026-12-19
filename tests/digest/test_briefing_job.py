@@ -13,7 +13,10 @@ from typing import List, Optional, Sequence
 import psycopg
 import pytest
 
+from PIL import Image
+
 from finiexragengine.core.digest.briefing_job import BriefingJob, format_census
+from finiexragengine.core.digest.mascot import Mascot
 from finiexragengine.core.digest.briefing_writer import BriefingWriteError
 from finiexragengine.core.digest.mail_sender import SendResult
 from finiexragengine.core.mail.mail_store import MailStore
@@ -22,7 +25,11 @@ from finiexragengine.core.observability.stage_timer import StageTimer
 from finiexragengine.core.rag.pgvector_store import PgVectorStore
 from finiexragengine.types.article_types import Article
 from finiexragengine.types.config_types.app_config_types import VectorStoreConfig
-from finiexragengine.types.config_types.briefing_types import BriefingConfig, BriefingSenderConfig
+from finiexragengine.types.config_types.briefing_types import (
+    BriefingConfig,
+    BriefingPersonaConfig,
+    BriefingSenderConfig,
+)
 from finiexragengine.types.digest_types import (
     BriefingAnswer,
     BriefingEpisode,
@@ -34,6 +41,7 @@ from finiexragengine.types.digest_types import (
     FollowUp,
     MarkedBriefingAnswer,
     MarkedItem,
+    PersonaBriefingAnswer,
     StoryImage,
     StoryTile,
     BriefingSelection,
@@ -97,9 +105,10 @@ class _Sender:
 
 class _StubbedJob(BriefingJob):
     def __init__(self, config: BriefingConfig, writer: _Writer, sender: Optional[_Sender],
-                 selection: BriefingSelection, images: Optional[object] = None) -> None:
+                 selection: BriefingSelection, images: Optional[object] = None,
+                 mascot: Optional[Mascot] = None) -> None:
         super().__init__(config, database_url='unused', store=None, mail_store=None, feed_source_ids=[],
-                         writer=writer, sender=sender, images=images)
+                         writer=writer, sender=sender, images=images, mascot=mascot)
         self._selection = selection
 
     def select(self, now: datetime, timer: Optional[StageTimer] = None) -> BriefingSelection:
@@ -130,6 +139,21 @@ def test_an_issue_goes_out_once_per_day_unless_forced_and_a_test_send_records_no
     job.run(next_day, send=True, record=False, recipients=['tester@example.test'])
     assert sender.sent[-1] == ['tester@example.test']
     assert job.run(next_day, send=True).sent == 1 and sender.sent[-1] == ['reader@example.test']
+
+
+def test_on_a_day_off_nothing_goes_out_unless_forced_and_a_preview_still_works(tmp_path):
+    """Christmas Day (`skip_dates`): the scheduled run spends nothing and records nothing; the operator's preview
+    and a forced send still work — a day off is the schedule's, not a lock."""
+    christmas = datetime(2026, 12, 25, 5, 0, 10, tzinfo=UTC)
+    writer, sender = _Writer(40), _Sender()
+    job = _StubbedJob(_config(tmp_path, skip_dates=['2026-12-25']), writer, sender, _selection())
+    off = job.run(christmas, send=True)
+    assert off.skipped == 'a day off (skip_dates) — the next issue covers it'
+    assert (writer.calls, sender.sent, off.usd) == (0, [], None)
+    assert format_census(off) == 'test 2026-12-25 · skipped: a day off (skip_dates) — the next issue covers it'
+    assert job.run(christmas, send=False).preview and writer.calls == 1 and not sender.sent
+    assert job.run(christmas, send=True, force=True).sent == 1
+    assert job.run(christmas + timedelta(days=1), send=True).sent == 1           # the 26th is no day off
 
 
 def test_an_issue_over_the_limit_is_written_once_more_and_then_the_shorter_one_goes_out(tmp_path):
@@ -293,6 +317,113 @@ def test_the_selection_reads_stories_episodes_and_the_week_ahead_from_the_journa
     monday = job.select(datetime(2026, 11, 30, 5, 0, 10, tzinfo=UTC))
     assert monday.week_ahead_fresh is True and len(monday.week_ahead) == 2
     assert all(item.follow_ups == [] for item in monday.week_ahead)
+
+
+def _published_issue(directory: Path, day: str, slot: str, **sections: List[dict]) -> None:
+    """A kept selection as a run leaves it, with only the sections the memory reads."""
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / f'issue_{day}_{slot}.json').write_text(json.dumps(sections), encoding='utf-8')
+
+
+def test_a_story_the_last_issues_showed_is_left_out_and_a_week_ahead_item_finds_a_looser_follow_up(clean_db, tmp_path):
+    """The memory across issues (17/18 December: one scandal story on two days) and the follow-up's own, looser
+    threshold (15–18 December: no follow-up all week at the merge threshold of 0.6)."""
+    store = PgVectorStore(VectorStoreConfig(), clean_db, dimensions=_DIMS, embedding_model='test-embed')
+    yesterday = _NOW - timedelta(hours=26)                   # Mon 04:00 CET: inside Monday's issue window
+    today = _NOW - timedelta(hours=3)
+    week_at = _NOW - timedelta(days=2)
+    store.upsert([
+        _article('shown', story_url('inbox', '<y1@paper.test>', 0), yesterday, 'inbox', 'Scandal: shares halve'),
+        _article('old-file', story_url('inbox', '<y1@paper.test>', 1), yesterday, 'inbox', 'Port strike begins'),
+        _article('again', story_url('inbox', '<t1@paper.test>', 0), today, 'inbox', 'Scandal: chief admits more'),
+        _article('fresh', story_url('inbox', '<t1@paper.test>', 1), today, 'inbox', 'Bank holds rates',
+                 'The bank held its rate at 2%.'),
+        _article('test-send', story_url('inbox', '<t1@paper.test>', 2), today, 'inbox', 'Harbour reopens'),
+        _article('wk0', story_url('inbox', '<w1@wire.test>', 0), week_at, 'inbox', 'Rate decision Thursday'),
+    ], [_vec(1.0), _vec(0.0, 0.0, 1.0), _vec(0.97, 0.03), _vec(0.0, 1.0), _vec(0.0, 0.0, 0.0, 1.0),
+        _vec(0.0, 0.55, 0.0, 0.0, 0.835)])                   # 0.55 alike to 'Bank holds rates'
+    with psycopg.connect(clean_db) as conn:
+        _mail(conn, 'y1', '<y1@paper.test>', 'daily@paper.test', yesterday, [])
+        _mail(conn, 't1', '<t1@paper.test>', 'daily@paper.test', today, [])
+        _mail(conn, 'w1', '<w1@wire.test>', 'week@wire.test', week_at, [])
+        conn.commit()
+    config = _config(tmp_path, weekdays=['mon', 'tue', 'wed', 'thu', 'fri'], match_threshold=0.8, top_stories=3,
+                     senders=[BriefingSenderConfig(sender='daily@paper.test', name='Paper', priority=2),
+                              BriefingSenderConfig(sender='week@wire.test', name='Week', section='week_ahead')])
+    directory = tmp_path / 'test'
+    # Monday's issue showed the scandal by id; Friday's, kept before selections carried ids, the strike by headline;
+    # a test send on Monday afternoon showed the harbour story to its tester only — not a reader's issue.
+    _published_issue(directory, '2026-11-30', '0600', top=[{'article_id': 'shown', 'headline': 'Scandal: shares halve'}])
+    _published_issue(directory, '2026-11-27', '0600', more=[{'headline': 'Port strike begins'}])
+    _published_issue(directory, '2026-11-30', '1412', top=[{'article_id': 'test-send', 'headline': 'Harbour reopens'}])
+    job = BriefingJob(config, database_url=clean_db, store=store, mail_store=MailStore(clean_db),
+                      feed_source_ids=['feed_a'], writer=_Writer(40), sender=None)
+
+    since = datetime(2026, 11, 30, 5, 0, tzinfo=UTC)
+    assert job._shown_before(since) == [_vec(1.0)]                       # Friday is past three days back from Monday
+    selection = job.select(_NOW)
+    assert [item.headline for item in selection.top] == ['Bank holds rates', 'Harbour reopens']
+    assert selection.repeats == 1 and selection.top[0].article_id == 'fresh'
+    assert selection.week_ahead[0].follow_ups == [FollowUp(text='Bank holds rates: The bank held its rate at 2%.',
+                                                           source='Paper · Tue 1/12')]
+    assert job._shown_before(since + timedelta(days=-1)) == []          # Sunday: no issue kept that day or before
+    # Four days back reaches Friday's file, matched by its headline.
+    assert len(BriefingJob(config.model_copy(update={'repeat_days': 4}), database_url=clean_db, store=store,
+                           mail_store=MailStore(clean_db), feed_source_ids=[], writer=_Writer(40),
+                           sender=None)._shown_before(since)) == 2
+    stricter = BriefingJob(config.model_copy(update={'follow_up_threshold': 0.6}), database_url=clean_db, store=store,
+                           mail_store=MailStore(clean_db), feed_source_ids=['feed_a'], writer=_Writer(40), sender=None)
+    assert stricter.select(_NOW).week_ahead[0].follow_ups == []
+    assert BriefingJob(config.model_copy(update={'repeat_days': 0}), database_url=clean_db, store=store,
+                       mail_store=MailStore(clean_db), feed_source_ids=[], writer=_Writer(40),
+                       sender=None)._shown_before(since) == []
+
+
+# ── the persona ──────────────────────────────────────────────────────────────
+
+def _mascot(directory: Path) -> Mascot:
+    """A two-picture set: a calm morning emote and the sign-off."""
+    (directory / 'emotes').mkdir(parents=True)
+    for name in ('coffee', 'wink'):
+        Image.new('RGBA', (60, 50), (0, 0, 255, 255)).save(directory / 'emotes' / f'{name}.png')
+    index = {'persona': {'name': 'Pip'}, 'vocabulary': {'tone': {'neutral': ['calm']}}, 'assets': [
+        {'id': 'emotes.coffee', 'file': 'emotes/coffee.png', 'category': 'emote', 'emotion': 'calm', 'moment': 'morning'},
+        {'id': 'emotes.wink', 'file': 'emotes/wink.png', 'category': 'emote', 'emotion': 'playful',
+         'moment': 'sign-off'}]}
+    (directory / 'index.json').write_text(json.dumps(index), encoding='utf-8')
+    return Mascot(directory)
+
+
+def _persona_answer(outro: str) -> PersonaBriefingAnswer:
+    return PersonaBriefingAnswer(intro='Good morning. The bank held.', top=[IndexedItem(index=0, title='Rates held',
+                                                                                         text='The bank held rates.')],
+                                 more=[], tech=[], tech_more=[], feeds=[], week_ahead=[], today=[], outcomes=[],
+                                 mood='calm', outro=outro)
+
+
+def test_written_as_the_persona_the_issue_shows_its_mood_beside_the_intro_and_signs_the_outro(tmp_path):
+    config = _config(tmp_path / 'out', max_words=200, refuse_over_words=300, prompt_version=10,
+                     persona=BriefingPersonaConfig(enabled=True, name='Pip', picture_px=40))
+    mascot, sender = _mascot(tmp_path / 'set'), _Sender()
+    result = _StubbedJob(config, _Writer(_persona_answer('And finally: a horse beat the robot.')), sender,
+                         _selection(), mascot=mascot).run(_NOW, send=True)
+    assert [image.cid for image in sender.related] == ['mascot-emotes-coffee@briefing', 'mascot-emotes-wink@briefing']
+    assert (result.mood, result.mood_picture, result.outro_words) == ('calm', 'emotes.coffee', 7)
+    assert 'mood calm (emotes.coffee), outro 7 words' in format_census(result)
+    kept = Path(result.preview).read_text(encoding='utf-8')
+    assert 'And finally: a horse beat the robot.' in kept and '— Pip' in kept and 'alt="Pip, calm"' in kept
+    assert 'cid:' not in kept                                                # the kept page opens on its own
+
+    # No story invited an outro: the intro's picture only, and the census says so.
+    quiet = _StubbedJob(config.model_copy(update={'output_dir': str(tmp_path / 'q')}), _Writer(_persona_answer('')),
+                        _Sender(), _selection(), mascot=mascot).run(_NOW, send=False)
+    assert quiet.outro_words == 0 and 'mood calm (emotes.coffee), no outro' in format_census(quiet)
+    assert '— Pip' not in Path(quiet.preview).read_text(encoding='utf-8')
+    # The call failed: no emotion was named, so the mascot stays out of the issue that still goes out.
+    failed = _StubbedJob(config.model_copy(update={'output_dir': str(tmp_path / 'f')}),
+                         _Writer(BriefingWriteError('refused', None)), _Sender(), _selection(), mascot=mascot)
+    outcome = failed.run(_NOW, send=True)
+    assert outcome.sent == 1 and outcome.mood == '' and 'mood' not in format_census(outcome)
 
 
 class _Images:

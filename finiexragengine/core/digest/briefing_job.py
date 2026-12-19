@@ -7,7 +7,7 @@ when Sunday has no slot. It reads:
   (`story_matcher.py`), and chosen by rule (`briefing_selector.py`);
 - every breaking episode that opened in the window, for the check section;
 - the newest week-ahead issue of the last seven days — its dated items, and for each the stories of the window
-  that followed it (a story at or above the match threshold), with the newsletter and the day that reported it.
+  that followed it (a story at or above `follow_up_threshold`), with the newsletter and the day that reported it.
   Its preview is printed only in the first issue after it arrived, and in that issue nothing is looked for as a
   follow-up: the same day's newsletters preview its items, and a preview is not an outcome. Later issues show the
   day's items and what came of the past ones.
@@ -18,6 +18,11 @@ twice is sent in its shorter version, a call that fails twice leaves an issue of
 without a newsletter story sends what it has with a line saying so — the census notes each of these. The rendered issue
 and its selection (why each story is in it) are kept under `<output_dir>/<briefing_id>/` whether or not it went
 out, and the issue date of the last send is recorded there: a restart inside the slot, or a second run the same day, does not send it twice.
+The kept selections are also the briefing's memory: a story an issue of the last `repeat_days` days showed is not
+shown again. On a day off (`skip_dates`) nothing goes out, and the next issue covers that day too.
+
+Written as a persona (`persona`), the answer names the issue's emotion and may add closing lines; the mascot's
+picture for that emotion stands beside the intro and its sign-off picture beside the outro (`mascot.py`).
 
 The run never raises into the scheduler on a writing or sending failure — the result says what happened, and a
 census line is logged either way.
@@ -37,6 +42,7 @@ from finiexragengine.configuration.app_config_manager import AppConfigManager
 from finiexragengine.core.digest.briefing_renderer import issue_date, render_issue
 from finiexragengine.core.digest.briefing_selector import (
     collect_episodes,
+    is_day_off,
     mark_confirmed,
     previous_slot,
     select_sections,
@@ -45,6 +51,7 @@ from finiexragengine.core.digest.briefing_selector import (
 from finiexragengine.core.digest.briefing_writer import BriefingWriter, clip_sentences, complete_text
 from finiexragengine.core.digest.image_cache import ImageCache
 from finiexragengine.core.digest.mail_sender import MailDelivery, MailSender, resolve_account
+from finiexragengine.core.digest.mascot import INTRO_MOMENTS, Mascot
 from finiexragengine.core.digest.story_images import StoryImages, person_in_headline
 from finiexragengine.core.digest.story_matcher import (
     StoryMatcher,
@@ -68,6 +75,7 @@ from finiexragengine.types.digest_types import (
     BriefingSelection,
     BriefingText,
     FollowUp,
+    MascotShown,
     StoryTile,
     WeekAheadItem,
     WrittenBriefing,
@@ -113,7 +121,7 @@ class BriefingJob:
     def __init__(self, config: BriefingConfig, *, database_url: str, store: PgVectorStore,
                  mail_store: MailStore, feed_source_ids: Sequence[str], writer: BriefingWriter,
                  sender: Optional[MailDelivery], envelope_reader: EnvelopeReader = envelope_rows,
-                 images: Optional[StoryImages] = None) -> None:
+                 images: Optional[StoryImages] = None, mascot: Optional[Mascot] = None) -> None:
         self._config = config
         self._database_url = database_url
         self._store = store
@@ -123,6 +131,7 @@ class BriefingJob:
         self._sender = sender
         self._envelopes = envelope_reader
         self._images = images                   # the image resolver, with `markup` on
+        self._mascot = mascot                   # the persona's pictures, with `persona` on
         self._directory = Path(config.output_dir) / config.briefing_id
         self._state = BriefingState(self._directory)
 
@@ -150,8 +159,9 @@ class BriefingJob:
         # The stories' own embeddings: two tellings of one story are merged when they are alike.
         embeddings = {item.article.article_id: item.embedding for item in latest_versions(
             self._store.articles_between([config.mail_source], since, until))}
-        # One grouping for every section: a story is shown once, top before tech.
-        sections = select_sections(matches, config, embeddings)
+        # One grouping for every section: a story is shown once, top before tech — and not again after a recent
+        # issue showed it.
+        sections = select_sections(matches, config, embeddings, self._shown_before(since))
         logger.info('[BRIEFING] %s · %d stories matched · reading the episodes', config.briefing_id, len(matches))
         episodes = timer.time('episodes', lambda: collect_episodes(
             self._envelopes(self._database_url, since, until), config.pipelines, since, until))
@@ -168,7 +178,7 @@ class BriefingJob:
             since=since, until=until, stories=len(matches), top=sections.top, more=sections.more,
             tech=sections.tech, tech_more=sections.tech_more,
             episodes=episodes, unconfirmed=unconfirmed,
-            beat_top=sections.beat_top, beat_caught=sections.beat_caught)
+            beat_top=sections.beat_top, beat_caught=sections.beat_caught, repeats=sections.repeats)
         timer.time('week_ahead', lambda: self._week_ahead(selection))
         return selection
 
@@ -201,7 +211,7 @@ class BriefingJob:
                                          only_source_ids=[config.mail_source])
                 for hit in hits:
                     hit_message = mail_message_id(hit.article.url)
-                    if (1.0 - hit.distance) < config.match_threshold or hit_message == message_id:
+                    if (1.0 - hit.distance) < config.follow_up_threshold or hit_message == message_id:
                         continue
                     hit_sender = index.get(hit_message or '', ('', ''))[0]
                     text = f'{hit.article.title}: {clip_sentences(hit.article.summary, _FOLLOW_UP_CHARS)}'
@@ -212,6 +222,36 @@ class BriefingJob:
                                           f'{short_date(hit.article.published_at, config)}'))
             selection.week_ahead.append(WeekAheadItem(headline=item.article.title, facts=item.article.summary,
                                                       follow_ups=follow_ups))
+
+    def _shown_before(self, since: datetime) -> List[List[float]]:
+        """The embeddings of the stories the issues of the last `repeat_days` days showed. Read from their kept
+        selections — scheduled issues only, a test send at another hour is not an issue the reader had — and matched
+        to the stored stories by article id, or by headline for a selection kept before it carried the ids."""
+        config = self._config
+        if config.repeat_days <= 0 or self._store is None:
+            return []
+        local = since.astimezone(ZoneInfo(config.timezone))
+        ids: List[str] = []
+        headlines: List[str] = []
+        for back in range(0, config.repeat_days):
+            day = (local - timedelta(days=back)).date()
+            path = self._directory / f'issue_{day:%Y-%m-%d}_{config.hour:02d}{config.minute:02d}.json'
+            try:
+                record = json.loads(path.read_text(encoding='utf-8'))
+            except (OSError, ValueError):
+                continue
+            for section in ('top', 'more', 'tech', 'tech_more'):
+                for entry in record.get(section) or []:
+                    if entry.get('article_id'):
+                        ids.append(entry['article_id'])
+                    elif entry.get('headline'):
+                        headlines.append(entry['headline'])
+        if not ids and not headlines:
+            return []
+        # The stories those issues showed arrived within their windows — the oldest one may have spanned a weekend
+        # and a day off, hence the margin.
+        return self._store.embeddings_of([config.mail_source], since - timedelta(days=config.repeat_days + 4),
+                                         since, ids, headlines)
 
     # ── the run ──────────────────────────────────────────────────────────────
 
@@ -225,6 +265,9 @@ class BriefingJob:
         if send and record and not force and self._state.last_issue() == result.slot:
             result.skipped = f'issue {result.slot} already sent'
             return self._logged(result)
+        if send and not force and is_day_off(config, now):
+            result.skipped = 'a day off (skip_dates) — the next issue covers it'
+            return self._logged(result)
 
         timer = StageTimer()
         selection = self.select(now, timer)
@@ -233,6 +276,8 @@ class BriefingJob:
         result = replace(result, stories=selection.stories, top=len(selection.top), more=len(selection.more),
                          tech=len(selection.tech), tech_more=len(selection.tech_more),
                          week_ahead=len(selection.week_ahead), week_ahead_fresh=selection.week_ahead_fresh,
+                         followed_up=sum(1 for entry in selection.week_ahead if entry.follow_ups),
+                         repeats=selection.repeats,
                          episodes=len(selection.episodes), unconfirmed=len(selection.unconfirmed),
                          beat_top=selection.beat_top, beat_caught=selection.beat_caught)
         if not (selection.top or selection.tech or selection.week_ahead or selection.episodes):
@@ -271,13 +316,15 @@ class BriefingJob:
             text, result.fallbacks = complete_text(selection, None, config)
             issue = render_issue(selection, text, config, now)
         found: Dict[Tuple[str, int], StoryTile] = {}
-        if config.markup:
+        mascot = self._mascot_shown(text, result)
+        if config.markup or mascot is not None:
             # Images for the chosen text only — the word count never depended on them — then the issue once more,
-            # with its bold phrases and tiles.
-            if self._images is not None:
+            # with its bold phrases, tiles and the mascot's pictures.
+            if config.markup and self._images is not None:
                 found = timer.time('images', lambda: self._story_images(text, result))
-            issue = render_issue(selection, text, config, now, found)
-            result.marked, result.bold = issue.marked, issue.bold
+            issue = render_issue(selection, text, config, now, found, mascot)
+            if config.markup:
+                result.marked, result.bold = issue.marked, issue.bold
         result.words = issue.words
         result.preview = str(self._keep(issue, selection, local, found))
         if not send:
@@ -299,6 +346,23 @@ class BriefingJob:
             if sent.accepted and record:
                 self._state.record(result.slot, now)
         return self._logged(result, timer)
+
+    def _mascot_shown(self, text: BriefingText, result: BriefingRunResult) -> Optional[MascotShown]:
+        """The persona's pictures for this text: the issue's emotion beside the intro, the sign-off beside an outro.
+        A text without an emotion (the call failed) shows the mascot beside nothing."""
+        if self._mascot is None or not text.mood:
+            return None
+        width = self._config.persona.picture_px
+        try:
+            intro = self._mascot.picture(self._mascot.choose(text.mood, INTRO_MOMENTS), width)
+            outro = self._mascot.picture(self._mascot.sign_off(), width) if text.outro.strip() else None
+        except (OSError, ValueError) as exc:
+            result.notes.append(f'mascot picture failed: {type(exc).__name__}')
+            return None
+        result.mood = text.mood
+        result.mood_picture = intro.asset_id if intro is not None else ''
+        result.outro_words = len(text.outro.split())
+        return MascotShown(intro=intro, outro=outro, name=self._config.persona.name or self._mascot.name)
 
     def _story_images(self, text: BriefingText, result: BriefingRunResult) -> Dict[Tuple[str, int], StoryTile]:
         """Each story of `image_sections` to its tile, by (section, index). A failure of the stage as a whole (the
@@ -366,8 +430,12 @@ def format_census(result: BriefingRunResult) -> str:
     parts = [head, f'{result.stories} stories',
              f'{result.top} top ({result.beat_top} on beat, {result.beat_caught} flagged)', f'{result.more} more',
              f'{result.tech} tech' + (f' (+{result.tech_more} small)' if result.tech_more else ''),
-             f'week ahead {result.week_ahead}' + (' (fresh)' if result.week_ahead_fresh else ''),
+             f'week ahead {result.week_ahead}' + (' (fresh)' if result.week_ahead_fresh
+                                                  else f' ({result.followed_up} followed up)' if result.week_ahead
+                                                  else ''),
              f'{result.episodes} episodes, {result.unconfirmed} unconfirmed']
+    if result.repeats:
+        parts.append(f'{result.repeats} shown recently, left out')
     if result.words:
         parts.append(f'{result.words} words')
     if result.usd is not None:
@@ -379,6 +447,9 @@ def format_census(result: BriefingRunResult) -> str:
         parts.append(f'images {result.images}/{result.image_slots} ('
                      + (f'{census.splits} split, ' if census.splits else '')
                      + f'cache {census.cache_hits}/{census.lookups}, fetched {census.fetched})')
+    if result.mood:
+        parts.append(f'mood {result.mood} ({result.mood_picture or "no picture"})'
+                     + (f', outro {result.outro_words} words' if result.outro_words else ', no outro'))
     if result.fallbacks:
         parts.append(f'{result.fallbacks} filled from their own headline')
     parts += [f'note: {note}' for note in result.notes]
@@ -422,6 +493,13 @@ def build_briefing_job(manager: AppConfigManager, database_url: str, briefing_id
                               section='briefing', pipeline_id=briefing_id, budget_guard=budget_guard)
     writer = BriefingWriter(provider, PromptBuilder(manager.get_prompt_dirs()), briefing,
                             config.pricing.models.get(briefing.model))
+    # The persona's pictures: a missing index fails here, at assembly, like a missing instruction.
+    mascot = None
+    if briefing.persona.enabled:
+        try:
+            mascot = Mascot(Path(briefing.persona.assets))
+        except (OSError, ValueError) as exc:
+            raise ConfigurationError(f"briefing '{briefing_id}': persona assets: {exc}") from exc
     store = PgVectorStore(config.vector_store, database_url, dimensions=config.embedding.dimensions,
                           embedding_model=config.embedding.model)
     # Images only with markup: the resolver makes requests to Wikimedia, which a briefing without it never does.
@@ -429,4 +507,5 @@ def build_briefing_job(manager: AppConfigManager, database_url: str, briefing_id
                           deadline_seconds=briefing.image_deadline_seconds) if briefing.markup else None)
     return BriefingJob(briefing, database_url=database_url, store=store, mail_store=MailStore(database_url),
                        feed_source_ids=feed_ids, writer=writer,
-                       sender=MailSender(account) if account is not None else None, images=images)
+                       sender=MailSender(account) if account is not None else None, images=images,
+                       mascot=mascot)

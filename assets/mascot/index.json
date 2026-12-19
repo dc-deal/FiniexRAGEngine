@@ -1,0 +1,786 @@
+{
+ "persona": {
+  "version": "1",
+  "name": "Pip",
+  "sources": [
+   "419fe20f-1e22-4aa4-8ce5-866e5ab34c49.png",
+   "58177e52-e3f6-4af7-980c-bc260f143a5c.png",
+   "c193d44e-e27e-4cfd-882b-5a3ad4c8c71f.png"
+  ],
+  "palette": [
+   "#06142b",
+   "#0172d4",
+   "#35c2f3",
+   "#f03434",
+   "#c5cfe2"
+  ],
+  "published": "2026-12-19",
+  "card": "PERSONA.md"
+ },
+ "assets": [
+  {
+   "id": "avatar.wink",
+   "file": "avatar/wink.png",
+   "size": [
+    687,
+    689
+   ],
+   "bytes": 532886,
+   "category": "avatar",
+   "emotion": "playful",
+   "tone": "positive",
+   "gesture": "wink, candlesticks behind",
+   "use": "the profile picture: the persona itself",
+   "ground": "navy disc",
+   "source": "c193d44e-e27e-4cfd-882b-5a3ad4c8c71f.png",
+   "box": [
+    12,
+    28,
+    687,
+    705
+   ],
+   "moment": "identity",
+   "reads_on": [
+    "light",
+    "dark"
+   ]
+  },
+  {
+   "id": "hero.briefing",
+   "file": "hero/briefing.png",
+   "size": [
+    1208,
+    1100
+   ],
+   "bytes": 1238059,
+   "category": "hero",
+   "emotion": "joy",
+   "tone": "positive",
+   "gesture": "thumbs up, the briefing envelope",
+   "use": "a header or a welcome; large sizes only",
+   "ground": "blue disc",
+   "source": "58177e52-e3f6-4af7-980c-bc260f143a5c.png",
+   "box": [
+    35,
+    51,
+    1227,
+    1135
+   ],
+   "moment": "briefing",
+   "reads_on": [
+    "light",
+    "dark"
+   ]
+  },
+  {
+   "id": "emotes.coffee",
+   "file": "emotes/coffee.png",
+   "size": [
+    271,
+    331
+   ],
+   "bytes": 128514,
+   "category": "emote",
+   "emotion": "calm",
+   "tone": "neutral",
+   "gesture": "mug with a rising chart",
+   "use": "the morning greeting",
+   "ground": "transparent",
+   "source": "419fe20f-1e22-4aa4-8ce5-866e5ab34c49.png",
+   "box": [
+    359,
+    685,
+    618,
+    1004
+   ],
+   "moment": "morning",
+   "reads_on": [
+    "light",
+    "dark"
+   ]
+  },
+  {
+   "id": "emotes.content",
+   "file": "emotes/content.png",
+   "size": [
+    248,
+    296
+   ],
+   "bytes": 107901,
+   "category": "emote",
+   "emotion": "calm",
+   "tone": "neutral",
+   "gesture": "arms crossed, eyes closed",
+   "use": "a quiet market, all as expected",
+   "ground": "transparent",
+   "source": "419fe20f-1e22-4aa4-8ce5-866e5ab34c49.png",
+   "box": [
+    1290,
+    46,
+    1526,
+    330
+   ],
+   "moment": "default",
+   "reads_on": [
+    "light",
+    "dark"
+   ]
+  },
+  {
+   "id": "emotes.cool",
+   "file": "emotes/cool.png",
+   "size": [
+    276,
+    253
+   ],
+   "bytes": 101418,
+   "category": "emote",
+   "emotion": "confident",
+   "tone": "positive",
+   "gesture": "sunglasses, sparkles",
+   "use": "a rally; risk-on",
+   "ground": "transparent",
+   "source": "c193d44e-e27e-4cfd-882b-5a3ad4c8c71f.png",
+   "box": [
+    975,
+    238,
+    1239,
+    479
+   ],
+   "moment": "good-day",
+   "reads_on": [
+    "light",
+    "dark"
+   ]
+  },
+  {
+   "id": "emotes.fist",
+   "file": "emotes/fist.png",
+   "size": [
+    250,
+    285
+   ],
+   "bytes": 103298,
+   "category": "emote",
+   "emotion": "determined",
+   "tone": "neutral",
+   "gesture": "fist, eyes closed",
+   "use": "a clear move; resolve",
+   "ground": "transparent",
+   "source": "419fe20f-1e22-4aa4-8ce5-866e5ab34c49.png",
+   "box": [
+    1289,
+    695,
+    1527,
+    968
+   ],
+   "moment": "push-on",
+   "reads_on": [
+    "light",
+    "dark"
+   ]
+  },
+  {
+   "id": "emotes.happy",
+   "file": "emotes/happy.png",
+   "size": [
+    307,
+    293
+   ],
+   "bytes": 114473,
+   "category": "emote",
+   "emotion": "joy",
+   "tone": "positive",
+   "gesture": "smile",
+   "use": "a default; a calm good day",
+   "ground": "transparent",
+   "source": "419fe20f-1e22-4aa4-8ce5-866e5ab34c49.png",
+   "box": [
+    18,
+    47,
+    313,
+    328
+   ],
+   "moment": "default",
+   "reads_on": [
+    "light",
+    "dark"
+   ]
+  },
+  {
+   "id": "emotes.idea",
+   "file": "emotes/idea.png",
+   "size": [
+    316,
+    281
+   ],
+   "bytes": 123754,
+   "category": "emote",
+   "emotion": "joy",
+   "tone": "positive",
+   "gesture": "finger raised",
+   "use": "worth knowing; the one thing to remember",
+   "ground": "transparent",
+   "source": "419fe20f-1e22-4aa4-8ce5-866e5ab34c49.png",
+   "box": [
+    978,
+    700,
+    1282,
+    969
+   ],
+   "moment": "insight",
+   "reads_on": [
+    "light",
+    "dark"
+   ]
+  },
+  {
+   "id": "emotes.laugh",
+   "file": "emotes/laugh.png",
+   "size": [
+    277,
+    262
+   ],
+   "bytes": 106741,
+   "category": "emote",
+   "emotion": "amused",
+   "tone": "positive",
+   "gesture": "laughing",
+   "use": "the outro, a joke that lands",
+   "ground": "transparent",
+   "source": "c193d44e-e27e-4cfd-882b-5a3ad4c8c71f.png",
+   "box": [
+    673,
+    506,
+    938,
+    756
+   ],
+   "moment": "joke",
+   "reads_on": [
+    "light",
+    "dark"
+   ]
+  },
+  {
+   "id": "emotes.point",
+   "file": "emotes/point.png",
+   "size": [
+    336,
+    288
+   ],
+   "bytes": 130708,
+   "category": "emote",
+   "emotion": "confident",
+   "tone": "positive",
+   "gesture": "pointing aside",
+   "use": "look here: a story to read first",
+   "ground": "transparent",
+   "source": "419fe20f-1e22-4aa4-8ce5-866e5ab34c49.png",
+   "box": [
+    21,
+    368,
+    345,
+    644
+   ],
+   "moment": "attention",
+   "reads_on": [
+    "light",
+    "dark"
+   ]
+  },
+  {
+   "id": "emotes.present",
+   "file": "emotes/present.png",
+   "size": [
+    357,
+    291
+   ],
+   "bytes": 138950,
+   "category": "emote",
+   "emotion": "calm",
+   "tone": "neutral",
+   "gesture": "open palm",
+   "use": "here is what happened",
+   "ground": "transparent",
+   "source": "419fe20f-1e22-4aa4-8ce5-866e5ab34c49.png",
+   "box": [
+    651,
+    365,
+    996,
+    644
+   ],
+   "moment": "explaining",
+   "reads_on": [
+    "light",
+    "dark"
+   ]
+  },
+  {
+   "id": "emotes.puzzled",
+   "file": "emotes/puzzled.png",
+   "size": [
+    269,
+    256
+   ],
+   "bytes": 105929,
+   "category": "emote",
+   "emotion": "unsure",
+   "tone": "concerned",
+   "gesture": "hand on chin, question mark",
+   "use": "a contradiction; the issue fell back",
+   "ground": "transparent",
+   "source": "c193d44e-e27e-4cfd-882b-5a3ad4c8c71f.png",
+   "box": [
+    986,
+    512,
+    1243,
+    756
+   ],
+   "moment": "question",
+   "reads_on": [
+    "light",
+    "dark"
+   ]
+  },
+  {
+   "id": "emotes.shrug",
+   "file": "emotes/shrug.png",
+   "size": [
+    356,
+    302
+   ],
+   "bytes": 140174,
+   "category": "emote",
+   "emotion": "unsure",
+   "tone": "concerned",
+   "gesture": "both hands up",
+   "use": "nobody knows yet; the outro",
+   "ground": "transparent",
+   "source": "419fe20f-1e22-4aa4-8ce5-866e5ab34c49.png",
+   "box": [
+    6,
+    691,
+    350,
+    981
+   ],
+   "moment": "mixed-news",
+   "reads_on": [
+    "light",
+    "dark"
+   ]
+  },
+  {
+   "id": "emotes.smile-alt",
+   "file": "emotes/smile-alt.png",
+   "size": [
+    254,
+    258
+   ],
+   "bytes": 95197,
+   "category": "emote",
+   "emotion": "joy",
+   "tone": "positive",
+   "gesture": "smile (second drawing)",
+   "use": "as happy",
+   "ground": "transparent",
+   "source": "c193d44e-e27e-4cfd-882b-5a3ad4c8c71f.png",
+   "box": [
+    691,
+    233,
+    933,
+    479
+   ],
+   "moment": "default",
+   "reads_on": [
+    "light",
+    "dark"
+   ]
+  },
+  {
+   "id": "emotes.tablet",
+   "file": "emotes/tablet.png",
+   "size": [
+    281,
+    290
+   ],
+   "bytes": 110805,
+   "category": "emote",
+   "emotion": "calm",
+   "tone": "neutral",
+   "gesture": "tablet",
+   "use": "Tech & AI; analysis",
+   "ground": "transparent",
+   "source": "419fe20f-1e22-4aa4-8ce5-866e5ab34c49.png",
+   "box": [
+    992,
+    373,
+    1261,
+    651
+   ],
+   "moment": "working",
+   "reads_on": [
+    "light",
+    "dark"
+   ]
+  },
+  {
+   "id": "emotes.thanks",
+   "file": "emotes/thanks.png",
+   "size": [
+    249,
+    285
+   ],
+   "bytes": 107299,
+   "category": "emote",
+   "emotion": "grateful",
+   "tone": "positive",
+   "gesture": "hands together, eyes closed",
+   "use": "thanks; a closing line",
+   "ground": "transparent",
+   "source": "419fe20f-1e22-4aa4-8ce5-866e5ab34c49.png",
+   "box": [
+    1286,
+    376,
+    1523,
+    649
+   ],
+   "moment": "thanks",
+   "reads_on": [
+    "light",
+    "dark"
+   ]
+  },
+  {
+   "id": "emotes.thinking",
+   "file": "emotes/thinking.png",
+   "size": [
+    268,
+    288
+   ],
+   "bytes": 113036,
+   "category": "emote",
+   "emotion": "pensive",
+   "tone": "neutral",
+   "gesture": "hand on chin",
+   "use": "an open question, a mixed picture",
+   "ground": "transparent",
+   "source": "419fe20f-1e22-4aa4-8ce5-866e5ab34c49.png",
+   "box": [
+    367,
+    368,
+    623,
+    644
+   ],
+   "moment": "analysis",
+   "reads_on": [
+    "light",
+    "dark"
+   ]
+  },
+  {
+   "id": "emotes.thumbs-up",
+   "file": "emotes/thumbs-up.png",
+   "size": [
+    292,
+    294
+   ],
+   "bytes": 120973,
+   "category": "emote",
+   "emotion": "joy",
+   "tone": "positive",
+   "gesture": "thumbs up",
+   "use": "a good number, a success",
+   "ground": "transparent",
+   "source": "419fe20f-1e22-4aa4-8ce5-866e5ab34c49.png",
+   "box": [
+    637,
+    46,
+    917,
+    328
+   ],
+   "moment": "approval",
+   "reads_on": [
+    "light",
+    "dark"
+   ]
+  },
+  {
+   "id": "emotes.watch",
+   "file": "emotes/watch.png",
+   "size": [
+    279,
+    312
+   ],
+   "bytes": 125192,
+   "category": "emote",
+   "emotion": "calm",
+   "tone": "neutral",
+   "gesture": "pointing at a watch",
+   "use": "today, a date, a deadline (the week ahead)",
+   "ground": "transparent",
+   "source": "419fe20f-1e22-4aa4-8ce5-866e5ab34c49.png",
+   "box": [
+    671,
+    688,
+    938,
+    988
+   ],
+   "moment": "time",
+   "reads_on": [
+    "light",
+    "dark"
+   ]
+  },
+  {
+   "id": "emotes.wave",
+   "file": "emotes/wave.png",
+   "size": [
+    343,
+    290
+   ],
+   "bytes": 139607,
+   "category": "emote",
+   "emotion": "joy",
+   "tone": "positive",
+   "gesture": "waving hand",
+   "use": "the greeting, the intro",
+   "ground": "transparent",
+   "source": "419fe20f-1e22-4aa4-8ce5-866e5ab34c49.png",
+   "box": [
+    958,
+    50,
+    1289,
+    328
+   ],
+   "moment": "greeting",
+   "reads_on": [
+    "light",
+    "dark"
+   ]
+  },
+  {
+   "id": "emotes.wink",
+   "file": "emotes/wink.png",
+   "size": [
+    280,
+    297
+   ],
+   "bytes": 114998,
+   "category": "emote",
+   "emotion": "playful",
+   "tone": "positive",
+   "gesture": "wink",
+   "use": "the outro, a dry joke",
+   "ground": "transparent",
+   "source": "419fe20f-1e22-4aa4-8ce5-866e5ab34c49.png",
+   "box": [
+    353,
+    43,
+    621,
+    328
+   ],
+   "moment": "sign-off",
+   "reads_on": [
+    "light",
+    "dark"
+   ]
+  },
+  {
+   "id": "badges.coffee",
+   "file": "badges/coffee.png",
+   "size": [
+    293,
+    320
+   ],
+   "bytes": 136507,
+   "category": "badge",
+   "emotion": "calm",
+   "tone": "neutral",
+   "gesture": "mug",
+   "use": "the morning greeting",
+   "ground": "blue disc",
+   "source": "c193d44e-e27e-4cfd-882b-5a3ad4c8c71f.png",
+   "box": [
+    648,
+    803,
+    929,
+    1111
+   ],
+   "moment": "morning",
+   "reads_on": [
+    "light",
+    "dark"
+   ]
+  },
+  {
+   "id": "badges.focused",
+   "file": "badges/focused.png",
+   "size": [
+    299,
+    304
+   ],
+   "bytes": 137120,
+   "category": "badge",
+   "emotion": "serious",
+   "tone": "concerned",
+   "gesture": "frown, laptop with a chart",
+   "use": "a hard day; risk-off",
+   "ground": "blue disc",
+   "source": "c193d44e-e27e-4cfd-882b-5a3ad4c8c71f.png",
+   "box": [
+    26,
+    802,
+    313,
+    1094
+   ],
+   "moment": "working",
+   "reads_on": [
+    "light",
+    "dark"
+   ]
+  },
+  {
+   "id": "badges.thumbs-up",
+   "file": "badges/thumbs-up.png",
+   "size": [
+    293,
+    299
+   ],
+   "bytes": 127463,
+   "category": "badge",
+   "emotion": "joy",
+   "tone": "positive",
+   "gesture": "thumbs up",
+   "use": "a good day",
+   "ground": "blue disc",
+   "source": "c193d44e-e27e-4cfd-882b-5a3ad4c8c71f.png",
+   "box": [
+    343,
+    805,
+    624,
+    1092
+   ],
+   "moment": "approval",
+   "reads_on": [
+    "light",
+    "dark"
+   ]
+  },
+  {
+   "id": "badges.wink",
+   "file": "badges/wink.png",
+   "size": [
+    287,
+    309
+   ],
+   "bytes": 133518,
+   "category": "badge",
+   "emotion": "playful",
+   "tone": "positive",
+   "gesture": "wink, hand sign",
+   "use": "the outro",
+   "ground": "blue disc",
+   "source": "c193d44e-e27e-4cfd-882b-5a3ad4c8c71f.png",
+   "box": [
+    955,
+    801,
+    1230,
+    1098
+   ],
+   "moment": "sign-off",
+   "reads_on": [
+    "light",
+    "dark"
+   ]
+  },
+  {
+   "id": "brand.wordmark",
+   "file": "brand/wordmark.png",
+   "size": [
+    536,
+    164
+   ],
+   "bytes": 75914,
+   "category": "brand",
+   "use": "the FINIEX wordmark (navy, red underline) — needs a light ground or a light card in dark mode",
+   "ground": "transparent",
+   "source": "c193d44e-e27e-4cfd-882b-5a3ad4c8c71f.png",
+   "box": [
+    704,
+    54,
+    1224,
+    202
+   ],
+   "emotion": null,
+   "moment": "brand",
+   "tone": null,
+   "reads_on": [
+    "light"
+   ]
+  },
+  {
+   "id": "brand.wordmark-on-dark",
+   "file": "brand/wordmark-on-dark.png",
+   "size": [
+    536,
+    164
+   ],
+   "bytes": 24267,
+   "category": "brand",
+   "use": "the wordmark on a dark ground (derived: navy letters made white)",
+   "ground": "transparent",
+   "source": "c193d44e-e27e-4cfd-882b-5a3ad4c8c71f.png",
+   "box": [
+    704,
+    54,
+    1224,
+    202
+   ],
+   "emotion": null,
+   "moment": "brand",
+   "tone": null,
+   "reads_on": [
+    "dark"
+   ]
+  }
+ ],
+ "vocabulary": {
+  "category": {
+   "avatar": "the identity picture, one",
+   "hero": "a scene with props, wide",
+   "emote": "bust, transparent, one emotion",
+   "badge": "round blue disc, one emotion",
+   "brand": "lettering without the figure"
+  },
+  "emotion": [
+   "joy",
+   "playful",
+   "confident",
+   "grateful",
+   "amused",
+   "calm",
+   "pensive",
+   "determined",
+   "unsure",
+   "serious"
+  ],
+  "tone": {
+   "positive": [
+    "joy",
+    "playful",
+    "confident",
+    "grateful",
+    "amused"
+   ],
+   "neutral": [
+    "calm",
+    "pensive",
+    "determined"
+   ],
+   "concerned": [
+    "unsure",
+    "serious"
+   ]
+  }
+ }
+}

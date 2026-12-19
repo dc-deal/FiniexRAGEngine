@@ -471,10 +471,16 @@ Every briefing run logs one census line — `grep '\[BRIEFING\]'` in the engine 
 (`docs/architecture/briefing.md`):
 
 ```
-[BRIEFING] daily 2026-12-01 · 38 stories · 5 top (4 on beat, 2 flagged) · 5 more · 2 tech · week ahead 9 ·
-6 episodes, 3 unconfirmed · 412 words · $0.0121 · bold 9/10 · images 9/10 (2 split, cache 11/12, fetched 1) · match 41.2s ·
-episodes 3.0s · week_ahead 0.4s · write 21.5s · images 1.4s · sent 1
+[BRIEFING] daily 2026-12-01 · 38 stories · 5 top (4 on beat, 2 flagged) · 5 more · 2 tech · week ahead 9 (2 followed up) ·
+6 episodes, 3 unconfirmed · 1 shown recently, left out · 412 words · $0.0121 · bold 9/10 · images 9/10 (2 split, cache 11/12,
+fetched 1) · mood calm (emotes.coffee), outro 24 words · match 41.2s · episodes 3.0s · week_ahead 0.4s · write 21.5s ·
+images 1.4s · sent 1
 ```
+
+`week ahead N (K followed up)` counts the items a story of the window followed (`(fresh)` while the week-ahead
+issue is new and none is looked for); `N shown recently, left out` the stories a recent issue already showed. Written
+as a persona, `mood X (picture)` is the issue's emotion and the picture that stood beside the intro, and
+`outro N words` or `no outro` whether it closed with a line of its own.
 
 With `markup` on, `bold n/m` counts the written stories whose bold phrase was found in their text, and
 `images n/m (s split, cache h/l, fetched f)` the stories of `image_sections` that got an image, how many show two
@@ -486,7 +492,7 @@ The end of the line is the outcome:
 - `sent N`: delivered, one copy per recipient; `, refused N` names addresses the server refused, and
   `, N not reached: …` a session that failed part-way (it still counts as the day's issue);
 - `preview only`;
-- `skipped: …`: already sent today, or nothing in the window — nothing was spent;
+- `skipped: …`: already sent today, a day off (`skip_dates`), or nothing in the window — nothing was spent;
 - `NOT SENT: …`: SMTP failed before any copy went out (named by class and code only), every recipient was
   refused, there are no recipients, or no outbound account is configured on this machine. A failed writing call
   or an over-long answer does not stop an issue: it goes out with a `note:`.
@@ -1007,6 +1013,7 @@ database and no shell, and `POST /run` is not registered in production, so nothi
 | `GET /v1/configs` · `/{name}` | `configs:<name>` | the **effective** configuration this process runs — `app`, `pipelines`, `source_sets` — `user_configs/` included, credentials masked |
 | `GET /v1/dashboard/{name}` | `dashboard:<view>` | the live console's state as **one reading** — the stage rows, the breaking episodes, the activity feed and the verdicts behind them, stamped with the engine's own clock (`engine` is the only view). `503` when this process runs no workers: nothing is collecting, which is a different fact from nothing happening |
 | `GET /v1/mail/{name}` | `mail:<name>` | `status`: each e-mail source (#138) — state, extract mode, last poll and success, failure and since when, mails/stories/refusals today and this week, extract backlog. No account, no address. A configured source this process does not poll answers its stored counts as `not_polled_here`. `sample` (`mail:sample`, a grant of its own): `?sender=…&n=…` — the raw text of a sender's newest extracted mails beside their stories; subscriber content, the judge's view of one newsletter format |
+| `GET /v1/mascot` · `/v1/mascot/file?name=` | *open* | the park's mascot: its index (persona, vocabulary, every picture with category, emotion, moment, size and `sha256`), and one file the index lists, or its `INDEX.md` / `PERSONA.md` (`connect_contract.md`) |
 | `GET /v1/briefings/{id}/issues?from=&to=` · `/{id}/issues/{name}` | `briefings:<id>` | a briefing's kept issues, newest first — each issue's page and its selection by date and hour — and one of them: the page as sent (images inlined) or the selection behind it (`briefing.md`) |
 | `GET /v1/packages/health` · `/v1/packages/schedule` | *open* | the signal packages' verdict and clock: reasons, next weekly and special run, a run in flight, each source's last run (private pipelines by alias); the weekly runs ahead, the special runs, the limits (`signal_packages.md`) |
 | `GET /v1/packages` · `/ledger` | `packages:<id>` | the packages this token may fetch (`?unacknowledged=true`), and every step of each — downloads with their bytes, receipts, refusals |

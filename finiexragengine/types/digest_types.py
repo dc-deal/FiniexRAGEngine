@@ -131,6 +131,7 @@ class BriefingItem:
     # The summaries of the closest matched feed articles: more of the story for the writer, never a new fact
     # beyond what these sources say.
     context: List[str] = field(default_factory=list)
+    article_id: str = ''             # the story's own article (its first telling): what later issues remember
 
 
 @dataclass
@@ -158,6 +159,7 @@ class BriefingSections:
     tech_more: List[BriefingItem] = field(default_factory=list)
     beat_top: int = 0
     beat_caught: int = 0
+    repeats: int = 0                 # stories left out because a recent issue showed them
 
 
 @dataclass
@@ -178,6 +180,7 @@ class BriefingSelection:
     unconfirmed: List[BriefingEpisode] = field(default_factory=list)
     beat_top: int = 0
     beat_caught: int = 0
+    repeats: int = 0                 # stories left out because a recent issue showed them
 
 
 class ImageSubject(BaseModel):
@@ -249,6 +252,8 @@ class BriefingText(BaseModel):
     feeds: List[WrittenItem] = []
     today: List[str]
     outcomes: List[WrittenOutcome]
+    mood: str = ''                                  # the persona's emotion for the issue ('' = no persona)
+    outro: str = ''                                 # the persona's closing lines ('' = none)
 
 
 class BriefingAnswer(BaseModel):
@@ -274,6 +279,23 @@ class MarkedBriefingAnswer(BriefingAnswer):
     top: List[MarkedItem]
     tech: List[MarkedItem]
     feeds: List[MarkedItem]
+
+
+# The mascot's emotions — the closed list its pictures are filed under (`assets/mascot/index.json`).
+MascotEmotion = Literal['joy', 'playful', 'confident', 'grateful', 'amused', 'calm', 'pensive', 'determined',
+                        'unsure', 'serious']
+
+
+class PersonaBriefingAnswer(BriefingAnswer):
+    """The answer written as a persona: one emotion for the issue, and closing lines when a story invites them."""
+    mood: MascotEmotion
+    outro: str
+
+
+class PersonaMarkedBriefingAnswer(MarkedBriefingAnswer):
+    """The persona's answer with markup on the written stories."""
+    mood: MascotEmotion
+    outro: str
 
 
 @dataclass(frozen=True)
@@ -338,6 +360,24 @@ class InlineImage:
     subtype: str = 'png'
 
 
+@dataclass(frozen=True)
+class MascotPicture:
+    """One of the mascot's pictures as the issue shows it: inline (`cid:`), at its shown size."""
+    image: InlineImage
+    width: int
+    height: int
+    alt: str
+    asset_id: str
+
+
+@dataclass(frozen=True)
+class MascotShown:
+    """The mascot in one issue: its picture beside the intro, its sign-off picture and name beside the outro."""
+    intro: Optional[MascotPicture] = None
+    outro: Optional[MascotPicture] = None
+    name: str = ''
+
+
 @dataclass
 class ImageCensus:
     """One run of the image stage: subjects looked up, answered from the cache, fetched, and what went wrong."""
@@ -382,6 +422,8 @@ class BriefingRunResult:
     tech_more: int = 0
     week_ahead: int = 0
     week_ahead_fresh: bool = False
+    followed_up: int = 0             # week-ahead items with at least one follow-up
+    repeats: int = 0                 # stories left out: shown in an issue of the last `repeat_days` days
     episodes: int = 0
     unconfirmed: int = 0
     beat_top: int = 0                # top stories on the engine's beat
@@ -393,6 +435,9 @@ class BriefingRunResult:
     images: int = 0                  # of those in `image_sections`, the ones with an image
     image_slots: int = 0             # the stories in `image_sections`
     image_census: Optional[ImageCensus] = None
+    mood: str = ''                   # the persona's emotion, and the picture it showed
+    mood_picture: str = ''
+    outro_words: int = 0
     sent: int = 0
     refused: List[str] = field(default_factory=list)
     error: Optional[str] = None
