@@ -236,6 +236,7 @@ def test_the_theme_follows_the_client_by_default_and_can_be_fixed_dark_or_light(
     assert '<meta name="color-scheme" content="dark">' in dark and '@media' not in dark
     assert 'color:#e8e8e8;background:#1c1c1c' in dark and 'class="fx-missed" style="color:#ff8f8f"' in dark
     assert 'border-top:1px solid #3a3a3a' in dark and '.fx-divider{border-color:#3a3a3a !important}' in auto
+    assert '.fx-hairline{border-color:#858585 !important}' in auto            # the persona's byline
     assert '#1f1f1f' not in dark                              # no light colour left inline
 
     light_config = _config()
@@ -393,40 +394,56 @@ def test_a_persona_needs_an_instruction_that_explains_it():
                           persona=BriefingPersonaConfig(enabled=True)).persona.enabled
 
 
-def _picture(asset_id: str, emotion: str) -> MascotPicture:
-    cid = 'mascot-' + asset_id.replace('.', '-') + '@briefing'
-    return MascotPicture(image=InlineImage(cid=cid, data=asset_id.encode()), width=56, height=48,
+def _picture(asset_id: str, emotion: str, diameter: int = 76) -> MascotPicture:
+    cid = f'mascot-{asset_id.replace(".", "-")}-{diameter}@briefing'
+    return MascotPicture(image=InlineImage(cid=cid, data=asset_id.encode()), width=diameter, height=diameter,
                          alt=f'Kit, {emotion}', asset_id=asset_id)
 
 
-def test_the_mascot_stands_beside_the_intro_and_signs_the_outro_in_both_renderings(tmp_path):
+def test_the_persona_opens_with_a_byline_and_signs_the_outro_in_both_renderings(tmp_path):
+    """The byline as a newspaper prints its author's (operator, 2026-12-19): name, role, and the round portrait
+    centred on a hairline, the intro below it at full width; the signature closes the outro."""
     config = _persona_config(tmp_path)
     selection = _selection()
     text = complete_text(selection, PersonaBriefingAnswer(**_persona_answer()), config)[0]
     assert (text.mood, text.outro.split('\n')[0]) == ('calm', 'And finally: the horse won.')
-    coffee, wink = _picture('emotes.coffee', 'calm'), _picture('emotes.wink', 'playful')
-    issue = render_issue(selection, text, config, _NOW, mascot=MascotShown(intro=coffee, outro=wink, name='Kit'))
+    coffee, wink = _picture('emotes.coffee', 'calm'), _picture('emotes.wink', 'playful', 40)
+    shown = MascotShown(intro=coffee, outro=wink, name='Kit', role='Market robot')
+    issue = render_issue(selection, text, config, _NOW, mascot=shown)
     html = issue.html
-    intro_img = '<img src="cid:mascot-emotes-coffee@briefing" width="56" height="48" alt="Kit, calm"'
-    assert intro_img in html and html.index(intro_img) < html.index('A calm day.') < html.index('Rates held')
-    # The outro closes the stories — after the feeds, before the legend — and carries the name.
-    assert html.index('Coin slides') < html.index('And finally: the horse won.') < html.index('— Kit')
-    assert html.index('cid:mascot-emotes-wink@briefing') < html.index('And finally')
-    assert html.index('— Kit') < html.index('Engine: flagged = cited inside an engine alarm')      # the legend
-    assert 'The robot asked for a rematch.' in issue.text and issue.text.count('— Kit') == 1
-    assert [image.cid for image in issue.images] == ['mascot-emotes-coffee@briefing', 'mascot-emotes-wink@briefing']
+    intro_img = '<img src="cid:mascot-emotes-coffee-76@briefing" width="76" height="76" alt="Kit, calm"'
+    byline = html.index('>Kit</p>')
+    assert html.index('Test Briefing') < byline < html.index('>Market robot</p>') < html.index(intro_img)
+    # The portrait sits between two hairlines; the intro follows the byline's table, in no cell of its own.
+    row = html[html.index('<tr>', byline):html.index('</tr>', byline)]
+    assert row.count('class="fx-hairline"') == 2 and row.index(intro_img) > row.index('fx-hairline')
+    assert html.index('</table></div>', byline) < html.index('A calm day.') < html.index('Rates held')
+    assert '<td valign="top">' not in html                                   # the old picture-beside-text cell
+    # The outro closes the stories — after the feeds, before the legend — and its signature follows it.
+    signature = html.index('cid:mascot-emotes-wink-40@briefing')
+    assert html.index('Coin slides') < html.index('And finally: the horse won.') < signature
+    assert signature < html.rindex('>Kit</p>') < html.rindex('>Market robot</p>')
+    assert html.rindex('>Market robot</p>') < html.index('Engine: flagged = cited inside an engine alarm')
+    plain = issue.text.split('\n')
+    assert plain[:3] == ['Test Briefing · Tuesday, 1 December', '', 'Kit, Market robot']
+    assert 'The robot asked for a rematch.' in issue.text and plain.count('— Kit, Market robot') == 1
+    assert [image.cid for image in issue.images] == ['mascot-emotes-coffee-76@briefing',
+                                                     'mascot-emotes-wink-40@briefing']
     # The outro is prose: it counts toward the limit.
     assert issue.words == prose_words(text) and prose_words(text) - prose_words(
         text.model_copy(update={'outro': ''})) == 11
-    # The same picture twice travels once; no outro, no sign-off and no name.
-    once = render_issue(selection, text, config, _NOW, mascot=MascotShown(intro=wink, outro=wink, name='Kit'))
-    assert [image.cid for image in once.images] == ['mascot-emotes-wink@briefing']
+    # The same picture twice travels once.
+    once = render_issue(selection, text, config, _NOW, mascot=MascotShown(intro=coffee, outro=coffee, name='Kit'))
+    assert [image.cid for image in once.images] == ['mascot-emotes-coffee-76@briefing']
+    # No role: the name alone, in the byline and the signature. No outro: the byline, but no signature.
     quiet = render_issue(selection, text.model_copy(update={'outro': ''}), config, _NOW,
-                         mascot=MascotShown(intro=coffee, name='Kit'))
-    assert '— Kit' not in quiet.html and '— Kit' not in quiet.text
-    # Without the mascot the outro still closes the issue, unsigned and without a picture.
+                         mascot=MascotShown(intro=coffee, outro=wink, name='Kit'))
+    assert quiet.html.count('>Kit</p>') == 1 and 'cid:mascot-emotes-wink' not in quiet.html
+    assert quiet.text.split('\n')[2] == 'Kit' and '— Kit' not in quiet.text
+    # Without the mascot the outro still closes the issue, unsigned, and no byline opens it.
     bare = render_issue(selection, text, config, _NOW)
-    assert 'And finally: the horse won.' in bare.html and 'cid:' not in bare.html and '— Kit' not in bare.html
+    assert 'And finally: the horse won.' in bare.html and 'cid:' not in bare.html and '>Kit</p>' not in bare.html
+    assert 'class="fx-hairline"' not in bare.html and bare.text.split('\n')[2] == 'A calm day.'
 
 
 def test_a_list_in_the_intro_is_a_list_and_the_models_markdown_never_shows_as_asterisks(tmp_path):

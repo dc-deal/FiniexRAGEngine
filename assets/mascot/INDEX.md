@@ -29,7 +29,7 @@ Plus per asset: `gesture` (what the hands and props do), `use` (a suggestion), `
 |---|---|---|---|
 | `avatar` | the identity picture — round, candlesticks behind | profile picture, chat bot avatar, the sender of a mail | 40–128 px |
 | `hero` | a scene with props, wide | the top of a page, a landing page, an announcement | 200 px and up |
-| `emote` | bust, transparent, one emotion | next to a text: the briefing's intro or outro, a chat reply | **48 px or more** |
+| `emote` | bust, transparent, one emotion | by a text: the briefing's byline and signature (drawn as a portrait on a white disc), a chat reply | **40 px or more** |
 | `badge` | an emote on a round blue disc | notification icon, list marker, a status tile | 48–128 px |
 | `brand` | the FINIEX wordmark, no figure | headers, footers | by height, 20–48 px |
 

@@ -10,15 +10,19 @@ names the issue's emotion; this picks the picture, so the model never names a fi
   `concerned` to `emotes.thinking`;
 - the outro shows the `sign-off` picture, whatever the issue's emotion.
 
-A picture travels inside the mail at twice its shown width — sharp on a high-density screen, a few kilobytes — and
-is resized once per process.
+Each picture is shown as a portrait (operator, 2026-12-19, after a newspaper's author byline): the figure on a
+white disc, its head a fixed margin below the top and its bust cut by the circle, a wide figure narrowed so its
+hands stay inside, and a faint ring so the disc reads on a white page as well. The disc is baked into the picture —
+white on a dark issue too — because a mail client recolours a background in dark mode but never a picture's pixels,
+and Outlook's Word engine ignores a rounded corner. It travels inside the mail at twice its shown diameter — sharp
+on a high-density screen, a few kilobytes — and is drawn once per process and size.
 """
 import io
 import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from finiexragengine.types.digest_types import InlineImage, MascotPicture
 
@@ -27,6 +31,13 @@ _TONE_FALLBACK: Dict[str, str] = {'positive': 'emotes.happy', 'neutral': 'emotes
                                   'concerned': 'emotes.thinking'}
 INTRO_MOMENTS: Tuple[str, ...] = ('morning', 'greeting', 'default')
 SIGN_OFF = 'sign-off'
+# The portrait, in shares of its diameter: the room above the head, how far the figure reaches (past the bottom edge,
+# so the circle cuts the bust), and the widest it may be.
+_HEAD_ROOM = 0.15
+_REACH = 1.04
+_MAX_WIDTH = 0.94
+_RING = (214, 214, 214, 255)            # #d6d6d6: shows on a white page, quiet on a dark one
+_DRAW_SCALE = 4                         # drawn at four times the file's size, then reduced: a smooth circle
 
 
 class Mascot:
@@ -61,21 +72,37 @@ class Mascot:
         """The emote for the closing lines."""
         return next((asset for asset in self._emotes if asset.get('moment') == SIGN_OFF), None)
 
-    def picture(self, asset: Optional[Dict[str, Any]], width: int) -> Optional[MascotPicture]:
-        """An index entry as an inline picture `width` pixels wide (its file at twice that); its alt text names the
-        mascot and the emotion."""
+    def portrait(self, asset: Optional[Dict[str, Any]], diameter: int) -> Optional[MascotPicture]:
+        """An index entry as a round inline portrait `diameter` pixels across (its file at twice that); its alt text
+        names the mascot and the emotion."""
         if asset is None:
             return None
-        key = (asset['id'], width)
+        key = (asset['id'], diameter)
         if key not in self._made:
             with Image.open(self._directory / asset['file']) as source:
-                image = source.convert('RGBA')
-            height = max(1, round(width * image.height / image.width))
-            image = image.resize((width * 2, height * 2), Image.LANCZOS)
+                figure = source.convert('RGBA')
+            size = diameter * 2 * _DRAW_SCALE
+            # Fitted by height, so every head sits the same margin below the top; a wide figure by its width.
+            height = size * (_REACH - _HEAD_ROOM)
+            width = height * figure.width / figure.height
+            if width > size * _MAX_WIDTH:
+                width = size * _MAX_WIDTH
+                height = width * figure.height / figure.width
+            figure = figure.resize((round(width), round(height)), Image.LANCZOS)
+            ground = Image.new('RGBA', (size, size), (255, 255, 255, 255))
+            ground.alpha_composite(figure, ((size - figure.width) // 2, round(size * _HEAD_ROOM)))
+            mask = Image.new('L', (size, size), 0)
+            ImageDraw.Draw(mask).ellipse((0, 0, size - 1, size - 1), fill=255)
+            disc = Image.new('RGBA', (size, size), (0, 0, 0, 0))     # transparent outside the circle
+            disc.paste(ground, (0, 0), mask)
+            # The ring: three quarters of a shown pixel, whatever the diameter.
+            ImageDraw.Draw(disc).ellipse((0, 0, size - 1, size - 1), outline=_RING, width=3 * _DRAW_SCALE // 2)
+            disc = disc.resize((diameter * 2, diameter * 2), Image.LANCZOS)
             buffer = io.BytesIO()
-            image.save(buffer, format='PNG', optimize=True)
-            cid = 'mascot-' + asset['id'].replace('.', '-') + '@briefing'
+            disc.save(buffer, format='PNG', optimize=True)
+            # The size is part of the id: the byline and the signature may show the same emote at two sizes.
+            cid = f'mascot-{asset["id"].replace(".", "-")}-{diameter}@briefing'
             alt = ', '.join(part for part in (self._name, asset.get('emotion') or '') if part)
-            self._made[key] = MascotPicture(image=InlineImage(cid=cid, data=buffer.getvalue()), width=width,
-                                            height=height, alt=alt, asset_id=asset['id'])
+            self._made[key] = MascotPicture(image=InlineImage(cid=cid, data=buffer.getvalue()), width=diameter,
+                                            height=diameter, alt=alt, asset_id=asset['id'])
         return self._made[key]

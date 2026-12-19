@@ -15,10 +15,12 @@ never in a title or the plain text — and, in `image_sections`, its tile: one s
 other client). The tiles travel inside the mail as inline parts (`BriefingIssue.images`, referred to by `cid:`), so
 no client blocks them as remote content, and a footer line credits each file.
 
-Written as a persona, the issue shows the mascot's picture for its emotion beside the intro and, when the persona
-added closing lines, its sign-off picture beside them with its name below — in a two-cell table, the layout every
-client keeps side by side (Outlook's Word engine ignores most floats). The pictures are transparent PNGs drawn for
-light and dark grounds alike.
+Written as a persona, the issue opens with the mascot's byline, as a newspaper prints its author's (operator,
+2026-12-19): its name, its role, and its round portrait for the issue's emotion, centred on a hairline that runs out
+to both sides. The intro follows at the column's full width. When the persona added closing lines, its signature
+closes them: the sign-off portrait with the name and the role beside it. Both are tables, never floats — Outlook's
+Word engine ignores most floats and every client keeps a table as drawn — and the portraits carry their own white
+disc (`mascot.py`), so they look the same on the light and the dark issue.
 """
 import html
 import re
@@ -69,6 +71,7 @@ def _dark_rule() -> str:
         found += [f'{prefix}.fx-{role}{{color:{_DARK[role]} !important}}' for role in _ROLES]
         found.append(f'{prefix}.fx-rule{{border-color:{_DARK["accent"]} !important}}')
         found.append(f'{prefix}.fx-divider{{border-color:{_DARK["divider"]} !important}}')
+        found.append(f'{prefix}.fx-hairline{{border-color:{_DARK["faint"]} !important}}')
         return found
     return (':root{color-scheme:light dark;supported-color-schemes:light dark}'
             '@media (prefers-color-scheme: dark){' + ''.join(rules('')) + '}'
@@ -137,7 +140,7 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
                  moment: datetime, images: Optional[Dict[Tuple[str, int], StoryTile]] = None,
                  mascot: Optional[MascotShown] = None) -> BriefingIssue:
     """The issue as HTML and plain text. `images` maps (section, index) to the tile a story shows; `mascot` holds
-    the persona's pictures and name."""
+    the persona's portraits, name and role for its byline and signature."""
     labels = config.labels
     images = images or {}
     shown: Dict[str, StoryTile] = {}            # the tiles used, by file name — each travels once
@@ -219,16 +222,50 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
             f'{body_of(w.text, bold=w.bold)}<p {css("meta", "margin:0 0 18px;font-size:12px")}>{m}</p>'
             for index, (w, m) in enumerate(zip(written, metas)))
 
-    def beside(picture: Optional[MascotPicture], content: str) -> str:
-        """A block with the mascot's picture to its left, or the block alone."""
+    def portrait(picture: MascotPicture) -> str:
+        return (f'<img src="cid:{picture.image.cid}" width="{picture.width}" height="{picture.height}" '
+                f'alt="{escape(picture.alt, quote=True)}" style="display:block;border:0">')
+
+    def table(cells: str, style: str, wide: bool = False) -> str:
+        return ('<table role="presentation" ' + ('width="100%" ' if wide else '')
+                + f'cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;{style}"><tr>'
+                + cells + '</tr></table>')
+
+    def byline(shown: Optional[MascotShown]) -> str:
+        """The persona's byline under the title: its name, its role, and its portrait centred on a hairline that
+        runs out to both sides — a three-cell table, the hairlines in the outer cells."""
+        if shown is None:
+            return ''
+        heads = ''
+        if shown.name:
+            heads += (f'<p {css("text", "margin:0;text-align:center;font-size:16px;font-weight:600")}>'
+                      f'{escape(shown.name)}</p>')
+        if shown.role:
+            heads += f'<p {css("meta", "margin:0;text-align:center;font-size:12px")}>{escape(shown.role)}</p>'
+        picture = shown.intro
         if picture is None:
-            return content
-        return ('<table role="presentation" cellpadding="0" cellspacing="0" border="0" '
-                'style="border-collapse:collapse;margin:0 0 4px"><tr>'
-                f'<td valign="top" width="{picture.width}" style="width:{picture.width}px;padding:2px 14px 0 0">'
-                f'<img src="cid:{picture.image.cid}" width="{picture.width}" height="{picture.height}" '
-                f'alt="{escape(picture.alt, quote=True)}" style="display:block;border:0"></td>'
-                f'<td valign="top">{content}</td></tr></table>')
+            return f'<div style="margin:0 0 14px">{heads}</div>' if heads else ''
+        hairline = (f'<div class="fx-hairline" style="border-top:1px solid {c["faint"]};font-size:1px;'
+                    'line-height:1px">&nbsp;</div>')
+        return (f'<div style="margin:0 0 14px">{heads}' + table(
+            f'<td width="50%" valign="middle" style="padding:0 14px 0 32px">{hairline}</td>'
+            f'<td width="{picture.width}" valign="middle" style="width:{picture.width}px">{portrait(picture)}</td>'
+            f'<td width="50%" valign="middle" style="padding:0 32px 0 14px">{hairline}</td>',
+            f'margin:{"8px" if heads else "0"} 0 0', wide=True) + '</div>')
+
+    def signature(shown: Optional[MascotShown]) -> str:
+        """The persona's signature under its outro: the sign-off portrait, the name and the role beside it."""
+        if shown is None:
+            return ''
+        words = ''
+        if shown.name:
+            words += f'<p {css("text", "margin:0;font-size:14px;font-weight:600")}>{escape(shown.name)}</p>'
+        if shown.role:
+            words += f'<p {css("meta", "margin:0;font-size:12px")}>{escape(shown.role)}</p>'
+        cells = (f'<td width="{shown.outro.width}" valign="middle" style="width:{shown.outro.width}px;'
+                 f'padding:0 12px 0 0">{portrait(shown.outro)}</td>' if shown.outro is not None else '')
+        cells += f'<td valign="middle">{words}</td>' if words else ''
+        return table(cells, 'margin:6px 0 0') if cells else ''
 
     def section(label: str, note: str = '') -> str:
         style = ('font-size:13px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;'
@@ -272,11 +309,8 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
             text.feeds, [alarm_meta(e) for e in selection.unconfirmed], 16, 'feeds')
     outro = ''
     if text.outro.strip():
-        signature = (f'<p {css("meta", "margin:4px 0 0;font-size:13px")}>— {escape(mascot.name)}</p>'
-                     if mascot is not None and mascot.name else '')
         outro = (f'<div class="fx-divider" style="border-top:1px solid {c["divider"]};margin:22px 0 14px"></div>'
-                 + beside(mascot.outro if mascot is not None else None,
-                          body_of(text.outro, 'intro', 'margin:0 0 8px') + signature))
+                 + body_of(text.outro, 'intro', 'margin:0 0 8px') + signature(mascot))
     footer = labels['footer'].format(threshold=_number(config.match_threshold, config))
     top = section(labels['top']) + stories(text.top, [meta(item) for item in selection.top], 17, 'top')
     # Every story is built by now, so `shown` holds every tile used. Each file once, with its licence; a portrait
@@ -297,7 +331,8 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
             f'line-height:1.5;color:{c["text"]};background:{c["background"]};padding:20px 22px">'
             f'<h1 {css("text", "font-size:22px;font-weight:600;margin:0 0 6px")}>{escape(subject)}</h1>'
             f'<div class="fx-rule" style="border-top:2px solid {c["accent"]};margin:0 0 14px"></div>'
-            + beside(mascot.intro if mascot is not None else None, body_of(text.intro, 'intro', 'margin:0 0 10px'))
+            + byline(mascot)
+            + body_of(text.intro, 'intro', 'margin:0 0 10px')
             + top
             + more
             + lines(labels['week_ahead'], text.week_ahead)
@@ -324,7 +359,10 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
     def plain_story(w: WrittenItem, metaline: str) -> List[str]:
         return [f'- {unmarked(w.title)}'] + [f'  {part}' for part in paragraphs(w.text)] + [metaline]
 
-    plain: List[str] = [subject, ''] + paragraphs(text.intro) + ['', labels['top'].upper()]
+    # The byline and the signature in one line each: 'Pip, AI correspondent'.
+    signed = ', '.join(part for part in (mascot.name, mascot.role) if part) if mascot is not None else ''
+    plain: List[str] = ([subject, ''] + ([signed, ''] if signed else []) + paragraphs(text.intro)
+                        + ['', labels['top'].upper()])
     for w, c in zip(text.top, selection.top):
         plain += plain_story(w, plain_meta(c))
     if text.more:
@@ -349,7 +387,7 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
             plain += plain_story(w, f'  {labels["recognised"]} {episode_line(e, config)}'
                                     + (f' · {e.trigger_url}' if e.trigger_url.startswith('http') else ''))
     if text.outro.strip():
-        plain += [''] + paragraphs(text.outro) + ([f'— {mascot.name}'] if mascot is not None and mascot.name else [])
+        plain += [''] + paragraphs(text.outro) + ([f'— {signed}'] if signed else [])
     plain += ['', labels['legend'], footer] + ([labels['image_credits'].format(credits=credits)] if credits else [])
     inline = [InlineImage(cid=f'{shows.path.stem}@briefing', data=shows.path.read_bytes()) for shows in shown.values()]
     if mascot is not None:

@@ -1,4 +1,4 @@
-"""The mascot's pictures by emotion — and the published set it reads (2026-12-19).
+"""The mascot's pictures by emotion, drawn as round portraits — and the published set it reads (2026-12-19).
 
 A tiny set is built by hand for the choice rules; the repository's own `assets/mascot/` is checked as the contract
 the writing call relies on: every picture the index lists exists, and every emotion the answer may name has one.
@@ -51,14 +51,32 @@ def test_an_emotion_without_a_picture_falls_back_by_its_tone(tmp_path):
     assert Mascot(tmp_path).choose('joy') is None                               # an empty set shows nothing
 
 
-def test_a_picture_travels_at_twice_its_shown_width_with_its_aspect(tmp_path):
+def test_a_portrait_is_a_white_disc_with_a_faint_ring_and_transparent_corners_at_twice_its_diameter(tmp_path):
+    """The disc is baked into the picture: a mail client recolours a background in dark mode, never a picture."""
     mascot = Mascot(_set(tmp_path))
-    picture = mascot.picture(mascot.choose('calm'), 56)
-    assert (picture.width, picture.height) == (56, 45)                          # 100 × 80 scaled
-    assert Image.open(io.BytesIO(picture.image.data)).size == (112, 90)
-    assert picture.image.cid == 'mascot-emotes-coffee@briefing' and picture.alt == 'Pip, calm'
-    assert mascot.picture(mascot.choose('calm'), 56) is picture                 # made once per process
-    assert mascot.picture(None, 56) is None
+    portrait = mascot.portrait(mascot.choose('calm'), 76)
+    assert (portrait.width, portrait.height) == (76, 76)
+    image = Image.open(io.BytesIO(portrait.image.data)).convert('RGBA')
+    assert image.size == (152, 152)
+    assert image.getpixel((0, 0))[3] == 0 and image.getpixel((151, 151))[3] == 0     # transparent outside
+    assert image.getpixel((76, 12)) == (255, 255, 255, 255)                          # white room above the head
+    assert image.getpixel((76, 100))[:3] == (0, 0, 255)                              # the figure
+    # A wide figure is narrowed so its hands stay inside, and ends above the bottom edge.
+    assert image.getpixel((2, 76))[:3] != (0, 0, 255) and image.getpixel((8, 76))[:3] == (0, 0, 255)
+    assert image.getpixel((76, 145)) == (255, 255, 255, 255)
+    for top_or_bottom in (0, 151):                                                   # the ring, all the way round
+        red, green, blue, alpha = image.getpixel((76, top_or_bottom))
+        assert alpha == 255 and 150 < red < 250 and red == green == blue
+    # A tall figure is fitted by its height: the circle cuts its bust.
+    Image.new('RGBA', (60, 100), (0, 0, 255, 255)).save(tmp_path / 'emotes' / 'tall.png')
+    tall = Image.open(io.BytesIO(mascot.portrait({'id': 'emotes.tall', 'file': 'emotes/tall.png'}, 76).image.data))
+    assert tall.convert('RGBA').getpixel((76, 145))[:3] == (0, 0, 255)
+    assert portrait.image.cid == 'mascot-emotes-coffee-76@briefing' and portrait.alt == 'Pip, calm'
+    assert mascot.portrait(mascot.choose('calm'), 76) is portrait                    # drawn once per process
+    # The same emote at another size is another picture with its own id: the byline and the signature may meet.
+    small = mascot.portrait(mascot.choose('calm'), 40)
+    assert small.image.cid == 'mascot-emotes-coffee-40@briefing' and Image.open(io.BytesIO(small.image.data)).size == (80, 80)
+    assert mascot.portrait(None, 76) is None
 
 
 def test_the_published_set_lists_only_files_it_has_and_shows_a_picture_for_every_emotion_an_answer_may_name():

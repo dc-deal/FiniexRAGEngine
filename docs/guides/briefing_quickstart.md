@@ -71,9 +71,10 @@ Copy [`configs/briefings/example.json`](../../configs/briefings/example.json) in
   `image_contact` in your machine's half puts a contact into the User-Agent, which Wikimedia asks automated
   clients for.
 - `persona` with `prompt_version` 10: the park's mascot writes the issue — its character card from
-  `assets/mascot/PERSONA.md` in the instruction, a short lead with the day's top three as a list, its picture for
-  the issue's mood beside the intro, and now and then a dry closing line it signs (`"persona": {"enabled": true,
-  "name": "Pip"}`). Off by default.
+  `assets/mascot/PERSONA.md` in the instruction, a byline under the title with its name, an optional role and a
+  round portrait for the issue's mood, a short lead with the day's top three as a list, and now and then a dry
+  closing line it signs (`"persona": {"enabled": true, "name": "Pip", "role": "AI correspondent"}`). Off by
+  default.
 - `skip_dates`: days without an issue, such as public holidays (`["2026-12-25", "2027-01-01"]`). The issue after
   one covers it too.
 - `repeat_days` (default 3) and `follow_up_threshold` (default 0.5): a story shown in the last days is not shown

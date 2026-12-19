@@ -55,14 +55,18 @@ class BriefingSenderConfig(BaseModel):
 
 class BriefingPersonaConfig(BaseModel):
     """A mascot that writes the issue. Its character card goes into the instruction; the answer names one emotion
-    for the issue and may add a short outro; the renderer shows the mascot's picture for that emotion beside the
-    intro, and its sign-off picture and name beside the outro. The pictures and the card live in one directory with
-    an `index.json` (`assets/mascot/`, the format in its `INDEX.md`)."""
+    for the issue and may add a short outro; the renderer opens the issue with the mascot's byline — name, role and
+    its round portrait for that emotion — and closes an outro with its signature: the sign-off portrait, name and
+    role. The pictures and the card live in one directory with an `index.json` (`assets/mascot/`, the format in its
+    `INDEX.md`)."""
     enabled: bool = False
-    name: str = ''                                  # signs the outro ('' = unsigned)
+    name: str = ''                                  # the byline's and the signature's name ('' = the index's)
+    role: str = ''                                  # the line under the name ('' = none)
     card: str = 'assets/mascot/PERSONA.md'          # the character card the instruction reads
     assets: str = 'assets/mascot'                   # index.json and the pictures
-    picture_px: int = Field(default=56, ge=32, le=128)   # the shown width; the file is sent at twice that
+    # The portraits' shown diameters; each file is sent at twice that.
+    picture_px: int = Field(default=76, ge=40, le=128)   # the byline's
+    sign_off_px: int = Field(default=40, ge=24, le=96)   # the signature's
 
 
 class BriefingConfig(BaseModel):

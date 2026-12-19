@@ -348,21 +348,22 @@ class BriefingJob:
         return self._logged(result, timer)
 
     def _mascot_shown(self, text: BriefingText, result: BriefingRunResult) -> Optional[MascotShown]:
-        """The persona's pictures for this text: the issue's emotion beside the intro, the sign-off beside an outro.
-        A text without an emotion (the call failed) shows the mascot beside nothing."""
+        """The persona's portraits for this text: the issue's emotion in the byline, the sign-off in the signature
+        under an outro. A text without an emotion (the call failed) was not written by the persona: no byline."""
         if self._mascot is None or not text.mood:
             return None
-        width = self._config.persona.picture_px
+        persona = self._config.persona
         try:
-            intro = self._mascot.picture(self._mascot.choose(text.mood, INTRO_MOMENTS), width)
-            outro = self._mascot.picture(self._mascot.sign_off(), width) if text.outro.strip() else None
+            intro = self._mascot.portrait(self._mascot.choose(text.mood, INTRO_MOMENTS), persona.picture_px)
+            outro = (self._mascot.portrait(self._mascot.sign_off(), persona.sign_off_px) if text.outro.strip()
+                     else None)
         except (OSError, ValueError) as exc:
             result.notes.append(f'mascot picture failed: {type(exc).__name__}')
             return None
         result.mood = text.mood
         result.mood_picture = intro.asset_id if intro is not None else ''
         result.outro_words = len(text.outro.split())
-        return MascotShown(intro=intro, outro=outro, name=self._config.persona.name or self._mascot.name)
+        return MascotShown(intro=intro, outro=outro, name=persona.name or self._mascot.name, role=persona.role)
 
     def _story_images(self, text: BriefingText, result: BriefingRunResult) -> Dict[Tuple[str, int], StoryTile]:
         """Each story of `image_sections` to its tile, by (section, index). A failure of the stage as a whole (the

@@ -198,13 +198,22 @@ not: the same facts only, the same figures, no advice.
   day with nothing to smile about. It counts as prose toward the word budget.
 
 **The picture is chosen by code, never by the model** (`core/digest/mascot.py`). The model names an emotion; the
-mascot's index files each picture under one emotion and the moment it suits. Beside the intro stands the picture
-of the issue's emotion whose moment fits a morning issue best (`morning`, then `greeting`, then `default`); an
-emotion with no picture of its own yet falls back by its tone (positive, neutral, concerned) to the set's
-happy, content or thinking picture. Beside the outro stands the `sign-off` picture, with the persona's name under
-the lines. A test asserts the closed list, the index's vocabulary and the pictures never drift apart. The pictures
-travel inline like the tiles, at twice their shown width (`picture_px`, default 56). A call that failed names no
-emotion, so the issue that still goes out shows no mascot.
+mascot's index files each picture under one emotion and the moment it suits. The issue's picture is the one of its
+emotion whose moment fits a morning issue best (`morning`, then `greeting`, then `default`); an emotion with no
+picture of its own yet falls back by its tone (positive, neutral, concerned) to the set's happy, content or
+thinking picture. A test asserts the closed list, the index's vocabulary and the pictures never drift apart.
+
+**Byline and signature**, as a newspaper prints its author's. Under the title stand the persona's name, its `role`
+(one line, optional) and its portrait for the issue's emotion, centred on a hairline that runs out to both sides;
+the intro follows at the column's full width. When the persona added an outro, its signature closes it: the
+`sign-off` portrait with the name and the role beside it. Both are tables, never floats, so every client —
+Outlook's Word engine included — keeps them as drawn. Each portrait is the figure on a white disc with a faint
+ring and transparent corners, the head a fixed margin below the top and the bust cut by the circle. The disc is
+baked into the picture, white on the dark issue too: a client recolours a background in dark mode but never a
+picture's pixels, and Outlook ignores a rounded corner. The portraits travel inline like the tiles, at twice their
+shown diameter (`picture_px` 76 in the byline, `sign_off_px` 40 in the signature); the plain-text twin carries the
+byline and the signature as one line each. A call that failed names no emotion, so the issue that still goes out
+has no byline and no signature.
 
 A deployment's own instruction family can carry a sample of the outro it wants, in the private layer; the
 sample is other people's text. The same index serves the rest of the park: `GET /v1/mascot` (open) returns it with
@@ -320,7 +329,7 @@ Every fixed word the issue prints is a label, so an issue reads in the deploymen
 is not named keeps its English default. `match_threshold` is declared. It is best calibrated by a judged
 sample on the deployment's own corpus, as `story_matching.md` describes. The week-ahead follow-up has its own
 `follow_up_threshold` (above); the memory across issues uses the match threshold and `repeat_days`. `skip_dates`
-and `persona` (`enabled`, `name`, `card`, `assets`, `picture_px`) are the deployment's.
+and `persona` (`enabled`, `name`, `role`, `card`, `assets`, `picture_px`, `sign_off_px`) are the deployment's.
 
 Delivery uses `outbound_mail` in `app_config.json` (`core/digest/mail_sender.py`): STARTTLS on the submission
 port, credentials from the machine's overlay, or `from_mailbox` to sign in with one mail source's account.

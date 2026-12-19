@@ -479,7 +479,7 @@ images 1.4s · sent 1
 
 `week ahead N (K followed up)` counts the items a story of the window followed (`(fresh)` while the week-ahead
 issue is new and none is looked for); `N shown recently, left out` the stories a recent issue already showed. Written
-as a persona, `mood X (picture)` is the issue's emotion and the picture that stood beside the intro, and
+as a persona, `mood X (picture)` is the issue's emotion and the portrait in its byline, and
 `outro N words` or `no outro` whether it closed with a line of its own.
 
 With `markup` on, `bold n/m` counts the written stories whose bold phrase was found in their text, and

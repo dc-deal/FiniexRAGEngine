@@ -362,7 +362,7 @@ class InlineImage:
 
 @dataclass(frozen=True)
 class MascotPicture:
-    """One of the mascot's pictures as the issue shows it: inline (`cid:`), at its shown size."""
+    """One of the mascot's round portraits as the issue shows it: inline (`cid:`), at its shown size."""
     image: InlineImage
     width: int
     height: int
@@ -372,10 +372,12 @@ class MascotPicture:
 
 @dataclass(frozen=True)
 class MascotShown:
-    """The mascot in one issue: its picture beside the intro, its sign-off picture and name beside the outro."""
+    """The mascot in one issue: its byline above the intro (name, role, the portrait for the issue's emotion) and
+    its signature under the outro (the sign-off portrait, name, role)."""
     intro: Optional[MascotPicture] = None
     outro: Optional[MascotPicture] = None
     name: str = ''
+    role: str = ''
 
 
 @dataclass

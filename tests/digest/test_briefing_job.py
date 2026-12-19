@@ -401,29 +401,34 @@ def _persona_answer(outro: str) -> PersonaBriefingAnswer:
                                  mood='calm', outro=outro)
 
 
-def test_written_as_the_persona_the_issue_shows_its_mood_beside_the_intro_and_signs_the_outro(tmp_path):
+def test_written_as_the_persona_the_issue_opens_with_its_byline_and_signs_the_outro(tmp_path):
     config = _config(tmp_path / 'out', max_words=200, refuse_over_words=300, prompt_version=10,
-                     persona=BriefingPersonaConfig(enabled=True, name='Pip', picture_px=40))
+                     persona=BriefingPersonaConfig(enabled=True, name='Pip', role='Market robot', picture_px=64,
+                                                   sign_off_px=32))
     mascot, sender = _mascot(tmp_path / 'set'), _Sender()
     result = _StubbedJob(config, _Writer(_persona_answer('And finally: a horse beat the robot.')), sender,
                          _selection(), mascot=mascot).run(_NOW, send=True)
-    assert [image.cid for image in sender.related] == ['mascot-emotes-coffee@briefing', 'mascot-emotes-wink@briefing']
+    # Each portrait at its configured diameter: the byline's emotion, the signature's sign-off.
+    assert [image.cid for image in sender.related] == ['mascot-emotes-coffee-64@briefing',
+                                                       'mascot-emotes-wink-32@briefing']
     assert (result.mood, result.mood_picture, result.outro_words) == ('calm', 'emotes.coffee', 7)
     assert 'mood calm (emotes.coffee), outro 7 words' in format_census(result)
     kept = Path(result.preview).read_text(encoding='utf-8')
-    assert 'And finally: a horse beat the robot.' in kept and '— Pip' in kept and 'alt="Pip, calm"' in kept
+    assert 'And finally: a horse beat the robot.' in kept and 'alt="Pip, calm"' in kept
+    assert kept.count('>Pip</p>') == 2 and kept.count('>Market robot</p>') == 2      # the byline and the signature
     assert 'cid:' not in kept                                                # the kept page opens on its own
 
     # No story invited an outro: the intro's picture only, and the census says so.
     quiet = _StubbedJob(config.model_copy(update={'output_dir': str(tmp_path / 'q')}), _Writer(_persona_answer('')),
                         _Sender(), _selection(), mascot=mascot).run(_NOW, send=False)
     assert quiet.outro_words == 0 and 'mood calm (emotes.coffee), no outro' in format_census(quiet)
-    assert '— Pip' not in Path(quiet.preview).read_text(encoding='utf-8')
+    assert Path(quiet.preview).read_text(encoding='utf-8').count('>Pip</p>') == 1     # the byline, no signature
     # The call failed: no emotion was named, so the mascot stays out of the issue that still goes out.
     failed = _StubbedJob(config.model_copy(update={'output_dir': str(tmp_path / 'f')}),
                          _Writer(BriefingWriteError('refused', None)), _Sender(), _selection(), mascot=mascot)
     outcome = failed.run(_NOW, send=True)
     assert outcome.sent == 1 and outcome.mood == '' and 'mood' not in format_census(outcome)
+    assert '>Pip</p>' not in Path(outcome.preview).read_text(encoding='utf-8')      # nor its byline
 
 
 class _Images:
