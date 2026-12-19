@@ -429,6 +429,28 @@ def test_the_mascot_stands_beside_the_intro_and_signs_the_outro_in_both_renderin
     assert 'And finally: the horse won.' in bare.html and 'cid:' not in bare.html and '— Kit' not in bare.html
 
 
+def test_a_list_in_the_intro_is_a_list_and_the_models_markdown_never_shows_as_asterisks(tmp_path):
+    """19 December, the first issue written as a persona: the top three came back as '- **Washington:** …' lines,
+    printed with their asterisks and dashes. A run of '- ' lines is a list like the issue's others, a list line's
+    leading label stays bold, and any other Markdown emphasis is dropped, in both renderings."""
+    config = _persona_config(tmp_path)
+    selection = _selection()
+    answer = _persona_answer()
+    answer['intro'] = ('Good morning, a **curious** contrast.\n\n- **Washington:** a hearing.\n- **Chips:** shares '
+                       'fell.\n\nMore on Monday.')
+    answer['top'][0]['title'] = '**Rates** held'
+    text = complete_text(selection, PersonaBriefingAnswer(**answer), config)[0]
+    issue = render_issue(selection, text, config, _NOW)
+    assert '**' not in issue.html and '**' not in issue.text
+    assert '<ul class="fx-intro" style="margin:0 0 10px;padding-left:18px;color:#444444">' in issue.html  # recoloured
+    assert ('<li style="margin:0 0 4px"><strong style="font-weight:700">Washington:</strong> a hearing.</li>'
+            '<li style="margin:0 0 4px"><strong style="font-weight:700">Chips:</strong> shares fell.</li></ul>'
+            in issue.html)
+    assert 'a curious contrast.</p>' in issue.html and '>Rates held</p>' in issue.html
+    assert issue.html.index('</ul>') < issue.html.index('More on Monday.')
+    assert '- Washington: a hearing.' in issue.text and '- Rates held' in issue.text
+
+
 def test_a_text_is_cut_at_a_sentence_end_never_mid_word():
     """The model copies what it is given: an outcome line once ended in '… Senator John Kenn'."""
     text = 'Senators rebuked the chief. Both parties joined in. Republican Senator John Kennedy said more.'

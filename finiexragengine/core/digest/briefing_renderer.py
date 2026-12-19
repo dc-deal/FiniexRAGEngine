@@ -92,9 +92,24 @@ def prose_words(text: BriefingText) -> int:
     return sum(len(_WORD.findall(part)) for part in parts)
 
 
-def paragraphs(text: str) -> List[str]:
-    """A written text's paragraphs: split at blank lines or line breaks, empty ones dropped."""
+# Markdown emphasis a model adds on its own (`**Washington:**`, 2026-12-19): never shown as asterisks.
+_EMPHASIS = re.compile(r'\*\*(.+?)\*\*|__(.+?)__')
+_LEAD = re.compile(r'^\*\*(.+?)\*\*\s*')
+
+
+def unmarked(text: str) -> str:
+    """A written text without Markdown emphasis: the words stay, the markers go."""
+    return _EMPHASIS.sub(lambda match: match.group(1) or match.group(2), text or '').replace('**', '')
+
+
+def raw_paragraphs(text: str) -> List[str]:
+    """A written text's paragraphs as the model wrote them: split at blank lines or line breaks, empty ones dropped."""
     return [part.strip() for part in re.split(r'\n\s*\n|\n', text or '') if part.strip()]
+
+
+def paragraphs(text: str) -> List[str]:
+    """A written text's paragraphs, without Markdown emphasis."""
+    return [unmarked(part) for part in raw_paragraphs(text)]
 
 
 _BOLD_WORDS = (2, 8)               # a bold phrase outside this many words marks nothing
@@ -157,12 +172,34 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
         return ' · '.join(parts)
 
     def body_of(written: str, role: str = 'text', style: str = 'margin:0 0 8px', bold: str = '') -> str:
+        """A written text as paragraphs; a run of lines starting '- ' is a list, like the issue's other lists, and
+        a list line's leading `**label**` stays bold — a skimming aid the model meant. Any other Markdown
+        emphasis is dropped, never shown as asterisks."""
         nonlocal bolded
-        parts = [escape(part) for part in paragraphs(written)]
+        blocks: List[Tuple[str, str]] = []                 # ('p' | 'li', escaped html)
+        for part in raw_paragraphs(written):
+            if part.startswith('- ') and part[2:].strip():
+                entry = part[2:].strip()
+                lead = _LEAD.match(entry)
+                head = (f'<strong style="font-weight:700">{escape(unmarked(lead.group(1)))}</strong> '
+                        if lead else '')
+                blocks.append(('li', head + escape(unmarked(entry[lead.end():] if lead else entry))))
+            else:
+                blocks.append(('p', escape(unmarked(part))))
+        parts = [html_part for _kind, html_part in blocks]
         if bold and config.markup:
             parts, found = bold_once(parts, bold)
             bolded += found
-        return ''.join(f'<p {css(role, style)}>{part}</p>' for part in parts)
+        rendered: List[str] = []
+        for index, ((kind, _before), part) in enumerate(zip(blocks, parts)):
+            if kind == 'p':
+                rendered.append(f'<p {css(role, style)}>{part}</p>')
+                continue
+            opens = index == 0 or blocks[index - 1][0] != 'li'
+            closes = index == len(blocks) - 1 or blocks[index + 1][0] != 'li'
+            rendered.append((f'<ul {css(role, "margin:0 0 10px;padding-left:18px")}>' if opens else '')
+                            + f'<li style="margin:0 0 4px">{part}</li>' + ('</ul>' if closes else ''))
+        return ''.join(rendered)
 
     def tile(shows: Optional[StoryTile]) -> str:
         if shows is None:
@@ -178,7 +215,7 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
         divider = f'<div class="fx-divider" style="border-top:1px solid {c["divider"]};margin:0 0 16px"></div>'
         return divider.join(
             tile(images.get((section_id, index)))
-            + f'<p {css("text", f"font-weight:600;font-size:{size}px;margin:0 0 4px")}>{escape(w.title)}</p>'
+            + f'<p {css("text", f"font-weight:600;font-size:{size}px;margin:0 0 4px")}>{escape(unmarked(w.title))}</p>'
             f'{body_of(w.text, bold=w.bold)}<p {css("meta", "margin:0 0 18px;font-size:12px")}>{m}</p>'
             for index, (w, m) in enumerate(zip(written, metas)))
 
@@ -219,7 +256,7 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
     more = ''
     if text.more:
         more = section(labels['more']) + '<ul style="margin:0 0 8px;padding-left:18px">' + ''.join(
-            f'<li style="margin:0 0 8px">{escape(line)}<br><span {css("meta", "font-size:12px")}>{meta(item)}</span></li>'
+            f'<li style="margin:0 0 8px">{escape(unmarked(line))}<br><span {css("meta", "font-size:12px")}>{meta(item)}</span></li>'
             for line, item in zip(text.more, selection.more)) + '</ul>'
     tech = ''
     if text.tech:
@@ -227,7 +264,7 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
     if text.tech_more:
         tech += (f'<p {css("text", "margin:0 0 4px;font-size:13px;font-weight:600")}>{escape(labels["tech_more"])}</p>'
                  '<ul style="margin:0 0 8px;padding-left:18px;font-size:13px">' + ''.join(
-                     f'<li>{escape(line)} <span {css("note", "font-size:11px")}>· {meta(item)}</span></li>'
+                     f'<li>{escape(unmarked(line))} <span {css("note", "font-size:11px")}>· {meta(item)}</span></li>'
                      for line, item in zip(text.tech_more, selection.tech_more)) + '</ul>')
     feeds = ''
     if text.feeds:
@@ -285,7 +322,7 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
                                                    f'{labels["also_at"]} {c.link}' if c.link else '') if part)
 
     def plain_story(w: WrittenItem, metaline: str) -> List[str]:
-        return [f'- {w.title}'] + [f'  {part}' for part in paragraphs(w.text)] + [metaline]
+        return [f'- {unmarked(w.title)}'] + [f'  {part}' for part in paragraphs(w.text)] + [metaline]
 
     plain: List[str] = [subject, ''] + paragraphs(text.intro) + ['', labels['top'].upper()]
     for w, c in zip(text.top, selection.top):
@@ -293,7 +330,7 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
     if text.more:
         plain += ['', labels['more'].upper()]
         for line, c in zip(text.more, selection.more):
-            plain += [f'- {line}', plain_meta(c)]
+            plain += [f'- {unmarked(line)}', plain_meta(c)]
     for title, entries in ((labels['week_ahead'], text.week_ahead), (labels['today'], text.today),
                            (labels['outcomes'], outcome_lines)):
         if entries:
