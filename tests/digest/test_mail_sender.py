@@ -137,4 +137,7 @@ def test_inline_images_travel_inside_every_copy():
         parts = {part.get_content_type(): part for part in message.walk()}
         assert 'multipart/related' in parts and parts['image/png']['Content-ID'] == '<tile_Q1_x@briefing>'
         assert parts['image/png'].get_payload(decode=True) == b'\x89PNG tile'
+        # Shown in place, never listed as an attachment: inline, and no file name (operator, 2026-12-16).
+        assert parts['image/png'].get_content_disposition() == 'inline'
+        assert parts['image/png'].get_filename() is None
     assert len(_FakeSmtp.messages) == 2
