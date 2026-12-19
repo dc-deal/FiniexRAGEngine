@@ -492,7 +492,9 @@ The end of the line is the outcome:
   or an over-long answer does not stop an issue: it goes out with a `note:`.
 
 The rendered issue is kept under `<output_dir>/<briefing_id>/issue_<date>_<time>.html` either way, its
-selection beside it as `.json` (why each story is in it), and the last sent issue date in `state.json`. At startup the engine logs `briefing <id> scheduled — next
+selection beside it as `.json` (why each story is in it), and the last sent issue date in `state.json`. From
+outside: `GET /v1/briefings/<id>/issues?from=&to=` lists them and `…/issues/<name>` serves one (grant
+`briefings:<id>`). At startup the engine logs `briefing <id> scheduled — next
 issue …`, or why it was not scheduled. `python -m finiexragengine.cli.briefing_cli --briefing <id>` renders
 the issue the next run would send (one paid call); its spend is in `cost_log` under section `briefing`.
 
@@ -1005,6 +1007,7 @@ database and no shell, and `POST /run` is not registered in production, so nothi
 | `GET /v1/configs` · `/{name}` | `configs:<name>` | the **effective** configuration this process runs — `app`, `pipelines`, `source_sets` — `user_configs/` included, credentials masked |
 | `GET /v1/dashboard/{name}` | `dashboard:<view>` | the live console's state as **one reading** — the stage rows, the breaking episodes, the activity feed and the verdicts behind them, stamped with the engine's own clock (`engine` is the only view). `503` when this process runs no workers: nothing is collecting, which is a different fact from nothing happening |
 | `GET /v1/mail/{name}` | `mail:<name>` | `status`: each e-mail source (#138) — state, extract mode, last poll and success, failure and since when, mails/stories/refusals today and this week, extract backlog. No account, no address. A configured source this process does not poll answers its stored counts as `not_polled_here`. `sample` (`mail:sample`, a grant of its own): `?sender=…&n=…` — the raw text of a sender's newest extracted mails beside their stories; subscriber content, the judge's view of one newsletter format |
+| `GET /v1/briefings/{id}/issues?from=&to=` · `/{id}/issues/{name}` | `briefings:<id>` | a briefing's kept issues, newest first — each issue's page and its selection by date and hour — and one of them: the page as sent (images inlined) or the selection behind it (`briefing.md`) |
 | `GET /v1/packages/health` · `/v1/packages/schedule` | *open* | the signal packages' verdict and clock: reasons, next weekly and special run, a run in flight, each source's last run (private pipelines by alias); the weekly runs ahead, the special runs, the limits (`signal_packages.md`) |
 | `GET /v1/packages` · `/ledger` | `packages:<id>` | the packages this token may fetch (`?unacknowledged=true`), and every step of each — downloads with their bytes, receipts, refusals |
 | `GET /v1/packages/{id}` · `/{id}/zip` | `packages:<id>` | one package's manifest (with its receipt), and its zip (`Range` → 206) |

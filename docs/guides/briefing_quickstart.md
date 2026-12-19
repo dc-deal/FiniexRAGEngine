@@ -92,7 +92,8 @@ python -m finiexragengine.cli.briefing_cli --briefing <your id>                 
 python -m finiexragengine.cli.briefing_cli --briefing <your id> --send --to you@example.com
 ```
 
-The preview lands under `data/briefings/<your id>/` as HTML, with the selection beside it as JSON. Each run
+The preview lands under `data/briefings/<your id>/` as HTML, with the selection beside it as JSON. On a server,
+`GET /v1/briefings/<your id>/issues` lists them for a token granted `briefings:<your id>`. Each run
 makes one writing call, about 1.5 cents with gpt-6.1-terra. A test send to `--to` is not counted as the day's issue.
 
 ## 8 · Switch it on

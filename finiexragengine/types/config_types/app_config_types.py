@@ -18,9 +18,10 @@ from finiexragengine.utils.quiet_minutes import quiet_minute_of_day
 # than turn into a silent denial nobody can see (engineering_rules.md, closed vocabularies).
 # `packages` and `receipts` are the signal packages' consumer surfaces, named as the collector's tick
 # packages name them so one client reads both services; `package_schedule` is the operator's.
+# `briefings` reads a briefing's kept issues (`briefings:<briefing_id>`), for remote maintenance.
 GRANT_SURFACES: Tuple[str, ...] = ('reports', 'pipelines', 'logs', 'configs',
                                   'diagnose', 'dashboard', 'mail',
-                                  'packages', 'receipts', 'package_schedule')
+                                  'packages', 'receipts', 'package_schedule', 'briefings')
 
 
 class ConsumerToken(ConsumerTokenBase):

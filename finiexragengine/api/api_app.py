@@ -15,6 +15,7 @@ from finiex_auth.rate_limiter import RateLimiter, build_rate_limit_dependency
 from finiex_auth.token_registry import TokenRegistry
 
 from finiexragengine.api.endpoints.archive_router import build_archive_router
+from finiexragengine.api.endpoints.briefing_router import build_briefing_router
 from finiexragengine.api.endpoints.build_router import build_build_router
 from finiexragengine.api.endpoints.envelopes_router import build_envelopes_router
 from finiexragengine.api.endpoints.health_router import (
@@ -698,6 +699,10 @@ def create_app(attach_runners: Optional[bool] = None,
         protected_extra.append(build_mail_router(
             tokens, sorted(config_manager.get_config().mail.mailboxes), MailStore(database_url),
             supervisor.mail_statuses if supervisor is not None else (lambda: [])))
+    # A briefing's kept issues (2026-12-19), behind `briefings:<id>` — what a file copy from the server answered.
+    briefings = {briefing.briefing_id: Path(briefing.output_dir) / briefing.briefing_id
+                 for briefing in config_manager.build_briefing_registry().list_briefings()}
+    protected_extra.append(build_briefing_router(briefings, build_grant_dependency(tokens)))
     app.include_router(_build_protected_router(
         registry, api_config, tokens, outcome_store=outcome_store,
         extra_routers=protected_extra,

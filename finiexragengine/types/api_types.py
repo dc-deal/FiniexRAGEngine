@@ -398,6 +398,21 @@ class ArchiveDayEntry(BaseModel):
     exported: bool
 
 
+class BriefingIssueEntry(BaseModel):
+    """One kept file of a briefing's issue: its page (`html`) or the selection it was written from (`json`)."""
+    name: str
+    issue_date: str                  # YYYY-MM-DD, the briefing's own zone
+    slot: str                        # HH:MM — a scheduled issue at its slot, a test send at another time
+    kind: str                        # 'html' or 'json'
+    bytes: int
+
+
+class BriefingIssueList(BaseModel):
+    """`GET /v1/briefings/{briefing_id}/issues` — the kept issues, newest first."""
+    briefing_id: str
+    issues: List[BriefingIssueEntry] = Field(default_factory=list)
+
+
 class ArchiveDays(BaseModel):
     """`GET /v1/pipelines/{id}/archive/days` — where the series starts and how big each day is, so a
     caller can plan its bounded `/archive` windows before pulling anything."""

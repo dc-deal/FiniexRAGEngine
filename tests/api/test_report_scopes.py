@@ -18,6 +18,7 @@ from finiex_auth.token_registry import TokenRegistry
 
 from finiexragengine.api.api_app import _build_protected_router
 from finiexragengine.api.endpoints.archive_router import build_archive_router
+from finiexragengine.api.endpoints.briefing_router import build_briefing_router
 from finiexragengine.api.endpoints.mail_router import build_mail_router
 from finiexragengine.api.endpoints.package_router import build_package_routers
 from finiexragengine.api.endpoints.report_router import build_report_router
@@ -258,6 +259,7 @@ def test_no_route_with_an_identity_segment_is_ungated(clean_db: str, tmp_path) -
                                  build_grant_dependency(tokens)),
             build_mail_router(tokens, ['newsletter_a'], None, lambda: []),
             gated_packages,
+            build_briefing_router({'morning': tmp_path / 'briefings'}, build_grant_dependency(tokens)),
         ]))
     client = TestClient(app)
 
@@ -285,7 +287,10 @@ def test_no_route_with_an_identity_segment_is_ungated(clean_db: str, tmp_path) -
                   # 2026-09-13: the series beyond the replay window — the same `pipelines:<id>`
                   # grant as `/latest`, so a token holding nothing must be refused here too.
                   ('/v1/pipelines/{pipeline_id}/archive', 'get'),
-                  ('/v1/pipelines/{pipeline_id}/archive/days', 'get')],
+                  ('/v1/pipelines/{pipeline_id}/archive/days', 'get'),
+                  # 2026-12-19: a briefing's kept issues, behind `briefings:<id>` — newsletter content.
+                  ('/v1/briefings/{briefing_id}/issues', 'get'),
+                  ('/v1/briefings/{briefing_id}/issues/{name}', 'get')],
         # Any value will do: the grant is refused before the name is resolved, which is the point.
         fill=lambda name: 'crypto_sentiment' if name == 'pipeline_id' else 'source_health')
     assert len(walked) >= 3
