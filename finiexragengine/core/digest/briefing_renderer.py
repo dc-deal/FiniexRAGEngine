@@ -21,6 +21,12 @@ to both sides. The intro follows at the column's full width. When the persona ad
 closes them: the sign-off portrait with the name and the role beside it. Both are tables, never floats — Outlook's
 Word engine ignores most floats and every client keeps a table as drawn — and the portraits carry their own white
 disc (`mascot.py`), so they look the same on the light and the dark issue.
+
+With a second correspondent, a field-report day opens with both heads side by side, the persona first; the intro
+ends with the handover, and her report follows in a block with a thin bar in her colour, its label in the accent.
+Every story's source line starts with the name of the one who covers it, semibold, in the line's own colour. The
+editorial of two closes every issue the persona wrote, each line led by its speaker's name, and both signatures stand
+under it side by side.
 """
 import html
 import re
@@ -90,6 +96,9 @@ def prose_words(text: BriefingText) -> int:
     """The words the model wrote — what the instruction's budget is about. Source lines, tags and links come on
     top and are not the model's to shorten."""
     parts: List[str] = [text.intro, text.outro, *text.more, *text.tech_more, *text.week_ahead, *text.today]
+    parts += [line.text for line in text.editorial]
+    if text.field_report is not None:
+        parts.append(text.field_report.text)
     parts += [f'{item.title} {item.text}' for item in [*text.top, *text.tech, *text.feeds]]
     parts += [f'{outcome.date} {outcome.item} {outcome.result}' for outcome in text.outcomes]
     return sum(len(_WORD.findall(part)) for part in parts)
@@ -156,6 +165,17 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
 
     def link(url: str, label: str) -> str:
         return f'<a href="{escape(url, quote=True)}" {css("link", "")}>{escape(label)}</a>'
+
+    def who(by: str) -> str:
+        """The name a mark stands for ('' = no mark, or no second correspondent shown)."""
+        if mascot is None or not mascot.co_name or not by:
+            return ''
+        return mascot.co_name if by == 'co' else mascot.name
+
+    def mark(by: str) -> str:
+        """A story's mark at the start of its source line: the name, semibold, in the line's own colour."""
+        name = who(by)
+        return f'<span style="font-weight:600">{escape(name)}</span> · ' if name else ''
 
     def meta(chosen: BriefingItem) -> str:
         parts = [escape(chosen.source_name)]
@@ -231,11 +251,32 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
                 + f'cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;{style}"><tr>'
                 + cells + '</tr></table>')
 
+    def two_heads(shown: MascotShown) -> str:
+        """A field-report day's byline: both heads side by side, the persona first — each its name and role above
+        its portrait — between two hairlines at the portraits' height."""
+        def head(name: str, role: str, picture: Optional[MascotPicture]) -> str:
+            words = (f'<p {css("text", "margin:0;text-align:center;font-size:16px;font-weight:600")}>'
+                     f'{escape(name)}</p>' if name else '')
+            words += (f'<p {css("meta", "margin:0 0 8px;text-align:center;font-size:12px;white-space:nowrap")}>'
+                      f'{escape(role)}</p>' if role else '')
+            image = (f'<img src="cid:{picture.image.cid}" width="{picture.width}" height="{picture.height}" '
+                     f'alt="{escape(picture.alt, quote=True)}" style="display:block;border:0;margin:0 auto">'
+                     if picture is not None else '')
+            return f'<td width="200" valign="top" align="center" style="width:200px;padding:0 4px">{words}{image}</td>'
+        drop = (shown.intro.height // 2 if shown.intro is not None else 38)
+        line = (f'<td valign="bottom" style="padding:0 10px {drop}px"><div class="fx-hairline" style="border-top:1px '
+                f'solid {c["faint"]};font-size:1px;line-height:1px">&nbsp;</div></td>')
+        return ('<div style="margin:0 0 14px">' + table(
+            line + head(shown.name, shown.role, shown.intro) + head(shown.co_name, shown.co_role, shown.co_report)
+            + line, '', wide=True) + '</div>')
+
     def byline(shown: Optional[MascotShown]) -> str:
         """The persona's byline under the title: its name, its role, and its portrait centred on a hairline that
         runs out to both sides — a three-cell table, the hairlines in the outer cells."""
         if shown is None:
             return ''
+        if shown.co_report is not None:
+            return two_heads(shown)
         heads = ''
         if shown.name:
             heads += (f'<p {css("text", "margin:0;text-align:center;font-size:16px;font-weight:600")}>'
@@ -253,19 +294,56 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
             f'<td width="50%" valign="middle" style="padding:0 32px 0 14px">{hairline}</td>',
             f'margin:{"8px" if heads else "0"} 0 0', wide=True) + '</div>')
 
+    def signed(name: str, role: str, picture: Optional[MascotPicture]) -> str:
+        """One signature's cells: the sign-off portrait, the name and the role beside it."""
+        words = ''
+        if name:
+            words += f'<p {css("text", "margin:0;font-size:14px;font-weight:600")}>{escape(name)}</p>'
+        if role:
+            words += f'<p {css("meta", "margin:0;font-size:12px")}>{escape(role)}</p>'
+        cells = (f'<td width="{picture.width}" valign="middle" style="width:{picture.width}px;'
+                 f'padding:0 12px 0 0">{portrait(picture)}</td>' if picture is not None else '')
+        return cells + (f'<td valign="middle">{words}</td>' if words else '')
+
     def signature(shown: Optional[MascotShown]) -> str:
-        """The persona's signature under its outro: the sign-off portrait, the name and the role beside it."""
+        """The persona's signature under its outro."""
         if shown is None:
             return ''
-        words = ''
-        if shown.name:
-            words += f'<p {css("text", "margin:0;font-size:14px;font-weight:600")}>{escape(shown.name)}</p>'
-        if shown.role:
-            words += f'<p {css("meta", "margin:0;font-size:12px")}>{escape(shown.role)}</p>'
-        cells = (f'<td width="{shown.outro.width}" valign="middle" style="width:{shown.outro.width}px;'
-                 f'padding:0 12px 0 0">{portrait(shown.outro)}</td>' if shown.outro is not None else '')
-        cells += f'<td valign="middle">{words}</td>' if words else ''
+        cells = signed(shown.name, shown.role, shown.outro)
         return table(cells, 'margin:6px 0 0') if cells else ''
+
+    def signatures(shown: Optional[MascotShown]) -> str:
+        """Both signatures under the editorial, side by side, the persona first — each a table in its own cell."""
+        if shown is None:
+            return ''
+        cells = ''.join(f'<td valign="middle" style="padding:0 24px 0 0">{table(own, "")}</td>'
+                        for own in (signed(shown.name, shown.role, shown.outro),
+                                    signed(shown.co_name, shown.co_role, shown.co_outro)) if own)
+        return table(cells, 'margin:10px 0 0') if cells else ''
+
+    def field_report() -> str:
+        """The handover closing the intro, then her report in a block with a thin bar in her colour."""
+        report = text.field_report
+        if report is None or mascot is None or not mascot.co_name:
+            return ''
+        bar = mascot.co_colour or c['accent']
+        label_style = ('margin:0 0 4px;font-size:12px;font-weight:600;letter-spacing:.06em;'
+                       'text-transform:uppercase')
+        return (body_of(text.handover, 'intro', 'margin:0 0 14px')
+                + table(f'<td width="3" style="width:3px;background:{bar}">&nbsp;</td>'
+                        f'<td style="padding:2px 0 2px 14px"><p {css("accent", label_style)}>'
+                        f'{escape(text.report_label)}</p>{body_of(report.text, "intro", "margin:0 0 4px")}</td>',
+                        'margin:0 0 6px', wide=True))
+
+    def editorial() -> str:
+        """The editorial of two after the divider, each line led by its speaker's name, and both signatures."""
+        if not text.editorial or mascot is None:
+            return ''
+        said = ''.join(f'<p {css("intro", "margin:0 0 8px")}><strong {css("text", "font-weight:600")}>'
+                       f'{escape(who(line.speaker) or line.speaker)}:</strong> {escape(unmarked(line.text))}</p>'
+                       for line in text.editorial)
+        return (f'<div class="fx-divider" style="border-top:1px solid {c["divider"]};margin:22px 0 14px"></div>'
+                + said + signatures(mascot))
 
     def section(label: str, note: str = '') -> str:
         style = ('font-size:13px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;'
@@ -297,7 +375,9 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
             for line, item in zip(text.more, selection.more)) + '</ul>'
     tech = ''
     if text.tech:
-        tech = section(labels['tech']) + stories(text.tech, [meta(item) for item in selection.tech], 16, 'tech')
+        tech = section(labels['tech']) + stories(text.tech, [mark(w.by) + meta(item)
+                                                             for w, item in zip(text.tech, selection.tech)], 16,
+                                                 'tech')
     if text.tech_more:
         tech += (f'<p {css("text", "margin:0 0 4px;font-size:13px;font-weight:600")}>{escape(labels["tech_more"])}</p>'
                  '<ul style="margin:0 0 8px;padding-left:18px;font-size:13px">' + ''.join(
@@ -306,13 +386,15 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
     feeds = ''
     if text.feeds:
         feeds = section(labels['feeds'], labels['feeds_note']) + stories(
-            text.feeds, [alarm_meta(e) for e in selection.unconfirmed], 16, 'feeds')
+            text.feeds, [mark(w.by) + alarm_meta(e) for w, e in zip(text.feeds, selection.unconfirmed)], 16, 'feeds')
     outro = ''
     if text.outro.strip():
         outro = (f'<div class="fx-divider" style="border-top:1px solid {c["divider"]};margin:22px 0 14px"></div>'
                  + body_of(text.outro, 'intro', 'margin:0 0 8px') + signature(mascot))
+    outro += editorial()
     footer = labels['footer'].format(threshold=_number(config.match_threshold, config))
-    top = section(labels['top']) + stories(text.top, [meta(item) for item in selection.top], 17, 'top')
+    top = section(labels['top']) + stories(text.top, [mark(w.by) + meta(item)
+                                                      for w, item in zip(text.top, selection.top)], 17, 'top')
     # Every story is built by now, so `shown` holds every tile used. Each file once, with its licence; a portrait
     # with its author, whom its licence asks to be named.
     credited: Dict[str, StoryImage] = {}
@@ -333,6 +415,7 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
             f'<div class="fx-rule" style="border-top:2px solid {c["accent"]};margin:0 0 14px"></div>'
             + byline(mascot)
             + body_of(text.intro, 'intro', 'margin:0 0 10px')
+            + field_report()
             + top
             + more
             + lines(labels['week_ahead'], text.week_ahead)
@@ -351,20 +434,26 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
             f'{style}</head><body class="fx-root" style="margin:0;padding:12px 0;background:{c["background"]}">'
             f'{root}</body></html>')
 
-    def plain_meta(c: BriefingItem) -> str:
+    def plain_meta(c: BriefingItem, by: str = '') -> str:
         when = local_time(c.sent_at, config) if c.sent_at is not None else ''
-        return '  ' + ' · '.join(part for part in (c.source_name, when, c.tag,
+        return '  ' + ' · '.join(part for part in (who(by), c.source_name, when, c.tag,
                                                    f'{labels["also_at"]} {c.link}' if c.link else '') if part)
 
     def plain_story(w: WrittenItem, metaline: str) -> List[str]:
         return [f'- {unmarked(w.title)}'] + [f'  {part}' for part in paragraphs(w.text)] + [metaline]
 
-    # The byline and the signature in one line each: 'Pip, AI correspondent'.
-    signed = ', '.join(part for part in (mascot.name, mascot.role) if part) if mascot is not None else ''
-    plain: List[str] = ([subject, ''] + ([signed, ''] if signed else []) + paragraphs(text.intro)
-                        + ['', labels['top'].upper()])
+    # The byline and the signature in one line each: 'Pip, AI correspondent'; with the second correspondent beside
+    # it on a field-report day, and under the editorial: 'Pip, AI correspondent · Pipette, AI foreign correspondent'.
+    lead_line = ', '.join(part for part in (mascot.name, mascot.role) if part) if mascot is not None else ''
+    co_line = ', '.join(part for part in (mascot.co_name, mascot.co_role) if part) if mascot is not None else ''
+    heads = ' · '.join(part for part in (lead_line, co_line if text.field_report is not None else '') if part)
+    plain: List[str] = ([subject, ''] + ([heads, ''] if heads else []) + paragraphs(text.intro))
+    if text.field_report is not None and mascot is not None and mascot.co_name:
+        plain += ['', *paragraphs(text.handover), '',
+                  f'— {text.report_label}: ' + ' '.join(paragraphs(text.field_report.text))]
+    plain += ['', labels['top'].upper()]
     for w, c in zip(text.top, selection.top):
-        plain += plain_story(w, plain_meta(c))
+        plain += plain_story(w, plain_meta(c, w.by))
     if text.more:
         plain += ['', labels['more'].upper()]
         for line, c in zip(text.more, selection.more):
@@ -376,7 +465,7 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
     if text.tech:
         plain += ['', labels['tech'].upper()]
         for w, c in zip(text.tech, selection.tech):
-            plain += plain_story(w, plain_meta(c))
+            plain += plain_story(w, plain_meta(c, w.by))
     if text.tech_more:
         plain += ['', labels['tech_more'].upper()] + [
             f'- {line}' + (f' · {labels["also_at"]} {c.link}' if c.link else '')
@@ -384,15 +473,20 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
     if text.feeds:
         plain += ['', labels['feeds'].upper(), labels['feeds_note']]
         for w, e in zip(text.feeds, selection.unconfirmed):
-            plain += plain_story(w, f'  {labels["recognised"]} {episode_line(e, config)}'
+            plain += plain_story(w, '  ' + (f'{who(w.by)} · ' if who(w.by) else '')
+                                    + f'{labels["recognised"]} {episode_line(e, config)}'
                                     + (f' · {e.trigger_url}' if e.trigger_url.startswith('http') else ''))
     if text.outro.strip():
-        plain += [''] + paragraphs(text.outro) + ([f'— {signed}'] if signed else [])
+        plain += [''] + paragraphs(text.outro) + ([f'— {lead_line}'] if lead_line else [])
+    if text.editorial and mascot is not None:
+        plain += [''] + [f'{who(line.speaker) or line.speaker}: {unmarked(line.text)}' for line in text.editorial]
+        plain.append('— ' + ' · '.join(part for part in (lead_line, co_line) if part))
     plain += ['', labels['legend'], footer] + ([labels['image_credits'].format(credits=credits)] if credits else [])
     inline = [InlineImage(cid=f'{shows.path.stem}@briefing', data=shows.path.read_bytes()) for shows in shown.values()]
     if mascot is not None:
         # Each picture once, though the intro and the outro may show the same one.
-        pictures = {picture.image.cid: picture.image for picture in (mascot.intro, mascot.outro)
+        pictures = {picture.image.cid: picture.image
+                    for picture in (mascot.intro, mascot.outro, mascot.co_report, mascot.co_outro)
                     if picture is not None}
         inline += list(pictures.values())
     marked = len(text.top) + len(text.tech) + len(text.feeds) if config.markup else 0

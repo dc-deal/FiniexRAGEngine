@@ -8,7 +8,9 @@ throughout — an issue always goes out. With `markup` on, the answer also carri
 phrase and the subjects its image may show (`MarkedBriefingAnswer`); the schema asks for them only then, so an
 instruction never meets fields it does not explain. Written as a persona (`persona` on), the instruction also
 reads the persona's character card, and the answer names one emotion for the issue (`mood`, from the mascot's closed
-list) and may add closing lines (`outro`). The call goes through the provider seam like the mail extract (`core/mail/mail_extractor.py`):
+list) and may add closing lines (`outro`). With a second correspondent (`persona.co`), both cards go in, every
+written story carries who covers it (`by`), and the outro gives way to her field report (when the data opens one),
+an editorial of two and the persona's scene (`CoBriefingAnswer`). The call goes through the provider seam like the mail extract (`core/mail/mail_extractor.py`):
 budget guard, retry loop, one `cost_log` row per attempt under its own section, and a versioned instruction whose
 body hash is resolved at assembly, so a missing template fails before the first issue rather than at 06:00.
 """
@@ -29,6 +31,11 @@ from finiexragengine.types.digest_types import (
     BriefingItem,
     BriefingSelection,
     BriefingText,
+    CoBriefingAnswer,
+    CoItem,
+    CoMarkedBriefingAnswer,
+    CoMarkedItem,
+    CoWindow,
     IndexedItem,
     IndexedLine,
     MarkedBriefingAnswer,
@@ -70,9 +77,10 @@ def clip_sentences(text: str, chars: int) -> str:
     return text[:chars].rsplit(' ', 1)[0].rstrip(',;:–-') + ' …'
 
 
-def writer_input(selection: BriefingSelection) -> Dict[str, Any]:
+def writer_input(selection: BriefingSelection, co: Optional[CoWindow] = None) -> Dict[str, Any]:
     """The data block the instruction reads — facts only, no links, tags or engine numbers: the model writes
-    the prose, and everything it must not alter is added by the renderer afterwards."""
+    the prose, and everything it must not alter is added by the renderer afterwards. With a second correspondent it
+    also says whether her field report is open today and which scenes are, with when each fits."""
     def stories(items: Sequence[BriefingItem], chars: int, context: bool = False) -> List[Dict[str, Any]]:
         found = []
         for index, item in enumerate(items):
@@ -82,7 +90,7 @@ def writer_input(selection: BriefingSelection) -> Dict[str, Any]:
                 entry['context'] = [clip_sentences(text, _CONTEXT_CHARS) for text in item.context]
             found.append(entry)
         return found
-    return {'top': stories(selection.top, _FACTS_CHARS, context=True),
+    data: Dict[str, Any] = {'top': stories(selection.top, _FACTS_CHARS, context=True),
             'more': stories(selection.more, _MORE_CHARS),
             'tech': stories(selection.tech, _FACTS_CHARS, context=True),
             'tech_more': stories(selection.tech_more, _MORE_CHARS),
@@ -94,6 +102,10 @@ def writer_input(selection: BriefingSelection) -> Dict[str, Any]:
                             'follow_ups': [{'source': follow.source, 'text': follow.text}
                                            for follow in entry.follow_ups]}
                            for entry in selection.week_ahead]}
+    if co is not None:
+        data['field_report_open'] = co.report
+        data['scenes'] = [{'scene': name, 'when': when} for name, when in co.scenes.items()]
+    return data
 
 
 class BriefingWriteError(LLMError):
@@ -122,9 +134,10 @@ def _by_index(entries: Sequence[Indexed], count: int) -> Dict[int, Indexed]:
 
 def _written(entry: IndexedItem) -> WrittenItem:
     """A written story as the renderer reads it, with its markup when the answer carried one."""
+    by = entry.by if isinstance(entry, (CoItem, CoMarkedItem)) else ''
     if isinstance(entry, MarkedItem):
-        return WrittenItem(title=entry.title, text=entry.text, bold=entry.bold, images=list(entry.images))
-    return WrittenItem(title=entry.title, text=entry.text)
+        return WrittenItem(title=entry.title, text=entry.text, bold=entry.bold, images=list(entry.images), by=by)
+    return WrittenItem(title=entry.title, text=entry.text, by=by)
 
 
 def complete_text(selection: BriefingSelection, answer: Optional[BriefingAnswer],
@@ -191,12 +204,16 @@ def complete_text(selection: BriefingSelection, answer: Optional[BriefingAnswer]
                         more=lines(selection.more, answer.more), tech=items(selection.tech, answer.tech),
                         tech_more=lines(selection.tech_more, answer.tech_more), feeds=feeds(answer.feeds),
                         week_ahead=answer.week_ahead, today=answer.today, outcomes=answer.outcomes,
-                        mood=getattr(answer, 'mood', ''), outro=getattr(answer, 'outro', ''))
+                        mood=getattr(answer, 'mood', ''), outro=getattr(answer, 'outro', ''),
+                        field_report=getattr(answer, 'field_report', None),
+                        editorial=list(getattr(answer, 'editorial', [])), scene=getattr(answer, 'scene', ''))
     return text, fallbacks
 
 
 def answer_shape(config: BriefingConfig) -> Type[BriefingAnswer]:
     """The answer model for the briefing's switches — only the fields its instruction explains."""
+    if config.persona.enabled and config.persona.co.enabled:
+        return CoMarkedBriefingAnswer if config.markup else CoBriefingAnswer
     if config.persona.enabled:
         return PersonaMarkedBriefingAnswer if config.markup else PersonaBriefingAnswer
     return MarkedBriefingAnswer if config.markup else BriefingAnswer
@@ -206,26 +223,34 @@ class BriefingWriter:
     """Writes one issue's prose with the briefing's instruction and model."""
 
     def __init__(self, provider: AbstractLLMProvider, prompts: PromptBuilder, config: BriefingConfig,
-                 price: Optional[ModelPrice]) -> None:
+                 price: Optional[ModelPrice], co_card: Optional[Path] = None, co_name: str = '') -> None:
         self._provider = provider
         self._prompts = prompts
         self._config = config
         self._price = price
+        self._co_name = co_name
         # Resolved once: a missing template fails at assembly, not on the morning of an issue.
         self._prompt_hash = prompts.metadata(config.prompt_name, str(config.prompt_version)).content_hash
-        # The persona's character card, read once; a missing card fails at assembly too.
+        # The persona's character card, read once; a missing card fails at assembly too. The second correspondent's
+        # card is handed in by the assembly, which resolves it from the set's index.
         self._card = Path(config.persona.card).read_text(encoding='utf-8') if config.persona.enabled else ''
+        self._co_card = Path(co_card).read_text(encoding='utf-8') if co_card is not None else ''
 
     @property
     def prompt_hash(self) -> str:
         return self._prompt_hash
 
-    def write(self, selection: BriefingSelection, issue_date: str) -> WrittenBriefing:
+    def write(self, selection: BriefingSelection, issue_date: str, co: Optional[CoWindow] = None) -> WrittenBriefing:
+        """One issue's prose; `co` says what the second correspondent may do today (None = none configured)."""
         config = self._config
+        # With a second correspondent the instruction always reads her card (the schema asks for her fields); a
+        # caller that names no window opens nothing.
+        co = (co or CoWindow(report=False, scenes={})) if self._co_card else None
         prompt = self._prompts.render(
             config.prompt_name, str(config.prompt_version), title=config.title, max_words=config.max_words,
-            issue_date=issue_date, data=json.dumps(writer_input(selection), ensure_ascii=False),
-            persona=self._card, persona_name=config.persona.name)
+            issue_date=issue_date, data=json.dumps(writer_input(selection, co), ensure_ascii=False),
+            persona=self._card, persona_name=config.persona.name,
+            co=self._co_card if co is not None else '', co_name=self._co_name, co_role=config.persona.co.role)
         # The marked and persona schemas only for an instruction that explains them (checked against the version).
         shape = answer_shape(config)
         completion = self._provider.complete_structured(prompt, shape.model_json_schema())

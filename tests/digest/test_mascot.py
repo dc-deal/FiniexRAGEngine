@@ -13,7 +13,8 @@ from typing import get_args
 import pytest
 from PIL import Image
 
-from finiexragengine.core.digest.mascot import INTRO_MOMENTS, Mascot
+from finiexragengine.core.digest.mascot import INTRO_MOMENTS, Mascot, cast_problems
+from finiexragengine.types.config_types.briefing_types import BriefingPersonaConfig
 from finiexragengine.types.digest_types import MascotEmotion
 
 _ASSETS = Path(__file__).resolve().parents[2] / 'assets' / 'mascot'
@@ -120,6 +121,85 @@ def test_a_persona_shows_only_its_own_character_and_never_an_emoji(tmp_path):
     assert pipette.sign_off()['id'] == 'emotes.pipette.wink'
 
 
+def _two_characters(directory: Path) -> Path:
+    """A lead with a desk and a scene, and a second character with place, plain and weather pictures and a sign-off
+    — the shapes the field report and the scene are chosen from."""
+    pictures = [
+        ('pip', 'desk', 'calm', 'default', {}), ('pip', 'wink', 'playful', 'sign-off', {}),
+        ('pip', 'rack', 'confident', 'scene-a', {}), ('pip', 'cable', 'calm', 'scene-a', {}),
+        ('ana', 'city', 'confident', 'on-location', {'place': 'Capital City'}),
+        ('ana', 'harbour', 'pensive', 'on-location', {'place': 'the Harbour'}),
+        ('ana', 'notes', 'calm', 'on-location', {}), ('ana', 'mic', 'confident', 'on-location', {}),
+        ('ana', 'rain', 'determined', 'on-location', {'weather': 'rain'}),
+        ('ana', 'wink', 'playful', 'sign-off', {})]
+    (directory / 'emotes').mkdir(parents=True)
+    assets = []
+    for who, name, emotion, moment, extra in pictures:
+        Image.new('RGBA', (100, 80), (0, 0, 255, 255)).save(directory / 'emotes' / f'{who}-{name}.png')
+        assets.append({'id': f'emotes.{who}.{name}', 'file': f'emotes/{who}-{name}.png', 'category': 'emote',
+                       'character': who, 'emotion': emotion, 'moment': moment, **extra})
+    (directory / 'LEAD.md').write_text('# Lead', encoding='utf-8')
+    (directory / 'ANA.md').write_text('# Ana', encoding='utf-8')
+    index = {'persona': {'id': 'pip', 'name': 'Pip'}, 'assets': assets,
+             'characters': {'pip': {'name': 'Pip', 'card': 'LEAD.md', 'palette': ['#000000', '#0000ff']},
+                            'ana': {'name': 'Ana', 'card': 'ANA.md', 'palette': ['#000000', '#ff00aa']}},
+             'vocabulary': {'tone': {'positive': ['joy', 'playful', 'confident'],
+                                     'neutral': ['calm', 'pensive', 'determined'],
+                                     'concerned': ['unsure', 'serious']}}}
+    (directory / 'index.json').write_text(json.dumps(index), encoding='utf-8')
+    return directory
+
+
+def test_a_field_report_shows_the_place_else_a_plain_picture_by_feeling_and_never_another_place_or_weather(tmp_path):
+    ana = Mascot(_two_characters(tmp_path), 'ana')
+    assert ana.on_location('capital city', 'calm')['id'] == 'emotes.ana.city'          # case-insensitive
+    assert ana.on_location('Capital City, North Quarter', 'calm')['id'] == 'emotes.ana.city'
+    assert ana.on_location('Harbour', 'joy')['id'] == 'emotes.ana.harbour'             # 'the' is optional
+    assert ana.on_location('Capital Citylands', 'calm')['id'] == 'emotes.ana.notes'    # whole words only
+    # No picture of the place: by emotion, then tone, among those naming no place and no weather.
+    assert ana.on_location('Elsewhere', 'confident')['id'] == 'emotes.ana.mic'
+    assert ana.on_location('Elsewhere', 'joy')['id'] == 'emotes.ana.mic'               # positive
+    assert ana.on_location('Elsewhere', 'determined')['id'] == 'emotes.ana.notes'      # never the rain
+    assert ana.on_location('', 'pensive')['id'] == 'emotes.ana.notes'
+    # A concerned report never shows a positive picture — not even its own place's.
+    assert ana.on_location('Capital City', 'serious')['id'] == 'emotes.ana.notes'
+    assert ana.on_location('the Harbour', 'serious')['id'] == 'emotes.ana.harbour'      # a neutral one may stay
+    assert ana.sign_off()['id'] == 'emotes.ana.wink'
+    assert ana.colour == '#ff00aa' and ana.card == tmp_path / 'ANA.md' and ana.known
+
+
+def test_a_scene_follows_the_emotion_then_the_tone_and_is_never_shown_on_a_concerned_day(tmp_path):
+    pip = Mascot(_two_characters(tmp_path))
+    assert pip.scene('scene-a', 'calm')['id'] == 'emotes.pip.cable'
+    assert pip.scene('scene-a', 'joy')['id'] == 'emotes.pip.rack'                      # positive
+    assert pip.scene('scene-a', 'pensive')['id'] == 'emotes.pip.cable'                 # neutral
+    assert pip.scene('scene-a', 'serious') is None and pip.scene('scene-a', 'unsure') is None
+    assert pip.scene('scene-b', 'calm') is None
+    assert pip.moments() == ['default', 'scene-a', 'sign-off']
+
+
+def test_the_cast_check_names_what_keeps_a_second_correspondent_from_being_shown(tmp_path):
+    directory = _two_characters(tmp_path)
+
+    def persona(**co: object) -> BriefingPersonaConfig:
+        return BriefingPersonaConfig(enabled=True, card=str(directory / 'LEAD.md'), assets=str(directory),
+                                     scenes={'scene-a': 'a story about it'}, co={'enabled': True, **co})
+    assert cast_problems(persona(character='ana')) == []
+    assert cast_problems(BriefingPersonaConfig()) == []                                # no persona: nothing to check
+    assert cast_problems(persona(character='bob')) == ["persona.co.character 'bob' is not a character of the set's "
+                                                       'index']
+    assert 'is missing' in cast_problems(persona(character='ana', card=str(directory / 'NONE.md')))[0]
+    # The lead as the second correspondent: it has no on-location picture.
+    assert cast_problems(persona(character='pip')) == ["the set has no on-location picture of 'pip'"]
+    assert cast_problems(persona(character='ana').model_copy(update={'scenes': {'scene-b': 'x'}})) == [
+        "persona.scenes: the set has no picture of Pip for 'scene-b'"]
+    (directory / 'emotes' / 'ana-wink.png').unlink()
+    index = json.loads((directory / 'index.json').read_text(encoding='utf-8'))
+    index['assets'] = [asset for asset in index['assets'] if asset['id'] != 'emotes.ana.wink']
+    (directory / 'index.json').write_text(json.dumps(index), encoding='utf-8')
+    assert cast_problems(persona(character='ana')) == ["the set has no sign-off picture of 'ana'"]
+
+
 @_PUBLISHED
 def test_the_published_set_lists_only_files_it_has_and_shows_a_picture_for_every_emotion_an_answer_may_name():
     """The writing call's closed list and the index's vocabulary must not drift apart, and every emotion must reach
@@ -145,6 +225,17 @@ def test_the_published_set_lists_only_files_it_has_and_shows_a_picture_for_every
         assert mascot.choose(emotion)['character'] == 'pip', emotion
     assert mascot.sign_off() is not None
     assert mascot.choose('serious')['id'] == 'emotes.serious'          # its own picture since round 2
+    # The second correspondent of the park's set: a sign-off, a picture of a place, and no weather or other city
+    # as a fallback; the persona's data-centre scene is never shown on a concerned day.
+    pipette = Mascot(_ASSETS, 'pipette')
+    assert pipette.sign_off()['id'] == 'emotes.pipette.wink'
+    assert pipette.on_location('New York', 'calm')['id'] == 'emotes.pipette.new-york'
+    for emotion in get_args(MascotEmotion):
+        fallback = pipette.on_location('Nowhere in particular', emotion)
+        assert fallback is not None and not fallback.get('place') and not fallback.get('weather'), emotion
+    assert mascot.scene('data-centre', 'serious') is None and mascot.scene('data-centre', 'calm') is not None
+    assert cast_problems(BriefingPersonaConfig(enabled=True, card=str(_ASSETS / 'PERSONA.md'), assets=str(_ASSETS),
+                                               co={'enabled': True, 'character': 'pipette'})) == []
 
 
 @_PUBLISHED

@@ -14,7 +14,7 @@ the window: previous scheduled slot → now (the briefing's own time zone; a day
   │        next ones in small print
   ├─ breaking episodes that opened in the window ── confirmed when a matched article was cited inside one
   ├─ the newest week-ahead issue (≤ 7 days) ── its dated items · the window's stories that followed each
-  └─ one structured call writes the prose (optionally as a persona) ──► renderer (HTML + text) ──► SMTP ──►
+  └─ one structured call writes the prose (optionally as one persona or two) ──► renderer (HTML + text) ──► SMTP ──►
      the recipients
 ```
 
@@ -224,6 +224,67 @@ sample is other people's text. The same index serves the rest of the park: `GET 
 a `sha256` per picture and the census of the files counted at boot, `GET /v1/mascot/file?name=…` a listed file, so a
 viewer or a sibling project shows the same characters without a copy of its own.
 
+## Two correspondents
+
+With `persona.co` on (and an instruction that explains it: the public family from v11), a second character of the
+same set writes beside the persona — in the park's set Pipette, the foreign correspondent (`PERSONA_PIPETTE.md`),
+who never travels but *patches in* to where a story happens. A morning broadcast has the format this follows: the
+anchor hands over at the end of the lead, the correspondent gives a short view on one story, and the two close the
+programme together. It is still one writing call; both cards go into the instruction, and the rules do not change —
+the same facts only, the same figures, no advice.
+
+- **A field report, on some days.** One to three sentences in her voice on one story of the top, tech or feeds
+  sections where the place matters (a government, a central bank, a court, a summit, an election, a conflict), from
+  that story's facts and context only. She never claims to have seen anything — no weather, no crowd, no mood in a
+  room — and "patched in" is said, never "live from". The answer names the story (section and index), the place
+  (the city, or the seat of the institution the story is about) and her emotion; null when no story has a place
+  that matters.
+- **An editorial of two, every issue.** Two to four lines between them, the persona first, at most 80 words, on the
+  day's news; humour where a story invites it, two short serious lines on a day of bad news for people. It replaces
+  the outro.
+- **A mark on every story.** Each written story of top, tech and feeds names who covers it (`by`: `co` where the
+  place is part of the story, `lead` for markets, companies, technology and crypto). A mark, not a voice: the
+  story's text stays in the issue's neutral voice.
+- **A scene, rarely.** The persona may be shown in a scene instead of at its desk — the moments listed in
+  `persona.scenes`, each with when it fits (the park's set: `data-centre`, for a top story about computing
+  infrastructure), at most `scenes_per_week` a week.
+
+**The code decides what the model only proposes** (`core/digest/briefing_job.py`). Before the call it counts this
+week's field reports and scenes (Monday to Sunday in the briefing's zone) from the kept selections of the scheduled
+issues — the files the repeat memory reads, so a test send at another hour never counts — and the data tells the
+instruction whether the report is open (`field_report_open`, at most `field_reports_per_week`) and which scenes
+are (`scenes`). After it, a report or a scene given while closed is dropped, so is a report on a story the issue
+does not hold or without a place or a text; a story without a known mark is the persona's, and the report's story
+is always hers. The handover (`handover`, "… and now over to {name}, who has just patched in from {place}.") and
+the report's label (`report_label`) are templates filled by code, so the ritual reads the same every time. The kept
+selection records what was shown (`co`: the report's story, place and picture, the scene, whether it was forced) —
+the memory the next count reads.
+
+**Her pictures are chosen by code too** (`core/digest/mascot.py`). The report shows her `on-location` picture
+whose `place` (the index's field: New York, Washington, Tokyo, the Gulf, …) matches the answer's place,
+case-insensitive, also when the answer names more around it ("Washington, D.C."); else, by the report's emotion and
+then its tone, one of her `on-location` pictures that names no place and no weather — a picture of another city, or
+of rain, would claim what no source says. A concerned report never shows a positive picture. The scene shows the
+persona's picture of that moment for the issue's emotion, else its tone; when the moment has neither — none of the
+park's data-centre pictures is serious — the scene is dropped and the persona stays at its desk, so a grave day
+never gets a cheerful scene. Her signature is her `sign-off` picture.
+
+**Rendering.** A field-report day opens with both heads side by side, the persona first, each its name and role
+above its portrait, between two hairlines; any other day with the persona alone. The intro ends with the handover,
+and her report follows in a block with a thin bar in her colour (the index's `characters.<id>.palette`) and the
+label in the issue's accent. Every written story's source line starts with the name of the one who covers it,
+semibold, in the line's own colour (`story_marks: false` hides them); the one-line items carry none. The editorial
+closes every issue the persona wrote, after the divider, each line led by its speaker's name, and both signatures
+stand under it side by side. The plain-text twin carries the two heads as one line, the handover, the report as
+`— <label>: …`, the names in the source lines, the editorial line by line and the signatures as one line. The
+report and the editorial count as prose; a call that failed shows none of it.
+
+A missing character, card, `on-location` or `sign-off` picture refuses the briefing at assembly, and the deploy
+script's configuration check names it before the restart — the same check (`cast_problems`) in both places.
+Measured once on a dev replay of one day's selection (2026-12-20): the second correspondent made the call about a
+sixth dearer (the second card in the instruction) and the issue about the same length, the editorial replacing the
+outro; the report kept to its story's facts and the story texts stayed in the neutral voice beside their marks.
+
 ## The week ahead
 
 A sender in section `week_ahead` publishes dated items for the coming days. The briefing reads the newest such
@@ -333,7 +394,9 @@ Every fixed word the issue prints is a label, so an issue reads in the deploymen
 is not named keeps its English default. `match_threshold` is declared. It is best calibrated by a judged
 sample on the deployment's own corpus, as `story_matching.md` describes. The week-ahead follow-up has its own
 `follow_up_threshold` (above); the memory across issues uses the match threshold and `repeat_days`. `skip_dates`
-and `persona` (`enabled`, `name`, `role`, `card`, `assets`, `picture_px`, `sign_off_px`) are the deployment's.
+and `persona` (`enabled`, `name`, `role`, `card`, `assets`, `picture_px`, `sign_off_px`, `scenes`,
+`scenes_per_week`, and `co`: `enabled`, `character`, `name`, `role`, `card`, `field_reports_per_week`, `handover`,
+`report_label`, `story_marks`) are the deployment's; `co` is off by default and in the public example.
 
 Delivery uses `outbound_mail` in `app_config.json` (`core/digest/mail_sender.py`): STARTTLS on the submission
 port, credentials from the machine's overlay, or `from_mailbox` to sign in with one mail source's account.
@@ -344,7 +407,12 @@ port, credentials from the machine's overlay, or `from_mailbox` to sign in with 
 python -m finiexragengine.cli.briefing_cli --briefing <id>                       # preview: render to a file
 python -m finiexragengine.cli.briefing_cli --briefing <id> --send                # to its recipients, once a day
 python -m finiexragengine.cli.briefing_cli --briefing <id> --send --to <address> # a test send, not recorded
+python -m finiexragengine.cli.briefing_cli --briefing <id> --send --to <address> --co-report   # with a field report
 ```
+
+`--co-report` opens the second correspondent's field report for that run whatever this week's count — for a preview
+or a test send only, never with the configured recipients; the census marks it `forced` and the count never reads
+it.
 
 Every run spends one writing call, or two when the first answer runs long. The CLI prints the census, the
 issue's file and the spend.

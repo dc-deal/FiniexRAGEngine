@@ -75,6 +75,12 @@ Copy [`configs/briefings/example.json`](../../configs/briefings/example.json) in
   round portrait for the issue's mood, a short lead with the day's top three as a list, and now and then a dry
   closing line it signs (`"persona": {"enabled": true, "name": "Pip", "role": "AI correspondent"}`). Off by
   default.
+- `persona.co` with `prompt_version` 11: a second character of the set beside the first — on some days a short field
+  report on one story where the place matters, handed over at the end of the intro; every day an editorial of two
+  at the end, signed by both; her or his name at the start of each story's source line
+  (`"co": {"enabled": true, "character": "pipette", "role": "AI foreign correspondent", "field_reports_per_week": 3}`
+  inside `persona`). Her card comes from the set's index. Off by default; `--co-report` on a test send shows a
+  report whatever the week's count.
 - `skip_dates`: days without an issue, such as public holidays (`["2026-12-25", "2027-01-01"]`). The issue after
   one covers it too.
 - `repeat_days` (default 3) and `follow_up_threshold` (default 0.5): a story shown in the last days is not shown

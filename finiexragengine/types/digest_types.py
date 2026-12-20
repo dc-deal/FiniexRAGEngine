@@ -202,6 +202,7 @@ class WrittenItem(BaseModel):
     text: str
     bold: str = ''                                  # the key phrase, copied from `text` ('' = none)
     images: List[ImageSubject] = []                 # image subjects in the rule's order ([] = none)
+    by: str = ''                                    # who covers it: 'lead', 'co' ('' = no mark)
 
 
 class IndexedItem(BaseModel):
@@ -254,6 +255,13 @@ class BriefingText(BaseModel):
     outcomes: List[WrittenOutcome]
     mood: str = ''                                  # the persona's emotion for the issue ('' = no persona)
     outro: str = ''                                 # the persona's closing lines ('' = none)
+    # With a second correspondent: her field report (None = none today), the handover and the report's label as
+    # code filled them, the editorial of two, and the persona's scene ('' = at its desk).
+    field_report: Optional['FieldReport'] = None
+    handover: str = ''
+    report_label: str = ''
+    editorial: List['EditorialLine'] = []
+    scene: str = ''
 
 
 class BriefingAnswer(BaseModel):
@@ -296,6 +304,65 @@ class PersonaMarkedBriefingAnswer(MarkedBriefingAnswer):
     """The persona's answer with markup on the written stories."""
     mood: MascotEmotion
     outro: str
+
+
+# Who covers a story, who speaks a line of the editorial: the persona ('lead') or the second correspondent ('co').
+CoSpeaker = Literal['lead', 'co']
+ReportSection = Literal['top', 'tech', 'feeds']
+
+
+class CoItem(IndexedItem):
+    """A written story with the correspondent who covers it — a mark, never a voice in its text."""
+    by: CoSpeaker
+
+
+class CoMarkedItem(MarkedItem):
+    """A written story with its markup and the correspondent who covers it."""
+    by: CoSpeaker
+
+
+class FieldReport(BaseModel):
+    """The second correspondent's field report on one story: the story by its section and index, the place she
+    patches in to, her emotion for it and one to three sentences of her view, from that story's facts only."""
+    model_config = ConfigDict(extra='forbid')
+
+    section: ReportSection
+    index: int
+    place: str
+    mood: MascotEmotion
+    text: str
+
+
+class EditorialLine(BaseModel):
+    """One line of the editorial of two at the end of the issue."""
+    model_config = ConfigDict(extra='forbid')
+
+    speaker: CoSpeaker
+    text: str
+
+
+class CoBriefingAnswer(BriefingAnswer):
+    """The persona's answer with a second correspondent: a mark per written story, her field report when the data
+    opens one and a story has a place that matters, the editorial of two (it replaces the outro), and the persona's
+    scene from the data's open scenes ('' = none)."""
+    top: List[CoItem]
+    tech: List[CoItem]
+    feeds: List[CoItem]
+    mood: MascotEmotion
+    field_report: Optional[FieldReport]
+    editorial: List[EditorialLine]
+    scene: str
+
+
+class CoMarkedBriefingAnswer(MarkedBriefingAnswer):
+    """The answer with a second correspondent and markup on the written stories."""
+    top: List[CoMarkedItem]
+    tech: List[CoMarkedItem]
+    feeds: List[CoMarkedItem]
+    mood: MascotEmotion
+    field_report: Optional[FieldReport]
+    editorial: List[EditorialLine]
+    scene: str
 
 
 @dataclass(frozen=True)
@@ -372,12 +439,36 @@ class MascotPicture:
 
 @dataclass(frozen=True)
 class MascotShown:
-    """The mascot in one issue: its byline above the intro (name, role, the portrait for the issue's emotion) and
-    its signature under the outro (the sign-off portrait, name, role)."""
+    """The mascot in one issue: its byline above the intro (name, role, the portrait for the issue's emotion, or
+    its scene) and its signature under the outro or the editorial (the sign-off portrait, name, role). With a second
+    correspondent: her portrait beside it on a field-report day, her signature beside its own under the editorial,
+    and her colour for the report's bar."""
     intro: Optional[MascotPicture] = None
     outro: Optional[MascotPicture] = None
     name: str = ''
     role: str = ''
+    co_name: str = ''
+    co_role: str = ''
+    co_report: Optional[MascotPicture] = None
+    co_outro: Optional[MascotPicture] = None
+    co_colour: str = ''
+
+
+@dataclass
+class CoCensus:
+    """What the second correspondent did in one run: the report (its place, picture, how many this week with it,
+    the cap, whether the CLI forced it open), the editorial, the persona's scene, the marks, and what was dropped."""
+    report_place: str = ''
+    report_picture: str = ''
+    reports_week: int = 0            # this week's field reports, this one included
+    reports_cap: int = 0
+    forced: bool = False
+    editorial_lines: int = 0
+    editorial_words: int = 0
+    scene: str = ''
+    scene_picture: str = ''
+    marks: Dict[str, int] = field(default_factory=dict)     # by name: stories marked
+    dropped: List[str] = field(default_factory=list)        # 'report (closed)', 'scene (no fitting picture)', …
 
 
 @dataclass
@@ -389,6 +480,14 @@ class ImageCensus:
     requests: int = 0
     splits: int = 0                  # stories that show two subjects
     notes: List[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class CoWindow:
+    """What the second correspondent may do in one issue, counted by code before the call: whether her field report
+    is open, and the persona's open scenes with when each fits ({} = closed). The instruction reads both."""
+    report: bool
+    scenes: Dict[str, str]
 
 
 @dataclass(frozen=True)
@@ -440,6 +539,7 @@ class BriefingRunResult:
     mood: str = ''                   # the persona's emotion, and the picture it showed
     mood_picture: str = ''
     outro_words: int = 0
+    co: Optional[CoCensus] = None    # the second correspondent, when one is configured
     sent: int = 0
     refused: List[str] = field(default_factory=list)
     error: Optional[str] = None

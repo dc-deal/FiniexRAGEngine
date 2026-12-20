@@ -24,6 +24,14 @@ shown again. On a day off (`skip_dates`) nothing goes out, and the next issue co
 Written as a persona (`persona`), the answer names the issue's emotion and may add closing lines; the mascot's
 picture for that emotion stands beside the intro and its sign-off picture beside the outro (`mascot.py`).
 
+With a second correspondent (`persona.co`) the code decides what the model only proposes. Before the call it counts
+this week's field reports and scenes (Monday to Sunday in the briefing's zone) from the kept scheduled issues — the
+files the repeat memory reads, so a test send at another hour never counts — and tells the instruction whether each
+is open. After it, a report or a scene given while closed is dropped, a report about a story the issue does not
+hold is dropped, a scene without a fitting picture is dropped, every story without a known mark is the persona's
+and the report's story is always hers; the handover and the report's label are filled from their templates. The
+kept selection records what was shown (`co`), which is what the next count reads.
+
 The run never raises into the scheduler on a writing or sending failure — the result says what happened, and a
 census line is logged either way.
 """
@@ -51,7 +59,7 @@ from finiexragengine.core.digest.briefing_selector import (
 from finiexragengine.core.digest.briefing_writer import BriefingWriter, clip_sentences, complete_text
 from finiexragengine.core.digest.image_cache import ImageCache
 from finiexragengine.core.digest.mail_sender import MailDelivery, MailSender, resolve_account
-from finiexragengine.core.digest.mascot import INTRO_MOMENTS, Mascot
+from finiexragengine.core.digest.mascot import INTRO_MOMENTS, Mascot, cast_problems
 from finiexragengine.core.digest.story_images import StoryImages, person_in_headline
 from finiexragengine.core.digest.story_matcher import (
     StoryMatcher,
@@ -74,11 +82,14 @@ from finiexragengine.types.digest_types import (
     BriefingRunResult,
     BriefingSelection,
     BriefingText,
+    CoCensus,
+    CoWindow,
     FollowUp,
     MascotShown,
     StoryTile,
     WeekAheadItem,
     WrittenBriefing,
+    WrittenItem,
 )
 
 logger = logging.getLogger(__name__)
@@ -121,7 +132,8 @@ class BriefingJob:
     def __init__(self, config: BriefingConfig, *, database_url: str, store: PgVectorStore,
                  mail_store: MailStore, feed_source_ids: Sequence[str], writer: BriefingWriter,
                  sender: Optional[MailDelivery], envelope_reader: EnvelopeReader = envelope_rows,
-                 images: Optional[StoryImages] = None, mascot: Optional[Mascot] = None) -> None:
+                 images: Optional[StoryImages] = None, mascot: Optional[Mascot] = None,
+                 co_mascot: Optional[Mascot] = None) -> None:
         self._config = config
         self._database_url = database_url
         self._store = store
@@ -132,6 +144,7 @@ class BriefingJob:
         self._envelopes = envelope_reader
         self._images = images                   # the image resolver, with `markup` on
         self._mascot = mascot                   # the persona's pictures, with `persona` on
+        self._co_mascot = co_mascot             # the second correspondent's, with `persona.co` on
         self._directory = Path(config.output_dir) / config.briefing_id
         self._state = BriefingState(self._directory)
 
@@ -253,12 +266,100 @@ class BriefingJob:
         return self._store.embeddings_of([config.mail_source], since - timedelta(days=config.repeat_days + 4),
                                          since, ids, headlines)
 
+    # ── the second correspondent ─────────────────────────────────────────────
+
+    @property
+    def _co_on(self) -> bool:
+        return self._config.persona.co.enabled and self._co_mascot is not None and self._mascot is not None
+
+    def _co_week(self, local: datetime) -> Tuple[int, int]:
+        """This week's field reports and scenes (Monday to Sunday in the briefing's zone), from the kept selections
+        of the scheduled issues — a test send at another hour is not an issue the reader had, a report the CLI forced
+        open does not count, and the file this run is about to write is not read."""
+        config = self._config
+        this_run = f'issue_{local:%Y-%m-%d_%H%M}.json'
+        monday = local.date() - timedelta(days=local.weekday())
+        reports = scenes = 0
+        for offset in range(local.weekday() + 1):
+            name = f'issue_{monday + timedelta(days=offset):%Y-%m-%d}_{config.hour:02d}{config.minute:02d}.json'
+            if name == this_run:
+                continue
+            try:
+                kept = (json.loads((self._directory / name).read_text(encoding='utf-8')) or {}).get('co') or {}
+            except (OSError, ValueError, AttributeError):
+                continue
+            reports += bool(kept.get('report')) and not kept.get('forced')
+            scenes += bool(kept.get('scene'))
+        return reports, scenes
+
+    def _co_window(self, local: datetime, forced: bool, census: CoCensus) -> CoWindow:
+        """What the second correspondent may do today, counted before the call."""
+        persona = self._config.persona
+        reports, scenes = self._co_week(local)
+        census.reports_week, census.reports_cap, census.forced = reports, persona.co.field_reports_per_week, forced
+        return CoWindow(report=forced or reports < persona.co.field_reports_per_week,
+                        scenes=dict(persona.scenes) if scenes < persona.scenes_per_week else {})
+
+    def _settle(self, text: BriefingText, window: Optional[CoWindow]) -> Tuple[BriefingText, List[str]]:
+        """The answer's second-correspondent fields as the code allows them, and what was dropped: a report or a
+        scene given while closed, a report on a story the issue does not hold or without a place or a text, a scene
+        without a fitting picture. Every story's mark is 'lead' or 'co' (unknown = the lead's; the report's story is
+        always hers), cleared with `story_marks` off. A text the persona did not write (no emotion) keeps nothing."""
+        if window is None or not self._co_on:
+            return text, []
+        persona = self._config.persona
+        co = persona.co
+        blank = {'field_report': None, 'handover': '', 'report_label': '', 'editorial': [], 'scene': ''}
+        if not text.mood:
+            return text.model_copy(update={**blank, 'top': [w.model_copy(update={'by': ''}) for w in text.top],
+                                           'tech': [w.model_copy(update={'by': ''}) for w in text.tech],
+                                           'feeds': [w.model_copy(update={'by': ''}) for w in text.feeds]}), []
+        dropped: List[str] = []
+        sections = {'top': text.top, 'tech': text.tech, 'feeds': text.feeds}
+        report = text.field_report
+        if report is not None:
+            if not window.report:
+                dropped.append('report (closed)')
+                report = None
+            elif not 0 <= report.index < len(sections[report.section]):
+                dropped.append(f'report (no {report.section} story {report.index})')
+                report = None
+            elif not report.text.strip() or not report.place.strip():
+                dropped.append('report (no place or no text)')
+                report = None
+        scene = text.scene.strip()
+        if scene and scene not in window.scenes:
+            dropped.append(f'scene {scene} ({"closed" if scene in persona.scenes else "unknown"})')
+            scene = ''
+        elif scene and self._mascot.scene(scene, text.mood) is None:
+            dropped.append(f'scene {scene} (no fitting picture for {text.mood})')
+            scene = ''
+
+        def marked(section: str) -> List[WrittenItem]:
+            items = []
+            for index, written in enumerate(sections[section]):
+                by = written.by if written.by in ('lead', 'co') else 'lead'
+                if report is not None and (report.section, report.index) == (section, index):
+                    by = 'co'
+                items.append(written.model_copy(update={'by': by if co.story_marks else ''}))
+            return items
+
+        name = co.name or self._co_mascot.name
+        place = ' '.join(report.place.split()) if report is not None else ''
+        return text.model_copy(update={
+            'field_report': report.model_copy(update={'place': place}) if report is not None else None,
+            'handover': co.handover.format(name=name, place=place) if report is not None else '',
+            'report_label': co.report_label.format(name=name, place=place) if report is not None else '',
+            'editorial': [line for line in text.editorial if line.text.strip()], 'scene': scene,
+            'top': marked('top'), 'tech': marked('tech'), 'feeds': marked('feeds')}), dropped
+
     # ── the run ──────────────────────────────────────────────────────────────
 
     def run(self, now: datetime, *, send: bool, force: bool = False, record: bool = True,
-            recipients: Optional[Sequence[str]] = None) -> BriefingRunResult:
+            recipients: Optional[Sequence[str]] = None, co_report: bool = False) -> BriefingRunResult:
         """Compose the issue for `now`; send it when `send`. `record` keeps the issue date so the same issue is
-        not sent twice (a test send to another address passes False); `force` sends regardless."""
+        not sent twice (a test send to another address passes False); `force` sends regardless; `co_report` opens
+        the second correspondent's field report whatever this week's count (a test send or a preview only)."""
         config = self._config
         local = now.astimezone(ZoneInfo(config.timezone))
         result = BriefingRunResult(briefing_id=config.briefing_id, slot=local.date().isoformat())
@@ -284,22 +385,28 @@ class BriefingJob:
             result.skipped = 'nothing in the window'
             return self._logged(result, timer)
 
+        # The second correspondent's window, counted before the call.
+        window: Optional[CoWindow] = None
+        if self._co_on:
+            result.co = CoCensus()
+            window = self._co_window(local, co_report, result.co)
         # Up to two answers; the last one within the word limit wins, else the shorter one goes out.
-        attempts: List[Tuple[BriefingIssue, int, BriefingText]] = []
+        attempts: List[Tuple[BriefingIssue, int, BriefingText, List[str]]] = []
         usd = 0.0
         if selection.top:
             prompt_date = f'{issue_date(config, now)} {local.year} ({local:%Y-%m-%d})'
             for _attempt in range(_WRITE_ATTEMPTS):
                 try:
-                    written: WrittenBriefing = timer.time('write',
-                                                          lambda: self._writer.write(selection, prompt_date))
+                    written: WrittenBriefing = timer.time('write', lambda: self._writer.write(selection, prompt_date,
+                                                                                               window))
                 except (LLMError, BudgetExceededError) as exc:
                     usd += getattr(exc, 'usd', None) or 0.0      # a refused answer is paid for too
                     result.notes.append(f'writing failed: {type(exc).__name__}: {exc}')
                     continue
                 usd += written.usd or 0.0
                 text, fallbacks = complete_text(selection, written.answer, config)
-                attempts.append((render_issue(selection, text, config, now), fallbacks, text))
+                text, dropped = self._settle(text, window)
+                attempts.append((render_issue(selection, text, config, now), fallbacks, text, dropped))
                 if attempts[-1][0].words <= config.refuse_over_words:
                     break
         else:
@@ -308,12 +415,15 @@ class BriefingJob:
         result.usd = round(usd, 6)
         if attempts:
             within = [attempt for attempt in attempts if attempt[0].words <= config.refuse_over_words]
-            issue, result.fallbacks, text = (within[-1] if within
-                                             else min(attempts, key=lambda attempt: attempt[0].words))
+            issue, result.fallbacks, text, dropped = (within[-1] if within
+                                                      else min(attempts, key=lambda attempt: attempt[0].words))
+            if result.co is not None:
+                result.co.dropped = dropped
             if not within:
                 result.notes.append(f'sent over the word limit: {issue.words} words (limit {config.refuse_over_words})')
         else:
             text, result.fallbacks = complete_text(selection, None, config)
+            text, _dropped = self._settle(text, window)
             issue = render_issue(selection, text, config, now)
         found: Dict[Tuple[str, int], StoryTile] = {}
         mascot = self._mascot_shown(text, result)
@@ -326,7 +436,8 @@ class BriefingJob:
             if config.markup:
                 result.marked, result.bold = issue.marked, issue.bold
         result.words = issue.words
-        result.preview = str(self._keep(issue, selection, local, found))
+        result.preview = str(self._keep(issue, selection, local, found, text if result.co is not None else None,
+                                        result.co))
         if not send:
             return self._logged(result, timer)
 
@@ -348,22 +459,54 @@ class BriefingJob:
         return self._logged(result, timer)
 
     def _mascot_shown(self, text: BriefingText, result: BriefingRunResult) -> Optional[MascotShown]:
-        """The persona's portraits for this text: the issue's emotion in the byline, the sign-off in the signature
-        under an outro. A text without an emotion (the call failed) was not written by the persona: no byline."""
+        """The persona's portraits for this text: the issue's emotion (or its scene) in the byline, the sign-off in
+        the signature under an outro or the editorial. With a second correspondent, her picture of the report's place
+        beside it on a report day and her sign-off beside its own. A text without an emotion (the call failed) was
+        not written by the persona: no byline."""
         if self._mascot is None or not text.mood:
             return None
         persona = self._config.persona
+        closing = bool(text.outro.strip() or text.editorial)
+        co_report = co_outro = None
         try:
-            intro = self._mascot.portrait(self._mascot.choose(text.mood, INTRO_MOMENTS), persona.picture_px)
-            outro = (self._mascot.portrait(self._mascot.sign_off(), persona.sign_off_px) if text.outro.strip()
-                     else None)
+            chosen = (self._mascot.scene(text.scene, text.mood) if text.scene else None) \
+                or self._mascot.choose(text.mood, INTRO_MOMENTS)
+            intro = self._mascot.portrait(chosen, persona.picture_px)
+            outro = self._mascot.portrait(self._mascot.sign_off(), persona.sign_off_px) if closing else None
+            if self._co_on and text.field_report is not None:
+                report = text.field_report
+                co_report = self._co_mascot.portrait(self._co_mascot.on_location(report.place, report.mood),
+                                                     persona.picture_px)
+            if self._co_on and text.editorial:
+                co_outro = self._co_mascot.portrait(self._co_mascot.sign_off(), persona.sign_off_px)
         except (OSError, ValueError) as exc:
             result.notes.append(f'mascot picture failed: {type(exc).__name__}')
             return None
         result.mood = text.mood
         result.mood_picture = intro.asset_id if intro is not None else ''
         result.outro_words = len(text.outro.split())
-        return MascotShown(intro=intro, outro=outro, name=persona.name or self._mascot.name, role=persona.role)
+        name = persona.name or self._mascot.name
+        if not self._co_on:
+            return MascotShown(intro=intro, outro=outro, name=name, role=persona.role)
+        co_name = persona.co.name or self._co_mascot.name
+        census = result.co if result.co is not None else CoCensus()
+        if text.field_report is not None:
+            census.report_place = text.field_report.place
+            census.report_picture = co_report.asset_id if co_report is not None else ''
+            census.reports_week += 1
+        census.editorial_lines = len(text.editorial)
+        census.editorial_words = sum(len(line.text.split()) for line in text.editorial)
+        census.scene = text.scene
+        census.scene_picture = intro.asset_id if text.scene and intro is not None else ''
+        marks: Dict[str, int] = {}
+        for written in [*text.top, *text.tech, *text.feeds]:
+            if written.by:
+                who = co_name if written.by == 'co' else name
+                marks[who] = marks.get(who, 0) + 1
+        census.marks = marks
+        return MascotShown(intro=intro, outro=outro, name=name, role=persona.role, co_name=co_name,
+                           co_role=persona.co.role, co_report=co_report, co_outro=co_outro,
+                           co_colour=self._co_mascot.colour)
 
     def _story_images(self, text: BriefingText, result: BriefingRunResult) -> Dict[Tuple[str, int], StoryTile]:
         """Each story of `image_sections` to its tile, by (section, index). A failure of the stage as a whole (the
@@ -387,7 +530,8 @@ class BriefingJob:
         return found
 
     def _keep(self, issue: BriefingIssue, selection: BriefingSelection, local: datetime,
-              images: Optional[Dict[Tuple[str, int], StoryTile]] = None) -> Path:
+              images: Optional[Dict[Tuple[str, int], StoryTile]] = None, text: Optional[BriefingText] = None,
+              co: Optional[CoCensus] = None) -> Path:
         """The rendered issue as a file — the record of what went out, and the preview of what would — and beside
         it the selection it was written from: every story with its source, tag and link, the episodes, the
         week-ahead items with their follow-ups, and each story's image (subject, item, file). What a reader asks
@@ -406,6 +550,12 @@ class BriefingJob:
                                                         'item': image.item, 'commons': image.commons,
                                                         'licence': image.licence} for image in shows.images]
                                 for (section, index), shows in images.items()}
+        if text is not None and co is not None:
+            # What the second correspondent showed — the memory this week's count reads.
+            report = text.field_report
+            record['co'] = {'report': {'section': report.section, 'index': report.index, 'place': report.place,
+                                       'picture': co.report_picture} if report is not None else None,
+                            'scene': text.scene or None, 'forced': co.forced}
         path.with_suffix('.json').write_text(json.dumps(record, indent=1, ensure_ascii=False, default=str),
                                              encoding='utf-8')
         return path
@@ -449,8 +599,22 @@ def format_census(result: BriefingRunResult) -> str:
                      + (f'{census.splits} split, ' if census.splits else '')
                      + f'cache {census.cache_hits}/{census.lookups}, fetched {census.fetched})')
     if result.mood:
+        # With a second correspondent the editorial replaces the outro: its count is in the `co` part.
         parts.append(f'mood {result.mood} ({result.mood_picture or "no picture"})'
-                     + (f', outro {result.outro_words} words' if result.outro_words else ', no outro'))
+                     + ('' if result.co is not None else f', outro {result.outro_words} words' if result.outro_words
+                        else ', no outro'))
+    if result.co is not None:
+        co = result.co
+        week = f'{co.reports_week}/{co.reports_cap} this week' + (', forced' if co.forced else '')
+        line = (f'co: report {co.report_place} ({co.report_picture or "no picture"}) {week}' if co.report_place
+                else f'co: no report ({week})')
+        line += (f' · editorial {co.editorial_lines} lines, {co.editorial_words} words' if co.editorial_lines
+                 else ' · no editorial')
+        line += f' · scene {co.scene} ({co.scene_picture})' if co.scene else ' · scene —'
+        if co.marks:
+            line += ' · marks ' + ', '.join(f'{who} {count}' for who, count in co.marks.items())
+        line += ''.join(f' · {item} dropped' for item in co.dropped)
+        parts.append(line)
     if result.fallbacks:
         parts.append(f'{result.fallbacks} filled from their own headline')
     parts += [f'note: {note}' for note in result.notes]
@@ -492,15 +656,24 @@ def build_briefing_job(manager: AppConfigManager, database_url: str, briefing_id
         raise ConfigurationError(f'outbound_mail: {exc}') from exc
     provider = build_provider(config.llm, briefing.model, cost_recorder=CostRecorder(database_url, config.pricing),
                               section='briefing', pipeline_id=briefing_id, budget_guard=budget_guard)
-    writer = BriefingWriter(provider, PromptBuilder(manager.get_prompt_dirs()), briefing,
-                            config.pricing.models.get(briefing.model))
-    # The persona's pictures: a missing index fails here, at assembly, like a missing instruction.
-    mascot = None
+    # The persona's pictures and cards: a missing index, card or picture fails here, at assembly, like a missing
+    # instruction — the deploy script runs the same check before a restart.
+    problems = cast_problems(briefing.persona)
+    if problems:
+        raise ConfigurationError(f"briefing '{briefing_id}': " + '; '.join(problems))
+    mascot = co_mascot = None
+    co_card: Optional[Path] = None
     if briefing.persona.enabled:
         try:
             mascot = Mascot(Path(briefing.persona.assets))
+            if briefing.persona.co.enabled:
+                co_mascot = Mascot(Path(briefing.persona.assets), briefing.persona.co.character)
+                co_card = Path(briefing.persona.co.card) if briefing.persona.co.card else co_mascot.card
         except (OSError, ValueError) as exc:
             raise ConfigurationError(f"briefing '{briefing_id}': persona assets: {exc}") from exc
+    writer = BriefingWriter(provider, PromptBuilder(manager.get_prompt_dirs()), briefing,
+                            config.pricing.models.get(briefing.model), co_card=co_card,
+                            co_name=(briefing.persona.co.name or co_mascot.name) if co_mascot is not None else '')
     store = PgVectorStore(config.vector_store, database_url, dimensions=config.embedding.dimensions,
                           embedding_model=config.embedding.model)
     # Images only with markup: the resolver makes requests to Wikimedia, which a briefing without it never does.
@@ -509,4 +682,4 @@ def build_briefing_job(manager: AppConfigManager, database_url: str, briefing_id
     return BriefingJob(briefing, database_url=database_url, store=store, mail_store=MailStore(database_url),
                        feed_source_ids=feed_ids, writer=writer,
                        sender=MailSender(account) if account is not None else None, images=images,
-                       mascot=mascot)
+                       mascot=mascot, co_mascot=co_mascot)

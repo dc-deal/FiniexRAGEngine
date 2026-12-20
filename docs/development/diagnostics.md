@@ -480,7 +480,17 @@ images 1.4s · sent 1
 `week ahead N (K followed up)` counts the items a story of the window followed (`(fresh)` while the week-ahead
 issue is new and none is looked for); `N shown recently, left out` the stories a recent issue already showed. Written
 as a persona, `mood X (picture)` is the issue's emotion and the portrait in its byline, and
-`outro N words` or `no outro` whether it closed with a line of its own.
+`outro N words` or `no outro` whether it closed with a line of its own. With a second correspondent the outro part
+gives way to one of its own:
+
+```
+co: report Tokyo (emotes.pipette.tokyo) 2/3 this week · editorial 3 lines, 61 words · scene — · marks Pipette 4, Pip 5
+```
+
+— the field report's place and picture, this week's reports with this one and the cap (`, forced` when the CLI
+opened it), the editorial, the persona's scene and its picture, and the stories each correspondent covers;
+`co: no report (3/3 this week)` on a day without one. What the code dropped follows as `· report (closed)
+dropped`, `· scene data-centre (no fitting picture for serious) dropped`, `· report (no tech story 0) dropped`.
 
 With `markup` on, `bold n/m` counts the written stories whose bold phrase was found in their text, and
 `images n/m (s split, cache h/l, fetched f)` the stories of `image_sections` that got an image, how many show two

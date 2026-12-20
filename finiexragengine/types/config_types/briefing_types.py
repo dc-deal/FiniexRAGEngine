@@ -19,6 +19,11 @@ ImageSection = Literal['top', 'tech', 'feeds']
 MARKUP_SINCE: Dict[str, int] = {'briefing': 6}
 # The first version of each public instruction family that writes as a persona (a mood and an outro).
 PERSONA_SINCE: Dict[str, int] = {'briefing': 10}
+# The first version of each public instruction family that writes with a second correspondent (a field report, an
+# editorial of two, a scene, a mark per story).
+CO_SINCE: Dict[str, int] = {'briefing': 11}
+# A template may name these fields and no others.
+_TEMPLATE_FIELDS = {'name': 'N', 'place': 'P'}
 
 DEFAULT_LABELS: Dict[str, str] = {
     'top': 'Top stories', 'more': 'Also worth a look', 'week_ahead': 'The week ahead', 'today': 'Today',
@@ -53,12 +58,30 @@ class BriefingSenderConfig(BaseModel):
     on_engine_beat: bool = False                # every story of it is the engine's business (the check section)
 
 
+class BriefingCoConfig(BaseModel):
+    """A second correspondent beside the persona — another character of the same mascot set. On some days a short
+    field report from where one story happens, handed over at the end of the intro; every day an editorial of two
+    at the end, signed by both; a mark on every story naming who covers it. Off by default."""
+    enabled: bool = False
+    character: str = ''                             # the character's id in the set's index (`characters`)
+    name: str = ''                                  # '' = the index's name for the character
+    role: str = ''                                  # the line under the name ('' = none)
+    card: str = ''                                  # the character card ('' = the index's card, in the set)
+    # Field reports per week (Monday to Sunday in the briefing's zone), counted from the kept scheduled issues.
+    field_reports_per_week: int = Field(default=3, ge=0, le=7)
+    # Filled by code with {name} and {place}: the model never writes the handover, so the ritual stays the same.
+    handover: str = '… and now over to {name}, who has just patched in from {place}.'
+    report_label: str = '{name} · patched in from {place}'
+    story_marks: bool = True                        # the correspondent's name leads each story's source line
+
+
 class BriefingPersonaConfig(BaseModel):
     """A mascot that writes the issue. Its character card goes into the instruction; the answer names one emotion
     for the issue and may add a short outro; the renderer opens the issue with the mascot's byline — name, role and
     its round portrait for that emotion — and closes an outro with its signature: the sign-off portrait, name and
     role. The pictures and the card live in one directory with an `index.json` (`assets/mascot/`, a repository of
-    its own cloned into the tree; the format in its `INDEX.md`)."""
+    its own cloned into the tree; the format in its `INDEX.md`). With a second correspondent (`co`) the editorial
+    of two replaces the outro, and the persona may be shown in one of its `scenes` instead of at its desk."""
     enabled: bool = False
     name: str = ''                                  # the byline's and the signature's name ('' = the index's)
     role: str = ''                                  # the line under the name ('' = none)
@@ -67,6 +90,24 @@ class BriefingPersonaConfig(BaseModel):
     # The portraits' shown diameters; each file is sent at twice that.
     picture_px: int = Field(default=76, ge=40, le=128)   # the byline's
     sign_off_px: int = Field(default=40, ge=24, le=96)   # the signature's
+    # With a second correspondent: the scenes the persona may be shown in instead of its desk, each the moment of
+    # its pictures in the set and when it fits — the instruction reads the description, the code picks the picture.
+    scenes: Dict[str, str] = Field(default_factory=lambda: {
+        'data-centre': 'a top story is about computing infrastructure: chips, data centres, cloud, an outage, '
+                       'AI hardware'})
+    scenes_per_week: int = Field(default=1, ge=0, le=7)
+    co: BriefingCoConfig = Field(default_factory=BriefingCoConfig)
+
+    @model_validator(mode='after')
+    def _templates(self) -> 'BriefingPersonaConfig':
+        for label, template in (('handover', self.co.handover), ('report_label', self.co.report_label)):
+            try:
+                template.format(**_TEMPLATE_FIELDS)
+            except (KeyError, IndexError, ValueError) as exc:
+                raise ValueError(f'persona.co.{label} may name only {{name}} and {{place}}: {exc!r}') from exc
+        if self.co.enabled and not self.co.character:
+            raise ValueError('persona.co needs a character (an id from the mascot set\'s index)')
+        return self
 
 
 class BriefingConfig(BaseModel):
@@ -152,4 +193,10 @@ class BriefingConfig(BaseModel):
         if self.persona.enabled and since is not None and self.prompt_version < since:
             raise ValueError(f'persona needs {self.prompt_name} v{since} or later (v{self.prompt_version} does '
                              'not ask for the mood and the outro)')
+        if self.persona.co.enabled and not self.persona.enabled:
+            raise ValueError('persona.co needs persona: the second correspondent writes beside the first')
+        since = CO_SINCE.get(self.prompt_name)
+        if self.persona.co.enabled and since is not None and self.prompt_version < since:
+            raise ValueError(f'persona.co needs {self.prompt_name} v{since} or later (v{self.prompt_version} does '
+                             'not ask for the field report, the editorial and the marks)')
         return self

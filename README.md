@@ -163,7 +163,9 @@ by fixed rules — a portrait, a product's or the company's logo, or a symbol fr
 a split tile, never a decorative picture — in light and dark. It can be written by the park's mascot, Pip (its
 pictures and character card in a repository of their own, cloned into `assets/mascot/`, open at `/v1/mascot` for
 every surface): a byline with its round
-portrait for the day's mood, a short lead, now and then a dry closing line it signs. An issue leaves out what a recent one already showed, and public holidays
+portrait for the day's mood, a short lead, now and then a dry closing line it signs — and, beside it, Pipette, the
+foreign correspondent: a short field report on some days, an editorial of two and a name on every story. An issue
+leaves out what a recent one already showed, and public holidays
 are days off. It works with the two public pipelines, costs about a cent per
 issue, and is set up in eight steps: **[the briefing quickstart](docs/guides/briefing_quickstart.md)**.
 

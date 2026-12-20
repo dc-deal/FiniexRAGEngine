@@ -8,7 +8,7 @@ import json
 import logging
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import List, Optional, Sequence
+from typing import List, Optional, Sequence, Tuple
 
 import psycopg
 import pytest
@@ -45,6 +45,11 @@ from finiexragengine.types.digest_types import (
     StoryImage,
     StoryTile,
     BriefingSelection,
+    CoBriefingAnswer,
+    CoItem,
+    CoWindow,
+    EditorialLine,
+    FieldReport,
     InlineImage,
     WrittenBriefing,
 )
@@ -75,10 +80,12 @@ class _Writer:
 
     def __init__(self, *answers: object) -> None:
         self.answers, self.calls = list(answers), 0
+        self.windows: List[Optional[CoWindow]] = []
 
-    def write(self, selection: BriefingSelection, issue_date: str) -> WrittenBriefing:
+    def write(self, selection: BriefingSelection, issue_date: str, co: Optional[CoWindow] = None) -> WrittenBriefing:
         answer = self.answers[min(self.calls, len(self.answers) - 1)]
         self.calls += 1
+        self.windows.append(co)
         if isinstance(answer, Exception):
             raise answer
         if isinstance(answer, BriefingAnswer):
@@ -106,9 +113,9 @@ class _Sender:
 class _StubbedJob(BriefingJob):
     def __init__(self, config: BriefingConfig, writer: _Writer, sender: Optional[_Sender],
                  selection: BriefingSelection, images: Optional[object] = None,
-                 mascot: Optional[Mascot] = None) -> None:
+                 mascot: Optional[Mascot] = None, co_mascot: Optional[Mascot] = None) -> None:
         super().__init__(config, database_url='unused', store=None, mail_store=None, feed_source_ids=[],
-                         writer=writer, sender=sender, images=images, mascot=mascot)
+                         writer=writer, sender=sender, images=images, mascot=mascot, co_mascot=co_mascot)
         self._selection = selection
 
     def select(self, now: datetime, timer: Optional[StageTimer] = None) -> BriefingSelection:
@@ -430,6 +437,137 @@ def test_written_as_the_persona_the_issue_opens_with_its_byline_and_signs_the_ou
     assert outcome.sent == 1 and outcome.mood == '' and 'mood' not in format_census(outcome)
     assert '>Pip</p>' not in Path(outcome.preview).read_text(encoding='utf-8')      # nor its byline
 
+
+
+# ── the second correspondent ─────────────────────────────────────────────────
+
+def _cast(directory: Path) -> Tuple[Mascot, Mascot]:
+    """The persona with a desk picture, a sign-off and one cheerful scene; the second correspondent with a picture of
+    one place, a plain one and her sign-off."""
+    (directory / 'emotes').mkdir(parents=True)
+    pictures = [('pip', 'coffee', 'calm', 'morning', {}), ('pip', 'wink', 'playful', 'sign-off', {}),
+                ('pip', 'rack', 'confident', 'scene-a', {}),
+                ('ana', 'city', 'pensive', 'on-location', {'place': 'Capital City'}),
+                ('ana', 'notes', 'calm', 'on-location', {}), ('ana', 'wink', 'playful', 'sign-off', {})]
+    assets = []
+    for who, name, emotion, moment, extra in pictures:
+        Image.new('RGBA', (60, 50), (0, 0, 255, 255)).save(directory / 'emotes' / f'{who}-{name}.png')
+        assets.append({'id': f'emotes.{who}.{name}', 'file': f'emotes/{who}-{name}.png', 'category': 'emote',
+                       'character': who, 'emotion': emotion, 'moment': moment, **extra})
+    index = {'persona': {'id': 'pip', 'name': 'Pip'}, 'assets': assets,
+             'characters': {'pip': {'name': 'Pip'}, 'ana': {'name': 'Ana', 'palette': ['#000000', '#ff00aa']}},
+             'vocabulary': {'tone': {'positive': ['joy', 'playful', 'confident'], 'neutral': ['calm', 'pensive'],
+                                     'concerned': ['serious']}}}
+    (directory / 'index.json').write_text(json.dumps(index), encoding='utf-8')
+    return Mascot(directory), Mascot(directory, 'ana')
+
+
+def _co_config(tmp_path: Path, **co: object) -> BriefingConfig:
+    persona = BriefingPersonaConfig(enabled=True, name='Pip', role='Market robot', scenes={'scene-a': 'about racks'},
+                                    scenes_per_week=1,
+                                    co={'enabled': True, 'character': 'ana', 'role': 'Field robot',
+                                        'field_reports_per_week': 3, **co})
+    return _config(tmp_path / 'out', max_words=300, refuse_over_words=400, prompt_version=11, persona=persona)
+
+
+def _co_answer(report: Optional[FieldReport] = None, scene: str = '', mood: str = 'calm') -> CoBriefingAnswer:
+    """Two top stories, the second left out (filled from its own headline), and an editorial of two."""
+    return CoBriefingAnswer(intro='Good morning. The bank held.',
+                            top=[CoItem(index=0, title='Rates held', text='The bank held rates.', by='lead')],
+                            more=[], tech=[], tech_more=[], feeds=[], week_ahead=[], today=[], outcomes=[], mood=mood,
+                            field_report=report, scene=scene,
+                            editorial=[EditorialLine(speaker='lead', text='Rates held, again.'),
+                                       EditorialLine(speaker='co', text='Patience is policy.')])
+
+
+_REPORT = FieldReport(section='top', index=0, place='  capital   city ', mood='pensive', text='My view: it waits.')
+
+
+def _kept(directory: Path, name: str, report: bool, scene: bool = False, forced: bool = False) -> None:
+    directory.mkdir(parents=True, exist_ok=True)
+    co = {'report': {'section': 'top', 'index': 0, 'place': 'X', 'picture': 'p'} if report else None,
+          'scene': 'scene-a' if scene else None, 'forced': forced}
+    (directory / name).write_text(json.dumps({'co': co}), encoding='utf-8')
+
+
+def test_the_week_counts_scheduled_reports_and_scenes_only_and_a_forced_report_never_counts(tmp_path):
+    config = _co_config(tmp_path)
+    lead, ana = _cast(tmp_path / 'set')
+    kept = tmp_path / 'out' / 'test'
+    _kept(kept, 'issue_2026-11-29_0600.json', report=True, scene=True)     # last week's Sunday: another week
+    _kept(kept, 'issue_2026-11-30_0600.json', report=True, scene=True)     # Monday's issue
+    _kept(kept, 'issue_2026-11-30_1503.json', report=True)                 # a test send at another hour
+    writer = _Writer(_co_answer(_REPORT))
+
+    def run(day: int, **options: object) -> object:
+        return _StubbedJob(config, writer, None, _selection(top=2), mascot=lead, co_mascot=ana).run(
+            _NOW + timedelta(days=day), send=False, **options)
+
+    tuesday = run(0)                                    # Monday counted once: open; the week's scene is used
+    assert writer.windows[-1] == CoWindow(report=True, scenes={})
+    assert (tuesday.co.reports_week, tuesday.co.reports_cap) == (2, 3)
+    assert 'co: report capital city (emotes.ana.city) 2/3 this week' in format_census(tuesday)
+    wednesday = run(1, co_report=True)                  # forced open; recorded as forced
+    assert writer.windows[-1].report and 'this week, forced' in format_census(wednesday)
+    assert json.loads(Path(wednesday.preview).with_suffix('.json').read_text(encoding='utf-8'))['co']['forced']
+    run(2)                                              # Monday and Tuesday count, Wednesday's forced one does not
+    assert writer.windows[-1].report
+    friday = run(3)                                     # Monday, Tuesday, Thursday: the week's three are used
+    assert writer.windows[-1] == CoWindow(report=False, scenes={})
+    assert friday.co.report_place == '' and friday.co.dropped == ['report (closed)']
+    line = format_census(friday)
+    assert 'co: no report (3/3 this week)' in line and 'report (closed) dropped' in line
+    record = json.loads(Path(friday.preview).with_suffix('.json').read_text(encoding='utf-8'))
+    assert record['co'] == {'report': None, 'scene': None, 'forced': False}
+    assert 'patched in' not in Path(friday.preview).read_text(encoding='utf-8')
+    # A new week opens both again.
+    run(6)
+    assert writer.windows[-1] == CoWindow(report=True, scenes={'scene-a': 'about racks'})
+
+
+def test_the_code_settles_the_report_the_scene_and_the_marks_and_keeps_what_was_shown(tmp_path):
+    config = _co_config(tmp_path)
+    lead, ana = _cast(tmp_path / 'set')
+    sender = _Sender()
+    result = _StubbedJob(config, _Writer(_co_answer(_REPORT, scene='scene-a')), sender, _selection(top=2),
+                         mascot=lead, co_mascot=ana).run(_NOW, send=True)
+    # The report's story is hers whatever the answer said; a story the answer left out is the persona's. The calm
+    # day has no calm scene picture: the scene is dropped and the persona stays at its desk.
+    line = format_census(result)
+    assert ('co: report capital city (emotes.ana.city) 1/3 this week · editorial 2 lines, 6 words · scene — · '
+            'marks Ana 1, Pip 1 · scene scene-a (no fitting picture for calm) dropped') in line
+    assert [image.cid for image in sender.related] == [
+        'mascot-emotes-pip-coffee-76@briefing', 'mascot-emotes-pip-wink-40@briefing',
+        'mascot-emotes-ana-city-76@briefing', 'mascot-emotes-ana-wink-40@briefing']
+    page = Path(result.preview).read_text(encoding='utf-8')
+    assert '… and now over to Ana, who has just patched in from capital city.' in page
+    assert 'Ana · patched in from capital city' in page and 'background:#ff00aa' in page
+    assert '<span style="font-weight:600">Ana</span> · Paper' in page and 'cid:' not in page
+    record = json.loads(Path(result.preview).with_suffix('.json').read_text(encoding='utf-8'))
+    assert record['co'] == {'report': {'section': 'top', 'index': 0, 'place': 'capital city',
+                                       'picture': 'emotes.ana.city'}, 'scene': None, 'forced': False}
+    # A cheerful day shows the scene instead of the desk, and the kept record names it.
+    joyful = _StubbedJob(config.model_copy(update={'output_dir': str(tmp_path / 'j')}),
+                         _Writer(_co_answer(scene='scene-a', mood='joy')), _Sender(), _selection(),
+                         mascot=lead, co_mascot=ana).run(_NOW, send=False)
+    assert 'scene scene-a (emotes.pip.rack)' in format_census(joyful) and joyful.co.report_place == ''
+    assert json.loads(Path(joyful.preview).with_suffix('.json').read_text(encoding='utf-8'))['co']['scene'] == 'scene-a'
+    # A report on a story the issue does not hold is dropped; with the marks off no source line carries a name.
+    off = _co_config(tmp_path, story_marks=False).model_copy(update={'output_dir': str(tmp_path / 'o')})
+    missing = _StubbedJob(off, _Writer(_co_answer(FieldReport(section='tech', index=0, place='Elsewhere',
+                                                              mood='calm', text='My view.'))), _Sender(),
+                          _selection(), mascot=lead, co_mascot=ana).run(_NOW, send=False)
+    assert missing.co.dropped == ['report (no tech story 0)'] and missing.co.marks == {}
+    assert '<span style="font-weight:600">' not in Path(missing.preview).read_text(encoding='utf-8')
+
+
+def test_a_failed_call_shows_nothing_of_the_second_correspondent(tmp_path):
+    lead, ana = _cast(tmp_path / 'set')
+    result = _StubbedJob(_co_config(tmp_path), _Writer(BriefingWriteError('refused', None)), _Sender(), _selection(),
+                         mascot=lead, co_mascot=ana).run(_NOW, send=True)
+    assert result.sent == 1 and 'co: no report (0/3 this week) · no editorial · scene —' in format_census(result)
+    page = Path(result.preview).read_text(encoding='utf-8')
+    assert '>Ana' not in page and 'patched in' not in page and '<span style="font-weight:600">' not in page
 
 class _Images:
     """A resolver that knows one subject."""

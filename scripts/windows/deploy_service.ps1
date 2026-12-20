@@ -127,10 +127,9 @@ Write-Host ('read: ' + ($names -join ', '))
 Write-Step '3  the configuration, loaded by the engine (the running engine is untouched)'
 $check = Join-Path $env:TEMP 'finiex_config_check.py'
 @'
-from pathlib import Path
-
 from finiexragengine.configuration.app_config_manager import AppConfigManager
 from finiexragengine.core.digest.mail_sender import resolve_account
+from finiexragengine.core.digest.mascot import cast_problems
 
 manager = AppConfigManager()
 config = manager.get_config()
@@ -145,13 +144,12 @@ for item in briefings:
     print('  briefing %s: %s | %d recipient(s) | %s %02d:%02d %s'
           % (item.briefing_id, 'ON' if item.enabled else 'off', len(item.recipients),
              ','.join(item.weekdays), item.hour, item.minute, item.timezone))
-    # A persona's card and pictures come from the mascot set: without it the briefing would not be scheduled.
-    if item.enabled and item.persona.enabled:
-        for path in (Path(item.persona.card), Path(item.persona.assets) / 'index.json'):
-            if not path.is_file():
-                missing.append('briefing %s needs %s' % (item.briefing_id, path))
+    # A persona's cards and pictures come from the mascot set - the second correspondent's too: without them the
+    # briefing would not be scheduled. The same check the assembly runs.
+    if item.enabled:
+        missing += ['briefing %s: %s' % (item.briefing_id, problem) for problem in cast_problems(item.persona)]
 if missing:
-    print('the mascot set is missing - clone it into assets\\mascot once (running_as_a_service.md):')
+    print('the mascot set is missing or incomplete - clone or pull it into assets\\mascot (running_as_a_service.md):')
     for line in missing:
         print('  ' + line)
     raise SystemExit(1)
