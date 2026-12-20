@@ -14,8 +14,11 @@ from its sheet and box, writes the files and rewrites each entry's `size` and `b
 picture on dark, magenta and white, where any hole shows at once.
 
 The method:
-1. a figure is one of the sheet's connected regions; a small mark beside it (a sparkle, a question mark) joins the
-   nearest figure;
+1. a figure is one of the sheet's connected regions, found after bridging breaks of up to 4 px in an anti-aliased
+   outline (`closing` 2); a small mark beside it (a sparkle, a question mark) joins the nearest figure. Figures that
+   come closer to each other than that are found and cut with `closing` 1 (`find --closing 1`, and the entries
+   record it), which bridges 2 px. Figures are numbered row by row, a row being the figures whose bottom edges meet
+   — the straight cut a bust ends on — since a cloud or a halo above a head moves its top edge;
 2. each figure is filled before it is cut: the white areas it encloses belong to it. A bust whose white chest fades
    into the white ground has no outline at the bottom, so its lowest row is closed with a straight edge first —
    the sticker's cut;
@@ -45,6 +48,7 @@ _GROUND_FROM = 215              # a pixel at least this light in every channel m
 _OPENING_PX = 3                 # the ground passes only through openings wider than twice this
 _INLET_PX = 250                 # a pocket of ground left inside an opening this small is cleared too
 _MARK_MIN_PX = 30               # a speck smaller than this is noise, not a mark
+_CLOSING = 2                    # breaks in an outline bridged before regions are found: up to twice this, in px
 _FIGURE_PAD = 6                 # the margin a figure is cut with
 _WHOLE_PAD = 8                  # the margin a whole region is cut with
 _WHOLE = ('hero', 'brand')      # categories kept whole
@@ -72,20 +76,20 @@ def ground_mask(crop: np.ndarray, opening_px: int = _OPENING_PX, inlet_px: int =
     return ground
 
 
-def _components(rgb: np.ndarray) -> Tuple[np.ndarray, int, np.ndarray]:
+def _components(rgb: np.ndarray, closing: int = _CLOSING) -> Tuple[np.ndarray, int, np.ndarray]:
     """The sheet's drawn regions: labels, their count and each one's drawn area."""
     content = rgb.min(axis=2) < _CONTENT_BELOW
-    labels, count = ndimage.label(ndimage.binary_closing(content, iterations=2))
+    labels, count = ndimage.label(ndimage.binary_closing(content, iterations=closing))
     areas = ndimage.sum(content, labels, range(1, count + 1))
     return labels, count, areas
 
 
-def find_figures(rgb: np.ndarray, min_area: int = 8000, merge_px: int = 90) -> List[Box]:
+def find_figures(rgb: np.ndarray, min_area: int = 8000, merge_px: int = 90, closing: int = _CLOSING) -> List[Box]:
     """The figures of a sheet as boxes, in reading order. A region of at least `min_area` drawn pixels is a figure,
     unless it lies wholly inside another one's box — a visor that a white rim keeps apart from its helmet's outline
     is part of that figure, not one of its own; a smaller region joins the nearest figure within `merge_px`, or is
     left out."""
-    labels, count, areas = _components(rgb)
+    labels, count, areas = _components(rgb, closing)
     boxes = ndimage.find_objects(labels)
     big = [i for i in range(count) if areas[i] >= min_area]
     if not big:
@@ -119,13 +123,30 @@ def find_figures(rgb: np.ndarray, min_area: int = 8000, merge_px: int = 90) -> L
     for group in members.values():
         ys, xs = np.nonzero(np.isin(labels, [m + 1 for m in group]))
         found.append((int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1))
-    return sorted(found, key=lambda box: (round(box[1] / 80), box[0]))
+    return _reading_order(found)
 
 
-def _figure_mask(rgb: np.ndarray, box: Box) -> np.ndarray:
+def _reading_order(boxes: List[Box]) -> List[Box]:
+    """Left to right, then top to bottom. A row is the boxes whose bottom edges lie within a third of the median
+    height of each other: the busts of a row end on one straight cut, while a cloud, a halo or sleeping 'z's above a
+    head lift its top edge (an exploding head's cloud put a figure into the row above, 2026-12-20)."""
+    if not boxes:
+        return []
+    heights = sorted(box[3] - box[1] for box in boxes)
+    tolerance = heights[len(heights) // 2] / 3
+    rows: List[List[Box]] = []
+    for box in sorted(boxes, key=lambda b: b[3]):
+        if rows and box[3] - rows[-1][0][3] <= tolerance:
+            rows[-1].append(box)
+        else:
+            rows.append([box])
+    return [box for row in rows for box in sorted(row, key=lambda b: b[0])]
+
+
+def _figure_mask(rgb: np.ndarray, box: Box, closing: int = _CLOSING) -> np.ndarray:
     """The figure inside `box`: every drawn region (larger than a speck) that lies wholly inside it — a neighbour's
     sliver reaching into the box is not part of it."""
-    labels, count, areas = _components(rgb)
+    labels, count, areas = _components(rgb, closing)
     x0, y0, x1, y1 = box
     inside: List[int] = []
     for index, found in enumerate(ndimage.find_objects(labels)):
@@ -148,15 +169,18 @@ def _silhouette(mask: np.ndarray) -> np.ndarray:
 
 
 def cut_figure(rgb: np.ndarray, box: Box, mask: np.ndarray, pad: int = _FIGURE_PAD) -> Image.Image:
-    """One figure, transparent around it and solid inside."""
+    """One figure, transparent around it and solid inside; a neighbour's edge within the margin goes too."""
     height, width = rgb.shape[:2]
     x0, y0, x1, y1 = box
     x0, y0, x1, y1 = max(0, x0 - pad), max(0, y0 - pad), min(width, x1 + pad), min(height, y1 + pad)
     crop = rgb[y0:y1, x0:x1]
     figure = _silhouette(mask[y0:y1, x0:x1])
     keep = ndimage.binary_dilation(figure, iterations=pad)
-    ground = ground_mask(crop) & ~figure
-    alpha = np.where(ground | ~keep, 0, 255).astype(np.uint8)
+    neighbour = (crop.min(axis=2) < _CONTENT_BELOW) & ~figure
+    clear = crop.copy()
+    clear[neighbour] = 255                  # as ground, so a narrow gap between the two opens to the border too
+    ground = ground_mask(clear) & ~figure
+    alpha = np.where(ground | ~keep | neighbour, 0, 255).astype(np.uint8)
     return Image.fromarray(np.dstack([crop, alpha]), 'RGBA')
 
 
@@ -200,7 +224,7 @@ def cut_set(directory: Path) -> List[Dict[str, Any]]:
             rgb = sheets[source]
             box: Box = tuple(asset['box'])          # type: ignore[assignment]
             image = (cut_whole(rgb, box) if asset['category'] in _WHOLE
-                     else cut_figure(rgb, box, _figure_mask(rgb, box)))
+                     else cut_figure(rgb, box, _figure_mask(rgb, box, asset.get('closing', _CLOSING))))
         made[asset['id']] = image
         path = directory / asset['file']
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -246,14 +270,18 @@ def main(argv: Sequence[str] = ()) -> int:
     finding.add_argument('sheet', type=Path)
     finding.add_argument('--min-area', type=int, default=8000, help='drawn pixels that make a figure (default 8000)')
     finding.add_argument('--merge-px', type=int, default=90, help='how far a small mark joins a figure (default 90)')
+    finding.add_argument('--closing', type=int, default=_CLOSING,
+                         help='outline breaks bridged, up to twice this in px (default 2; 1 where figures nearly touch)')
     finding.add_argument('--preview', type=Path, help='write the sheet with numbered boxes here')
     cutting = commands.add_parser('cut', help='cut every index entry again from its sheet and box')
     cutting.add_argument('--set', type=Path, default=Path('assets/mascot'), help='the set (default assets/mascot)')
     cutting.add_argument('--check', type=Path, help='write every picture on dark, magenta and white here')
     args = parser.parse_args(list(argv) or None)
     if args.command == 'find':
-        boxes = find_figures(np.asarray(Image.open(args.sheet).convert('RGB')), args.min_area, args.merge_px)
-        print(json.dumps([{'figure': number, 'source': args.sheet.name, 'box': list(box)}
+        boxes = find_figures(np.asarray(Image.open(args.sheet).convert('RGB')), args.min_area, args.merge_px,
+                             args.closing)
+        closing = {} if args.closing == _CLOSING else {'closing': args.closing}
+        print(json.dumps([{'figure': number, 'source': args.sheet.name, 'box': list(box), **closing}
                           for number, box in enumerate(boxes)], indent=1))
         if args.preview:
             preview(args.sheet, boxes, args.preview)

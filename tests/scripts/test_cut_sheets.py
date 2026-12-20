@@ -48,6 +48,41 @@ def test_a_region_inside_a_figure_belongs_to_it_and_is_no_figure_of_its_own():
     assert find_figures(np.asarray(sheet), min_area=1000, merge_px=5) == [(40, 40, 141, 141)]
 
 
+def test_rows_go_by_the_bottom_edge_so_a_cloud_above_a_head_keeps_its_figure_in_its_row():
+    """An exploding head's cloud lifted a figure's top edge into the row above and swapped two figures (2026-12-20);
+    the busts of a row end on one straight cut."""
+    sheet = Image.new('RGB', (400, 420), 'white')
+    draw = ImageDraw.Draw(sheet)
+    for x0, y0, x1, y1 in ((20, 80, 170, 190), (220, 80, 370, 190),        # the first row
+                           (20, 290, 170, 400), (220, 240, 370, 400)):     # the second; the right one with a cloud
+        draw.rectangle([x0, y0, x1, y1], fill=(10, 20, 60))
+    assert find_figures(np.asarray(sheet), min_area=1000) == [
+        (20, 80, 171, 191), (220, 80, 371, 191), (20, 290, 171, 401), (220, 240, 371, 401)]
+
+
+def test_figures_closer_than_the_bridge_are_found_and_cut_with_a_lighter_closing(tmp_path):
+    """Two busts 3 px apart are one region after bridging 4 px; with `closing` 1, recorded in their entries, they
+    are two, and each is cut whole."""
+    sheet = Image.new('RGB', (200, 260), 'white')
+    draw = ImageDraw.Draw(sheet)
+    draw.rectangle([20, 20, 180, 120], fill=(10, 20, 60))
+    draw.rectangle([20, 124, 180, 240], fill=(10, 20, 60))               # rows 121–123 white between them
+    assert len(find_figures(np.asarray(sheet), min_area=1000)) == 1
+    upper, lower = find_figures(np.asarray(sheet), min_area=1000, closing=1)
+    assert (upper, lower) == ((20, 20, 181, 121), (20, 124, 181, 241))
+    (tmp_path / 'sources').mkdir()
+    sheet.save(tmp_path / 'sources' / 'sheet.png')
+    index = {'assets': [{'id': f'emotes.{name}', 'file': f'emotes/{name}.png', 'category': 'emote',
+                         'source': 'sheet.png', 'box': list(box), 'closing': 1}
+                        for name, box in (('upper', upper), ('lower', lower))]}
+    (tmp_path / 'index.json').write_text(json.dumps(index), encoding='utf-8')
+    cut_set(tmp_path)
+    for name, height in (('upper', 101), ('lower', 117)):
+        picture = np.asarray(Image.open(tmp_path / 'emotes' / f'{name}.png'))
+        solid = np.nonzero(picture[..., 3].any(axis=1))[0]
+        assert solid.max() - solid.min() + 1 == height                    # the bust itself, not its neighbour's edge
+
+
 def test_a_figure_is_filled_before_it_is_cut_and_the_ground_goes(tmp_path):
     (tmp_path / 'sources').mkdir()
     _sheet().save(tmp_path / 'sources' / 'sheet.png')
