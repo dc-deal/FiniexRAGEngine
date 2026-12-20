@@ -329,20 +329,20 @@ crash NSSM would restart.
 The mascot's pictures, index and character cards are a repository of their own since 2026-12-20, cloned into
 `assets/mascot/` like the private layer (the engine's repository ignores the folder): the pictures are large and
 grow by rounds, and the engine's history should not. It is pulled with every deploy. Once, on a machine whose
-checkout still carries the set from before (the engine's own copy, which the new commit removes):
+checkout still carries the set from before (the engine's own copy, which the new commit removes) — the commit is
+checked out by hand first, because PowerShell reads a script whole when it starts, and the checkout's older script
+knows nothing of the set:
 
 ```powershell
 cd C:\Users\Administrator\Documents\code\FiniexRAGEngine
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows\deploy_service.ps1 -CheckOnly
-#   step 1 checks the commit out (the old copy goes); with a persona briefing on, step 3 stops: "the mascot
-#   set is missing" - nothing is stopped
+git fetch; git checkout -B dev-v1-0-0 origin/dev-v1-0-0      # the new script; the old copy of the set goes
 git clone <mascot repository> assets\mascot                  # once
 git config --system --add safe.directory "C:/Users/Administrator/Documents/code/FiniexRAGEngine/assets/mascot"
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows\deploy_service.ps1     # pulls all three, restarts
 ```
 
-Between the first two commands the running engine misses the files on disk: a picture it serves answers an error
-and an issue sent in that minute goes without its portrait. Without the clone `/v1/build` reports
+Between the checkout and the clone the running engine misses the files on disk: a picture it serves answers an
+error and an issue sent in that minute goes without its portrait. Without the clone `/v1/build` reports
 `mascot_commit: null`, `/v1/mascot` answers 404, a briefing with a persona is not scheduled (its card and pictures
 are read when it is assembled) — and the deploy script stops at step 3 before the restart, naming what is missing.
 
