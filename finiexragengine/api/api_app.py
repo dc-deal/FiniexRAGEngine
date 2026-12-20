@@ -669,7 +669,7 @@ def create_app(attach_runners: Optional[bool] = None,
         package_public.append(open_packages)
         package_protected.append(gated_packages)
     # The park's mascot (2026-12-19): its index and pictures, open — how the service presents itself, read from
-    # the repository's own `assets/mascot/`, so a new set is a deploy away.
+    # `assets/mascot/`, the set's own repository cloned into the tree (2026-12-20) and pulled with every deploy.
     mascot = build_mascot_router(Path(__file__).resolve().parents[2] / 'assets' / 'mascot')
     app.include_router(_build_public_router(
         api_config, [router for router, is_public in exempt if is_public] + package_public + [mascot]))

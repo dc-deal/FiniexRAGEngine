@@ -183,8 +183,10 @@ The call goes through the provider seam like every paid call:
 ## Written as a persona
 
 With `persona` on (and an instruction that explains it: the public family from v10), a character writes the
-issue — the park's mascot, whose pictures and character card live in `assets/mascot/` (the format in its
-`INDEX.md`, the character in `PERSONA.md`). The card goes into the instruction; the voice changes, the rules do
+issue — the park's mascot, whose pictures and character card live in `assets/mascot/`, a repository of their own
+cloned into the tree like the private layer (the format in its `INDEX.md`, the character in `PERSONA.md`). Without
+the clone a briefing with a persona is not scheduled — its card and pictures are read when it is assembled — and the
+deploy script stops before the restart, naming what is missing. The card goes into the instruction; the voice changes, the rules do
 not: the same facts only, the same figures, no advice.
 
 - **The intro** becomes a short lead: one sentence on the situation, the day's three most important stories as a

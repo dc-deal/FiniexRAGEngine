@@ -81,9 +81,10 @@ This repository is public, and from 2026-10-11 it carries **the engine, not our 
   **A red result is decided, never absorbed.** Each failure is either fixed before the tag or
   recorded as a named platform gap with its reason — a version that ships over an unexplained red
   is a version whose own evidence nobody read.
-- **The server deploy is stop → pull → `git -C configs_private pull` → `pip install -r
-  requirements.txt` → migrate → start.** The private pull is the business configuration's own
-  deploy; `/v1/build` reports `private_commit` beside `commit`, so both halves are checkable. The
+- **The server deploy is stop → pull → `git -C configs_private pull` → `git -C assets/mascot pull` →
+  `pip install -r requirements.txt` → migrate → start.** The private pull is the business configuration's
+  own deploy, the mascot pull the pictures' (their own repository since 2026-12-20); `/v1/build` reports
+  `private_commit` and `mascot_commit` beside `commit`, so every part is checkable. The
   pip step arrived with `finiex_auth` and is not optional: a pull without it runs whatever package
   version happens to be installed, or none. `/v1/build` reports `auth_package_version` and
   `auth_package_editable`; an editable install in production is a finding.

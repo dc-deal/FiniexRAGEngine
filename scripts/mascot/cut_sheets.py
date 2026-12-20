@@ -1,7 +1,7 @@
 """Cut the mascot's pictures from the sheets an image generator drew — and cut them again.
 
-The set in `assets/mascot/` is cut by program from generated sheets (`sources/`; the brief for the next round is
-`GENERATION_BRIEF.md`). Every picture's index entry names its sheet (`source`) and the region it was cut from
+The set in `assets/mascot/` — its own repository, cloned into the engine's tree — is cut by program from generated
+sheets (`sources/`; the brief for the next round is `GENERATION_BRIEF.md`). Every picture's index entry names its sheet (`source`) and the region it was cut from
 (`box`), so the whole set can be cut again whenever the method improves. It did on its first day: the first cut
 left holes wherever a figure encloses white (a forehead's highlight), visible on a dark ground.
 

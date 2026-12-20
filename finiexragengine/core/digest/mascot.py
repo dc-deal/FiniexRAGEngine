@@ -1,6 +1,7 @@
 """The mascot's pictures, chosen by emotion — for an issue written as a persona (`BriefingPersonaConfig`).
 
-The pictures live in one directory with an `index.json` (`assets/mascot/`, described in its `INDEX.md`): each emote
+The pictures live in one directory with an `index.json` (`assets/mascot/`, the set's own repository cloned into the
+tree, described in its `INDEX.md`): each emote
 filed under one emotion from a closed list and the moment it suits (`morning`, `sign-off`, …), and under the
 character it shows — the set holds more than one, and a persona's byline shows only its own. The writing call
 names the issue's emotion; this picks the picture, so the model never names a file:

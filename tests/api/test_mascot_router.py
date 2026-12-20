@@ -4,12 +4,17 @@ import hashlib
 import json
 from pathlib import Path
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from finiexragengine.api.endpoints.mascot_router import build_mascot_router
 
 _ASSETS = Path(__file__).resolve().parents[2] / 'assets' / 'mascot'
+# The published set is its own repository, cloned into `assets/mascot/` (2026-12-20): where it is not cloned, the tests
+# that read it are skipped, and where it is, every file it lists must be there.
+_PUBLISHED = pytest.mark.skipif(not (_ASSETS / 'index.json').is_file(),
+                                reason='the mascot set is not cloned into assets/mascot')
 
 
 def _client(directory: Path) -> TestClient:
@@ -51,6 +56,7 @@ def test_a_file_the_index_does_not_list_is_404_whatever_the_path_says(tmp_path):
     assert _client(tmp_path / 'nothing').get('/v1/mascot').status_code == 404    # no set on this installation
 
 
+@_PUBLISHED
 def test_the_published_set_is_served_whole():
     client = _client(_ASSETS)
     index = client.get('/v1/mascot').json()

@@ -36,6 +36,9 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 # one). Only ever asked when it carries its own `.git`: a plain directory there would make
 # `git -C` answer for the PUBLIC repository it sits in, and report the public commit as ours.
 _PRIVATE_ROOT = _REPO_ROOT / 'configs_private'
+# The mascot set (2026-12-20): its own repository too, cloned into the tree and gitignored by this one — the pictures
+# are large and grow by rounds, so they stay out of the engine's history.
+_MASCOT_ROOT = _REPO_ROOT / 'assets' / 'mascot'
 _TIMEOUT_SECONDS = 5
 
 
@@ -81,15 +84,26 @@ def _auth_package() -> Tuple[Optional[str], Optional[bool]]:
     return distribution.version, editable
 
 
-def _private_layer() -> Tuple[Optional[str], Optional[bool]]:
-    """The private layer's commit and dirty flag — `(None, None)` unless it is its own repository."""
-    if not (_PRIVATE_ROOT / '.git').exists():
+def _nested_repository(root: Path) -> Tuple[Optional[str], Optional[bool]]:
+    """A repository cloned inside the working tree: its commit and dirty flag — `(None, None)` unless the directory
+    carries its own `.git`."""
+    if not (root / '.git').exists():
         return None, None
-    commit = _git('rev-parse', '--short', 'HEAD', root=_PRIVATE_ROOT)
+    commit = _git('rev-parse', '--short', 'HEAD', root=root)
     if commit is None:
         return None, None
-    status = _git('status', '--porcelain', root=_PRIVATE_ROOT)
+    status = _git('status', '--porcelain', root=root)
     return commit, (status != '') if status is not None else None
+
+
+def _private_layer() -> Tuple[Optional[str], Optional[bool]]:
+    """The private layer's commit and dirty flag — `(None, None)` unless it is its own repository."""
+    return _nested_repository(_PRIVATE_ROOT)
+
+
+def _mascot_set() -> Tuple[Optional[str], Optional[bool]]:
+    """The mascot set's commit and dirty flag — `(None, None)` unless it is cloned here."""
+    return _nested_repository(_MASCOT_ROOT)
 
 
 def has_incremental_gc(version_info: Tuple[int, ...], implementation: str = 'cpython') -> bool:
@@ -117,6 +131,7 @@ def sample_build_info(version: str) -> BuildInfo:
     status = _git('status', '--porcelain') if commit else None
     auth_version, auth_editable = _auth_package()
     private_commit, private_dirty = _private_layer()
+    mascot_commit, mascot_dirty = _mascot_set()
     info = BuildInfo(
         version=version,
         commit=commit,
@@ -127,10 +142,14 @@ def sample_build_info(version: str) -> BuildInfo:
         python_version=platform.python_version(),
         private_commit=private_commit,
         private_dirty=private_dirty,
+        mascot_commit=mascot_commit,
+        mascot_dirty=mascot_dirty,
         started_at=datetime.now(timezone.utc))
     auth = (f' · finiex_auth {auth_version}' + (' (EDITABLE)' if auth_editable else '')
             if auth_version else ' · finiex_auth NOT INSTALLED')
     python = f' · python {info.python_version}'
+    if mascot_commit is not None:
+        python = (f' · mascot {mascot_commit}' + (' (DIRTY)' if mascot_dirty else '')) + python
     if private_commit is not None:
         python = (f' · private {private_commit}' + (' (DIRTY)' if private_dirty else '')) + python
     if commit is None:

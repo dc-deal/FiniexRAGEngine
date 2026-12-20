@@ -182,3 +182,18 @@ def test_a_private_repository_reports_its_own_commit(
     assert (commit, dirty) == (private, False)
     assert commit != public
 
+
+def test_the_mascot_set_reports_its_own_commit_and_none_where_it_is_not_cloned(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The set is a repository of its own inside the tree (2026-12-20); a plain folder there answers nothing, never
+    # the public commit around it.
+    public = _commit_repo(tmp_path / 'public', 'public')
+    plain = tmp_path / 'public' / 'assets' / 'mascot'
+    plain.mkdir(parents=True)
+    monkeypatch.setattr(build_info, '_MASCOT_ROOT', plain)
+    assert build_info._mascot_set() == (None, None)
+    mascot = _commit_repo(tmp_path / 'other' / 'assets' / 'mascot', 'pictures')
+    monkeypatch.setattr(build_info, '_MASCOT_ROOT', tmp_path / 'other' / 'assets' / 'mascot')
+    assert build_info._mascot_set() == (mascot, False)
+    assert mascot != public
+

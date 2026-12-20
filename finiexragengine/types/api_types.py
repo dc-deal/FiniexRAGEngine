@@ -268,6 +268,11 @@ class BuildInfo(BaseModel):
     # public as the main commit. `None` when the layer is not checked out as a repository here.
     private_commit: Optional[str] = None
     private_dirty: Optional[bool] = None
+    # The mascot set (`assets/mascot/`, its own repository since 2026-12-20): which commit of the pictures, the index
+    # and the character cards this process serves and draws from. `None` when the set is not cloned here — then
+    # `/v1/mascot` answers 404 and a briefing with a persona is not scheduled.
+    mascot_commit: Optional[str] = None
+    mascot_dirty: Optional[bool] = None
     # The shared auth package (`finiex_auth`) and whether it is an EDITABLE install — the dev state
     # in which a change is live with no pin, no bump and no commit. `None` when not installed.
     auth_package_version: Optional[str] = None

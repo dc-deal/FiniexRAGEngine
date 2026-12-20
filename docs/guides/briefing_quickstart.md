@@ -71,7 +71,7 @@ Copy [`configs/briefings/example.json`](../../configs/briefings/example.json) in
   `image_contact` in your machine's half puts a contact into the User-Agent, which Wikimedia asks automated
   clients for.
 - `persona` with `prompt_version` 10: the park's mascot writes the issue — its character card from
-  `assets/mascot/PERSONA.md` in the instruction, a byline under the title with its name, an optional role and a
+  `assets/mascot/PERSONA.md` (the mascot set, a repository of its own cloned there) in the instruction, a byline under the title with its name, an optional role and a
   round portrait for the issue's mood, a short lead with the day's top three as a list, and now and then a dry
   closing line it signs (`"persona": {"enabled": true, "name": "Pip", "role": "AI correspondent"}`). Off by
   default.

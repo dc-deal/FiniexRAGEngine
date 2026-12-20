@@ -324,6 +324,28 @@ the commit it loaded. A private template that is missing — the layer not clone
 stops the boot as a configuration refusal (exit 2) naming the layers it searched, rather than a
 crash NSSM would restart.
 
+### The mascot set on the server
+
+The mascot's pictures, index and character cards are a repository of their own since 2026-12-20, cloned into
+`assets/mascot/` like the private layer (the engine's repository ignores the folder): the pictures are large and
+grow by rounds, and the engine's history should not. It is pulled with every deploy. Once, on a machine whose
+checkout still carries the set from before (the engine's own copy, which the new commit removes):
+
+```powershell
+cd C:\Users\Administrator\Documents\code\FiniexRAGEngine
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows\deploy_service.ps1 -CheckOnly
+#   step 1 checks the commit out (the old copy goes); with a persona briefing on, step 3 stops: "the mascot
+#   set is missing" - nothing is stopped
+git clone <mascot repository> assets\mascot                  # once
+git config --system --add safe.directory "C:/Users/Administrator/Documents/code/FiniexRAGEngine/assets/mascot"
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows\deploy_service.ps1     # pulls all three, restarts
+```
+
+Between the first two commands the running engine misses the files on disk: a picture it serves answers an error
+and an issue sent in that minute goes without its portrait. Without the clone `/v1/build` reports
+`mascot_commit: null`, `/v1/mascot` answers 404, a briefing with a persona is not scheduled (its card and pictures
+are read when it is assembled) — and the deploy script stops at step 3 before the restart, naming what is missing.
+
 ### What can be checked without a reboot
 
 A reboot is not free on this box — it also takes down whatever else runs there by hand — so most of
@@ -442,10 +464,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows\deploy_servi
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows\deploy_service.ps1 -CheckOnly  # pull + check only
 ```
 
-1. It checks out the branch from origin and pulls `configs_private` (fast-forward only).
+1. It checks out the branch from origin and pulls `configs_private` and the mascot set (`assets/mascot`), each
+   fast-forward only and only where it is cloned.
 2. It reads the service's environment from NSSM into its own process. Only the variable names are printed.
 3. It loads the whole configuration with the engine itself (app config, pipelines, source sets, briefings)
-   while the old engine still runs, so a broken overlay stops the deploy before any downtime.
+   while the old engine still runs, so a broken overlay stops the deploy before any downtime — and a briefing
+   with a persona whose card or pictures are missing (the mascot set not cloned) stops it too.
 4. It waits for the minute after a ten-minute tick (`:x1`, never `:01`).
 5. It stops the service, installs the requirements, migrates and starts.
 6. It waits until the engine answers on its port, and prints the seconds down and the build it reports.

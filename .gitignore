@@ -45,6 +45,9 @@ experiments/private/
 # Private business configuration (pipelines, prompts, source sets, calibration added from
 # 2026-10-11 on) — its own private git repository, the layer between configs/ and user_configs/.
 configs_private/
+# The mascot set (2026-12-20) — its own repository, cloned here: the pictures are large and grow by rounds, so they
+# stay out of the engine's history. Without it /v1/mascot answers 404 and a persona briefing is not scheduled.
+assets/mascot/
 
 # Local issue snapshot utility + its output (personal, never published)
 export_github_issues.sh

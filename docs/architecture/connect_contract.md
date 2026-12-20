@@ -464,7 +464,9 @@ GET  /v1/mascot                                open   the index: persona, vocabu
 GET  /v1/mascot/file?name=emotes/coffee.png    open   one file the index lists (PNG), or INDEX.md / PERSONA.md
 ```
 
-The park has one mascot, managed in this repository (`assets/mascot/`): its pictures filed by category,
+The park has one mascot, managed by this project in a repository of its own that the engine's checkout clones into
+`assets/mascot/` (since 2026-12-20; the pictures grow by rounds and stay out of the engine's history; `/v1/build`
+names its commit as `mascot_commit`): its pictures filed by category,
 emotion and moment, its character card, and an index that names them. A consumer — the viewer's help
 panel, a sibling project's page — reads the index and shows the picture for an emotion or a moment, so
 every surface shows the same character without a copy of its own. Each picture carries its `sha256` in
@@ -472,7 +474,7 @@ the index and as its `ETag`: cache by the hash, fetch again only when it moves. 
 away.
 
 Open for the reason the tenant rule allows: the route describes the service, the same for every caller,
-from files the public repository publishes anyway. The file is named by a query parameter, not a path
+from files the service publishes to everyone anyway. An installation without the clone answers 404. The file is named by a query parameter, not a path
 segment, because every path parameter is an identity and is gated; and a file is served only when the
 index lists it, so no path is built from the request. The index's format: `assets/mascot/INDEX.md`.
 

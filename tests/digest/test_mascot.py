@@ -1,19 +1,25 @@
 """The mascot's pictures by emotion, drawn as round portraits — and the published set it reads (2026-12-19).
 
-A tiny set is built by hand for the choice rules; the repository's own `assets/mascot/` is checked as the contract
-the writing call relies on: every picture the index lists exists, and every emotion the answer may name has one.
+A tiny set is built by hand for the choice rules; the published set — its own repository, cloned into `assets/mascot/`
+— is checked as the contract the writing call relies on: every picture the index lists exists, and every emotion the
+answer may name has one.
 """
 import io
 import json
 from pathlib import Path
 from typing import get_args
 
+import pytest
 from PIL import Image
 
 from finiexragengine.core.digest.mascot import INTRO_MOMENTS, Mascot
 from finiexragengine.types.digest_types import MascotEmotion
 
 _ASSETS = Path(__file__).resolve().parents[2] / 'assets' / 'mascot'
+# The published set is its own repository, cloned into `assets/mascot/` (2026-12-20): where it is not cloned, the tests
+# that read it are skipped, and where it is, every file it lists must be there.
+_PUBLISHED = pytest.mark.skipif(not (_ASSETS / 'index.json').is_file(),
+                                reason='the mascot set is not cloned into assets/mascot')
 
 
 def _set(directory: Path) -> Path:
@@ -113,6 +119,7 @@ def test_a_persona_shows_only_its_own_character_and_never_an_emoji(tmp_path):
     assert pipette.sign_off()['id'] == 'emotes.pipette.wink'
 
 
+@_PUBLISHED
 def test_the_published_set_lists_only_files_it_has_and_shows_a_picture_for_every_emotion_an_answer_may_name():
     """The writing call's closed list and the index's vocabulary must not drift apart, and every emotion must reach
     a picture — its own, or its tone's fallback while its own is not drawn yet."""

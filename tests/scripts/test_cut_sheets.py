@@ -1,7 +1,7 @@
 """The mascot's cutting tool (`scripts/mascot/cut_sheets.py`, 2026-12-19): figures found in reading order with
 their marks, a figure filled before it is cut (an enclosed white area and an open bust stay solid), the ground
-transparent — and the published set cut again from its sheets, pixel for pixel. A development tool: skipped where
-its numpy and scipy are not installed."""
+transparent — and the published set cut again from its sheets, pixel for pixel, where it is cloned. A development
+tool: skipped where its numpy and scipy are not installed."""
 import json
 import shutil
 from pathlib import Path
@@ -15,6 +15,10 @@ from PIL import Image, ImageDraw                                           # noq
 from scripts.mascot.cut_sheets import cut_set, find_figures, main         # noqa: E402
 
 _ASSETS = Path(__file__).resolve().parents[2] / 'assets' / 'mascot'
+# The published set is its own repository, cloned into `assets/mascot/` (2026-12-20): where it is not cloned, the tests
+# that read it are skipped, and where it is, every file it lists must be there.
+_PUBLISHED = pytest.mark.skipif(not (_ASSETS / 'index.json').is_file(),
+                                reason='the mascot set is not cloned into assets/mascot')
 
 
 def _sheet() -> Image.Image:
@@ -105,6 +109,7 @@ def test_a_figure_is_filled_before_it_is_cut_and_the_ground_goes(tmp_path):
     assert all(entry['bytes'] > 0 for entry in written) and len(assets) == 2
 
 
+@_PUBLISHED
 def test_the_published_set_is_cut_again_from_its_sheets_pixel_for_pixel(tmp_path):
     copy = tmp_path / 'mascot'
     shutil.copytree(_ASSETS, copy)

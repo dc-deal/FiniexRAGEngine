@@ -2,16 +2,17 @@
 
 **Why open.** A service without a grant may describe itself (the tenant rule, 2026-10-19: health, build,
 contract, static vocabularies). The mascot is how the service presents itself — the same for every caller,
-static, and published in the public repository anyway — so the viewer's help panel or a sibling's page can
+static, and published to everyone anyway — so the viewer's help panel or a sibling's page can
 show it without holding a token. What an installation holds or does stays behind a grant.
 
 **No identity segment.** The file is named by a query parameter, not a path segment: every route with a path
 parameter is an identity route and must be gated (`finiex_auth.route_walk`), and this one addresses nothing an
 installation owns. A file is served only when the index lists it, so no path is ever built from the request.
 
-The index is the directory's own `index.json` (`assets/mascot/`, its format in `INDEX.md`), served with a
-`sha256` per file added, computed once when the router is built: a consumer caches a picture by its hash and
-fetches it again only when the hash moves — a new set is a deploy away, never a manual upload.
+The index is the directory's own `index.json` (`assets/mascot/`, the set's own repository cloned into the tree and
+pulled with every deploy; its format in `INDEX.md`), served with a `sha256` per file added, computed once when the
+router is built: a consumer caches a picture by its hash and fetches it again only when the hash moves — a new set
+is a deploy away, never a manual upload.
 """
 import hashlib
 import json

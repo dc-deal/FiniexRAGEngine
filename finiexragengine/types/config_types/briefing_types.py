@@ -57,8 +57,8 @@ class BriefingPersonaConfig(BaseModel):
     """A mascot that writes the issue. Its character card goes into the instruction; the answer names one emotion
     for the issue and may add a short outro; the renderer opens the issue with the mascot's byline — name, role and
     its round portrait for that emotion — and closes an outro with its signature: the sign-off portrait, name and
-    role. The pictures and the card live in one directory with an `index.json` (`assets/mascot/`, the format in its
-    `INDEX.md`)."""
+    role. The pictures and the card live in one directory with an `index.json` (`assets/mascot/`, a repository of
+    its own cloned into the tree; the format in its `INDEX.md`)."""
     enabled: bool = False
     name: str = ''                                  # the byline's and the signature's name ('' = the index's)
     role: str = ''                                  # the line under the name ('' = none)
