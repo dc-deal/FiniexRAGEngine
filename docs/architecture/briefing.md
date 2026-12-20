@@ -226,7 +226,8 @@ viewer or a sibling project shows the same characters without a copy of its own.
 
 ## Two correspondents
 
-With `persona.co` on (and an instruction that explains it: the public family from v11), a second character of the
+With `persona.co` on (and an instruction that explains it: the public family from v11; from v12 her editorial lines
+never repeat her field report — another story, or the day as a whole), a second character of the
 same set writes beside the persona — in the park's set Pipette, the foreign correspondent (`PERSONA_PIPETTE.md`),
 who never travels but *patches in* to where a story happens. A morning broadcast has the format this follows: the
 anchor hands over at the end of the lead, the correspondent gives a short view on one story, and the two close the
