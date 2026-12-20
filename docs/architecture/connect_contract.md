@@ -457,26 +457,32 @@ discloses nothing that is not already readable on GitHub. Behind a private repos
 would fingerprint the exact version and therefore its known defects, which is why it is a switch
 (`api.build_info_public`) rather than a fixture of the code.
 
-## `GET /v1/mascot` — the park's character, open
+## `GET /v1/mascot` — the park's characters, open
 
 ```
-GET  /v1/mascot                                open   the index: persona, vocabulary, every picture with its sha256
-GET  /v1/mascot/file?name=emotes/coffee.png    open   one file the index lists (PNG), or INDEX.md / PERSONA.md
+GET  /v1/mascot                                open   the index: characters, rights, vocabulary, every picture with its
+                                                      sha256, and the census of the files
+GET  /v1/mascot/file?name=emotes/coffee.png    open   one file the index lists (PNG), or INDEX.md, a character card
+                                                      (PERSONA.md, PERSONA_PIPETTE.md) or LICENSE.md
 ```
 
-The park has one mascot, managed by this project in a repository of its own that the engine's checkout clones into
-`assets/mascot/` (since 2026-12-20; the pictures grow by rounds and stay out of the engine's history; `/v1/build`
-names its commit as `mascot_commit`): its pictures filed by category,
-emotion and moment, its character card, and an index that names them. A consumer — the viewer's help
-panel, a sibling project's page — reads the index and shows the picture for an emotion or a moment, so
-every surface shows the same character without a copy of its own. Each picture carries its `sha256` in
-the index and as its `ETag`: cache by the hash, fetch again only when it moves. A new set is a deploy
-away.
+The park's mascots — Pip and, since 2026-12-20, Pipette — are managed by this project in a repository of their own
+that the engine's checkout clones into `assets/mascot/`: the pictures grow by rounds and stay out of the engine's
+history, and `/v1/build` names the set's commit as `mascot_commit`. The index files every picture by character,
+category, emotion and moment, beside each character's card. A consumer — the viewer's help panel, a sibling
+project's page — reads the index and shows the picture for a character, an emotion or a moment, so every surface
+shows the same characters without a copy of its own. Each picture carries its `sha256` in the index and as its
+`ETag`: cache by the hash, fetch again only when it moves. A new set is a deploy away.
 
-Open for the reason the tenant rule allows: the route describes the service, the same for every caller,
-from files the service publishes to everyone anyway. An installation without the clone answers 404. The file is named by a query parameter, not a path
-segment, because every path parameter is an identity and is gated; and a file is served only when the
-index lists it, so no path is built from the request. The index's format: `assets/mascot/INDEX.md`.
+`census` counts the files once at boot — `listed`, `served`, `missing`, `changed` (a file whose hash is not the one
+the cutter wrote into the index) — and the engine logs it as one `[MASCOT]` line. A missing file is not served; a
+changed one is served with its own hash. `rights` names the terms: the pictures, names and cards are not under the
+engine's code license (`LICENSE.md`).
+
+Open for the reason the tenant rule allows: the route describes the service, the same for every caller, from files
+the service publishes to everyone anyway. An installation without the clone answers 404. The file is named by a
+query parameter, not a path segment, because every path parameter is an identity and is gated; and a file is served
+only when the index lists it, so no path is built from the request. The index's format: `assets/mascot/INDEX.md`.
 
 ## `GET /v1/health` is deliberately open
 

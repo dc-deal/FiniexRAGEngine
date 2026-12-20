@@ -4,6 +4,7 @@ A tiny set is built by hand for the choice rules; the published set — its own 
 — is checked as the contract the writing call relies on: every picture the index lists exists, and every emotion the
 answer may name has one.
 """
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -125,14 +126,33 @@ def test_the_published_set_lists_only_files_it_has_and_shows_a_picture_for_every
     a picture — its own, or its tone's fallback while its own is not drawn yet."""
     index = json.loads((_ASSETS / 'index.json').read_text(encoding='utf-8'))
     assert index['persona']['name'] == 'Pip' and index['persona']['id'] in index['characters']
+    ids = [asset['id'] for asset in index['assets']]
+    assert len(ids) == len(set(ids))
     for asset in index['assets']:
         assert (_ASSETS / asset['file']).is_file(), asset['file']
+        assert asset['category'] in index['vocabulary']['category'], asset['id']
         # Every picture of a figure names whose it is; only lettering stands for no one.
         assert asset['category'] == 'brand' or asset.get('character') in index['characters'], asset['id']
+        # An emoji carries the character itself and its CLDR name; it is never chosen by emotion.
+        assert asset['category'] != 'emoji' or (asset.get('emoji') and asset.get('name')), asset['id']
+    for character in index['characters'].values():
+        assert (_ASSETS / character['card']).is_file(), character['card']
     assert set(get_args(MascotEmotion)) == set(index['vocabulary']['emotion'])
     assert set(get_args(MascotEmotion)) == {e for emotions in index['vocabulary']['tone'].values() for e in emotions}
     mascot = Mascot(_ASSETS)
     for emotion in get_args(MascotEmotion):
         assert mascot.choose(emotion) is not None, emotion
+        assert mascot.choose(emotion)['character'] == 'pip', emotion
     assert mascot.sign_off() is not None
+    assert mascot.choose('serious')['id'] == 'emotes.serious'          # its own picture since round 2
+
+
+@_PUBLISHED
+def test_every_picture_the_published_set_lists_is_there_as_it_was_cut():
+    """The set arrives by its own pull: a file missing or from another cut fails here, as it is counted at boot."""
+    index = json.loads((_ASSETS / 'index.json').read_text(encoding='utf-8'))
+    missing = [asset['file'] for asset in index['assets'] if not (_ASSETS / asset['file']).is_file()]
+    changed = [asset['file'] for asset in index['assets'] if asset['file'] not in missing
+               and hashlib.sha256((_ASSETS / asset['file']).read_bytes()).hexdigest() != asset.get('sha256')]
+    assert (missing, changed) == ([], []), f'{len(missing)} missing, {len(changed)} changed of {len(index["assets"])}'
     assert (_ASSETS / 'PERSONA.md').read_text(encoding='utf-8').startswith('# Pip')

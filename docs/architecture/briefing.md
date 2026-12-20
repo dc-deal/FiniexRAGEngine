@@ -203,7 +203,7 @@ not: the same facts only, the same figures, no advice.
 mascot's index files each picture under one emotion and the moment it suits. The issue's picture is the one of its
 emotion whose moment fits a morning issue best (`morning`, then `greeting`, then `default`); an emotion with no
 picture of its own yet falls back by its tone (positive, neutral, concerned) to the set's happy, content or
-thinking picture. The set can hold more than one character: every picture names its `character`, and a persona's
+thinking picture (`serious` has its own since the second round: arms crossed). The set can hold more than one character: every picture names its `character`, and a persona's
 byline and signature choose only among its own — an entry that names none counts as the persona's, and the emoji
 library is never chosen. A test asserts the closed list, the index's vocabulary and the pictures never drift apart.
 
@@ -221,8 +221,8 @@ has no byline and no signature.
 
 A deployment's own instruction family can carry a sample of the outro it wants, in the private layer; the
 sample is other people's text. The same index serves the rest of the park: `GET /v1/mascot` (open) returns it with
-a `sha256` per picture, `GET /v1/mascot/file?name=…` a listed file, so a viewer or a sibling project shows the
-same character without a copy of its own.
+a `sha256` per picture and the census of the files counted at boot, `GET /v1/mascot/file?name=…` a listed file, so a
+viewer or a sibling project shows the same characters without a copy of its own.
 
 ## The week ahead
 

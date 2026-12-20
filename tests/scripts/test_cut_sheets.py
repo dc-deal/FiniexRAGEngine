@@ -2,6 +2,7 @@
 their marks, a figure filled before it is cut (an enclosed white area and an open bust stay solid), the ground
 transparent — and the published set cut again from its sheets, pixel for pixel, where it is cloned. A development
 tool: skipped where its numpy and scipy are not installed."""
+import hashlib
 import json
 import shutil
 from pathlib import Path
@@ -107,13 +108,16 @@ def test_a_figure_is_filled_before_it_is_cut_and_the_ground_goes(tmp_path):
     written = json.loads((tmp_path / 'index.json').read_text(encoding='utf-8'))['assets']
     assert written[0]['size'] == list(Image.open(tmp_path / 'emotes' / 'ring.png').size)
     assert all(entry['bytes'] > 0 for entry in written) and len(assets) == 2
+    # The hash of the file as cut: what the engine counts every served file against at boot.
+    assert written[1]['sha256'] == hashlib.sha256((tmp_path / 'emotes' / 'bust.png').read_bytes()).hexdigest()
 
 
 @_PUBLISHED
 def test_the_published_set_is_cut_again_from_its_sheets_pixel_for_pixel(tmp_path):
     copy = tmp_path / 'mascot'
-    shutil.copytree(_ASSETS, copy)
-    assert main(['cut', '--set', str(copy), '--check', str(tmp_path / 'check.png')]) == 0
+    shutil.copytree(_ASSETS, copy, ignore=shutil.ignore_patterns('.git'))
+    # Unoptimised: the same pixels in a tenth of the time — the optimised encoding is most of a set's cut.
+    assert main(['cut', '--set', str(copy), '--fast', '--check', str(tmp_path / 'check.png')]) == 0
     index = json.loads((_ASSETS / 'index.json').read_text(encoding='utf-8'))
     for asset in index['assets']:
         before = np.asarray(Image.open(_ASSETS / asset['file']).convert('RGBA'))

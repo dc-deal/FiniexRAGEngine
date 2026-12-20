@@ -1,16 +1,18 @@
 """Cut the mascot's pictures from the sheets an image generator drew — and cut them again.
 
 The set in `assets/mascot/` — its own repository, cloned into the engine's tree — is cut by program from generated
-sheets (`sources/`; the brief for the next round is `GENERATION_BRIEF.md`). Every picture's index entry names its sheet (`source`) and the region it was cut from
-(`box`), so the whole set can be cut again whenever the method improves. It did on its first day: the first cut
-left holes wherever a figure encloses white (a forehead's highlight), visible on a dark ground.
+sheets (`sources/`; the brief for the next round is `GENERATION_BRIEF.md`). Every picture's index entry names its
+sheet (`source`) and the region it was cut from (`box`), so the whole set can be cut again whenever the method
+improves. It did on its first day: the first cut left holes wherever a figure encloses white (a forehead's
+highlight), visible on a dark ground.
 
     python -m scripts.mascot.cut_sheets find assets/mascot/sources/<sheet>.png --preview <file.png>
     python -m scripts.mascot.cut_sheets cut --set assets/mascot --check <file.png>
 
-`find` numbers the figures of a new sheet, left to right and top to bottom, prints their boxes as JSON — the start
+`cut --fast` writes the same pixels unoptimised, in a tenth of the time — for a check, never for a publish. `find`
+numbers the figures of a new sheet, left to right and top to bottom, prints their boxes as JSON — the start
 of the index entries for a new round — and draws the numbers onto a preview. `cut` cuts every entry of the index
-from its sheet and box, writes the files and rewrites each entry's `size` and `bytes`; `--check` draws every
+from its sheet and box, writes the files and rewrites each entry's `size`, `bytes` and `sha256`; `--check` draws every
 picture on dark, magenta and white, where any hole shows at once.
 
 The method:
@@ -32,6 +34,7 @@ The method:
 Needs numpy and scipy (`scripts/mascot/requirements.txt`), which the engine itself does not.
 """
 import argparse
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -208,9 +211,11 @@ def for_dark_ground(wordmark: Image.Image) -> Image.Image:
     return Image.fromarray(out.astype(np.uint8))
 
 
-def cut_set(directory: Path) -> List[Dict[str, Any]]:
+def cut_set(directory: Path, optimize: bool = True) -> List[Dict[str, Any]]:
     """Cut every entry of `directory/index.json` from its sheet in `directory/sources/`, write the pictures and the
-    index's `size` and `bytes`. Derived entries come last, from the pictures they are derived from."""
+    index's `size`, `bytes` and `sha256`. Derived entries come last, from the pictures they are derived from.
+    `optimize` off writes the same pixels in a fraction of the time (the optimised encoding is most of a set's cut),
+    for a check of the pixels; a published set is written optimised."""
     index_path = directory / 'index.json'
     index = json.loads(index_path.read_text(encoding='utf-8'))
     sheets: Dict[str, np.ndarray] = {}
@@ -236,9 +241,12 @@ def cut_set(directory: Path) -> List[Dict[str, Any]]:
         made[asset['id']] = image
         path = directory / asset['file']
         path.parent.mkdir(parents=True, exist_ok=True)
-        image.save(path, optimize=True)
+        image.save(path, optimize=optimize)
         asset['size'] = list(image.size)
         asset['bytes'] = path.stat().st_size
+        # The file as cut: the engine compares what it serves with this at boot, so a picture from another cut, or a
+        # missing one, is counted rather than served unnoticed.
+        asset['sha256'] = hashlib.sha256(path.read_bytes()).hexdigest()
     index_path.write_text(json.dumps(index, indent=1, ensure_ascii=False) + '\n', encoding='utf-8')
     return assets
 
@@ -284,6 +292,8 @@ def main(argv: Sequence[str] = ()) -> int:
     cutting = commands.add_parser('cut', help='cut every index entry again from its sheet and box')
     cutting.add_argument('--set', type=Path, default=Path('assets/mascot'), help='the set (default assets/mascot)')
     cutting.add_argument('--check', type=Path, help='write every picture on dark, magenta and white here')
+    cutting.add_argument('--fast', action='store_true',
+                         help='write the pictures unoptimised: same pixels, larger files (a check, never a publish)')
     args = parser.parse_args(list(argv) or None)
     if args.command == 'find':
         boxes = find_figures(np.asarray(Image.open(args.sheet).convert('RGB')), args.min_area, args.merge_px,
@@ -295,7 +305,7 @@ def main(argv: Sequence[str] = ()) -> int:
             preview(args.sheet, boxes, args.preview)
         print(f'{len(boxes)} figures', file=sys.stderr)
         return 0
-    assets = cut_set(args.set)
+    assets = cut_set(args.set, optimize=not args.fast)
     print(f'{len(assets)} pictures cut · {sum(asset["bytes"] for asset in assets) // 1024} KB', file=sys.stderr)
     if args.check:
         check_sheet(args.set, assets, args.check)
