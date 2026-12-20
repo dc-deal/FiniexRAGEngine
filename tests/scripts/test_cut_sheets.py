@@ -37,6 +37,17 @@ def test_figures_are_found_in_reading_order_with_their_marks():
     assert find_figures(np.asarray(_sheet()), min_area=1000, merge_px=5)[0] == (40, 40, 141, 141)
 
 
+def test_a_region_inside_a_figure_belongs_to_it_and_is_no_figure_of_its_own():
+    """A visor kept apart from its helmet's outline by a white rim is a large region of its own — still the same
+    figure (an image-chat sheet, 2026-12-20, counted 15 figures for 12)."""
+    sheet = Image.new('RGB', (200, 180), 'white')
+    draw = ImageDraw.Draw(sheet)
+    draw.ellipse([40, 40, 140, 140], fill=(10, 20, 60))                  # the helmet's outline …
+    draw.ellipse([55, 55, 125, 125], fill='white')                        # … its white rim …
+    draw.ellipse([70, 70, 110, 110], fill=(10, 20, 60))                   # … and the visor, touching neither
+    assert find_figures(np.asarray(sheet), min_area=1000, merge_px=5) == [(40, 40, 141, 141)]
+
+
 def test_a_figure_is_filled_before_it_is_cut_and_the_ground_goes(tmp_path):
     (tmp_path / 'sources').mkdir()
     _sheet().save(tmp_path / 'sources' / 'sheet.png')

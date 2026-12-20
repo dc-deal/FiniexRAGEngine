@@ -81,8 +81,10 @@ def _components(rgb: np.ndarray) -> Tuple[np.ndarray, int, np.ndarray]:
 
 
 def find_figures(rgb: np.ndarray, min_area: int = 8000, merge_px: int = 90) -> List[Box]:
-    """The figures of a sheet as boxes, in reading order. A region of at least `min_area` drawn pixels is a figure;
-    a smaller one joins the nearest figure within `merge_px`, or is left out."""
+    """The figures of a sheet as boxes, in reading order. A region of at least `min_area` drawn pixels is a figure,
+    unless it lies wholly inside another one's box — a visor that a white rim keeps apart from its helmet's outline
+    is part of that figure, not one of its own; a smaller region joins the nearest figure within `merge_px`, or is
+    left out."""
     labels, count, areas = _components(rgb)
     boxes = ndimage.find_objects(labels)
     big = [i for i in range(count) if areas[i] >= min_area]
@@ -94,10 +96,23 @@ def find_figures(rgb: np.ndarray, min_area: int = 8000, merge_px: int = 90) -> L
         dx = max(0, max(a[1].start, b[1].start) - min(a[1].stop, b[1].stop))
         return (dx * dx + dy * dy) ** 0.5
 
-    members: Dict[int, List[int]] = {i: [i] for i in big}
+    def within(inner: Tuple[slice, slice], outer: Tuple[slice, slice]) -> bool:
+        return (outer[0].start <= inner[0].start and inner[0].stop <= outer[0].stop
+                and outer[1].start <= inner[1].start and inner[1].stop <= outer[1].stop)
+
+    def size(k: int) -> int:
+        return (boxes[k][0].stop - boxes[k][0].start) * (boxes[k][1].stop - boxes[k][1].start)
+
+    members: Dict[int, List[int]] = {}
+    for i in sorted(big, key=size, reverse=True):              # the largest first, so a host is always seen first
+        host = next((j for j in members if within(boxes[i], boxes[j])), None)
+        if host is None:
+            members[i] = [i]
+        else:
+            members[host].append(i)
     for i in range(count):
         if _MARK_MIN_PX < areas[i] < min_area:
-            near = min(big, key=lambda j: gap(boxes[i], boxes[j]))
+            near = min(members, key=lambda j: gap(boxes[i], boxes[j]))
             if gap(boxes[i], boxes[near]) <= merge_px:
                 members[near].append(i)
     found: List[Box] = []
