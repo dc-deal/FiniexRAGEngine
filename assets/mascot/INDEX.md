@@ -20,7 +20,8 @@ Each asset is described along four axes. Pick by **category** first (where it go
 | **tone** | `positive` · `neutral` · `concerned` (derived from emotion, grouped as in the row above) | the mood of the day, for a quick match |
 | **moment** | free, but listed below | the situation it suits: a greeting, the morning, an insight, the sign-off |
 
-Plus per asset: `gesture` (what the hands and props do), `use` (a suggestion), `reads_on` (`light`,
+Plus per asset: `character` (whose figure it is — `pip`; lettering names none; the index's `characters` lists
+each one with its card), `gesture` (what the hands and props do), `use` (a suggestion), `reads_on` (`light`,
 `dark` or both), `size`, `source` and the `box` it was cut from.
 
 ### Categories

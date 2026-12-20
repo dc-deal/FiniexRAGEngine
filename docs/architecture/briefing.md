@@ -201,7 +201,9 @@ not: the same facts only, the same figures, no advice.
 mascot's index files each picture under one emotion and the moment it suits. The issue's picture is the one of its
 emotion whose moment fits a morning issue best (`morning`, then `greeting`, then `default`); an emotion with no
 picture of its own yet falls back by its tone (positive, neutral, concerned) to the set's happy, content or
-thinking picture. A test asserts the closed list, the index's vocabulary and the pictures never drift apart.
+thinking picture. The set can hold more than one character: every picture names its `character`, and a persona's
+byline and signature choose only among its own — an entry that names none counts as the persona's, and the emoji
+library is never chosen. A test asserts the closed list, the index's vocabulary and the pictures never drift apart.
 
 **Byline and signature**, as a newspaper prints its author's. Under the title stand the persona's name, its `role`
 (one line, optional) and its portrait for the issue's emotion, centred on a hairline that runs out to both sides;

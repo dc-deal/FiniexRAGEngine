@@ -1,7 +1,8 @@
 """The mascot's pictures, chosen by emotion — for an issue written as a persona (`BriefingPersonaConfig`).
 
 The pictures live in one directory with an `index.json` (`assets/mascot/`, described in its `INDEX.md`): each emote
-filed under one emotion from a closed list and the moment it suits (`morning`, `sign-off`, …). The writing call
+filed under one emotion from a closed list and the moment it suits (`morning`, `sign-off`, …), and under the
+character it shows — the set holds more than one, and a persona's byline shows only its own. The writing call
 names the issue's emotion; this picks the picture, so the model never names a file:
 
 - the emotes with that emotion, the first whose moment is the most wanted one (`morning` before `greeting` before
@@ -43,13 +44,19 @@ _DRAW_SCALE = 4                         # drawn at four times the file's size, t
 class Mascot:
     """The mascot's emotes from its directory's index, as pictures for a mail."""
 
-    def __init__(self, directory: Path) -> None:
+    def __init__(self, directory: Path, character: Optional[str] = None) -> None:
         index: Dict[str, Any] = json.loads((directory / 'index.json').read_text(encoding='utf-8'))
+        persona: Dict[str, Any] = index.get('persona') or {}
         self._directory = directory
+        # The character whose emotes these are: the one asked for, else the set's persona. An entry that names no
+        # character is the persona's, so a set from before characters were named stays as it was.
+        self._character: str = character or persona.get('id') or ''
         self._emotes: List[Dict[str, Any]] = [asset for asset in index.get('assets', [])
-                                              if asset.get('category') == 'emote']
+                                              if asset.get('category') == 'emote'
+                                              and asset.get('character', self._character) == self._character]
         self._tones: Dict[str, List[str]] = (index.get('vocabulary') or {}).get('tone') or {}
-        self._name: str = (index.get('persona') or {}).get('name') or ''
+        cast: Dict[str, Any] = (index.get('characters') or {}).get(self._character) or {}
+        self._name: str = cast.get('name') or persona.get('name') or ''
         self._made: Dict[Tuple[str, int], MascotPicture] = {}
 
     @property

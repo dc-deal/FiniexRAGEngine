@@ -79,13 +79,49 @@ def test_a_portrait_is_a_white_disc_with_a_faint_ring_and_transparent_corners_at
     assert mascot.portrait(None, 76) is None
 
 
+def test_a_persona_shows_only_its_own_character_and_never_an_emoji(tmp_path):
+    """Two characters in one set (2026-12-20): one's byline never shows the other's picture, not even for an
+    emotion only the other has one for; an entry that names no character is the persona's; an emoji is never
+    chosen."""
+    (tmp_path / 'pictures').mkdir()
+    assets = []
+    for picture_id, character, emotion, moment, category in (
+            ('emotes.happy', None, 'joy', 'default', 'emote'),                 # from before characters were named
+            ('emotes.thinking', 'pip', 'pensive', 'analysis', 'emote'),
+            ('emotes.pipette.reporting', 'pipette', 'confident', 'on-location', 'emote'),
+            ('emotes.pipette.wink', 'pipette', 'playful', 'sign-off', 'emote'),
+            ('emoji.face-with-tears-of-joy', 'pip', 'amused', 'default', 'emoji')):
+        Image.new('RGBA', (100, 80), (0, 0, 255, 255)).save(tmp_path / 'pictures' / f'{picture_id}.png')
+        entry = {'id': picture_id, 'file': f'pictures/{picture_id}.png', 'category': category, 'emotion': emotion,
+                 'moment': moment}
+        if character:
+            entry['character'] = character
+        assets.append(entry)
+    index = {'persona': {'id': 'pip', 'name': 'Pip'},
+             'characters': {'pip': {'name': 'Pip'}, 'pipette': {'name': 'Pipette'}}, 'assets': assets,
+             'vocabulary': {'tone': {'positive': ['joy', 'playful', 'confident', 'amused'], 'neutral': ['pensive'],
+                                     'concerned': ['serious']}}}
+    (tmp_path / 'index.json').write_text(json.dumps(index), encoding='utf-8')
+    pip = Mascot(tmp_path)
+    assert pip.name == 'Pip'
+    assert pip.choose('confident')['id'] == 'emotes.happy'       # hers is not his: his own tone's fallback
+    assert pip.choose('amused')['id'] == 'emotes.happy'          # the emoji is never chosen
+    assert pip.sign_off() is None                                 # only she has a sign-off picture
+    pipette = Mascot(tmp_path, character='pipette')
+    assert pipette.name == 'Pipette'
+    assert pipette.choose('confident')['id'] == 'emotes.pipette.reporting'
+    assert pipette.sign_off()['id'] == 'emotes.pipette.wink'
+
+
 def test_the_published_set_lists_only_files_it_has_and_shows_a_picture_for_every_emotion_an_answer_may_name():
     """The writing call's closed list and the index's vocabulary must not drift apart, and every emotion must reach
     a picture — its own, or its tone's fallback while its own is not drawn yet."""
     index = json.loads((_ASSETS / 'index.json').read_text(encoding='utf-8'))
-    assert index['persona']['name'] == 'Pip'
+    assert index['persona']['name'] == 'Pip' and index['persona']['id'] in index['characters']
     for asset in index['assets']:
         assert (_ASSETS / asset['file']).is_file(), asset['file']
+        # Every picture of a figure names whose it is; only lettering stands for no one.
+        assert asset['category'] == 'brand' or asset.get('character') in index['characters'], asset['id']
     assert set(get_args(MascotEmotion)) == set(index['vocabulary']['emotion'])
     assert set(get_args(MascotEmotion)) == {e for emotions in index['vocabulary']['tone'].values() for e in emotions}
     mascot = Mascot(_ASSETS)
