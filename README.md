@@ -435,6 +435,6 @@ every change is reviewed and committed manually.
 
 ## License
 
-MIT — see [LICENSE](LICENSE). The code only: the mascots Pip and Pipette and the Finiex marks served at
-`/v1/mascot` live in a repository of their own and are not under this license (their terms are served with them,
-`LICENSE.md`).
+MIT — see [LICENSE](LICENSE). The code only: the Finiex™ names and marks — FiniexRAGEngine, Finiex Briefing, the
+wordmark and the signet — and the mascots Pip and Pipette are not covered; see [TRADEMARKS.md](TRADEMARKS.md). The
+mascots live in a repository of their own and are served at `/v1/mascot` with their terms (`LICENSE.md`).
