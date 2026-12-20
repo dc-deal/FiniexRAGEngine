@@ -160,14 +160,25 @@ morning. Each newsletter story is matched to the feeds the engine ingests and to
 says what happened and also whether the engine had the story first and whether a stream flagged it. The alarms
 no newsletter carried get a section of their own. Optionally each story gets one bold key phrase and a small image
 by fixed rules — a portrait, a product's or the company's logo, or a symbol from Wikimedia Commons, two of them as
-a split tile, never a decorative picture — in light and dark. It can be written by the park's mascot, Pip (its
-pictures and character card in a repository of their own, cloned into `assets/mascot/`, open at `/v1/mascot` for
-every surface): a byline with its round
-portrait for the day's mood, a short lead, now and then a dry closing line it signs — and, beside it, Pipette, the
-foreign correspondent: a short field report on some days, an editorial of two and a name on every story. An issue
-leaves out what a recent one already showed, and public holidays
-are days off. It works with the two public pipelines, costs about a cent per
+a split tile, never a decorative picture — in light and dark. It can be written by a mascot: a byline with its
+round portrait for the day's mood, a short lead and, beside it, a second correspondent — a short field report on
+some days, an editorial of two and a name on every story. Ours are Pip and Pipette, the park's mascots (pictures and
+character cards in a repository of their own, cloned into `assets/mascot/`, open at `/v1/mascot` for every
+surface); a clone of this repository has Dot and Dash, a small example set drawn by program
+(`assets/example_mascot/`, MIT), and a set of your own uses the same format. An issue leaves out what a recent one
+already showed, and public holidays are days off. It works with the two public pipelines, costs about a cent per
 issue, and is set up in eight steps: **[the briefing quickstart](docs/guides/briefing_quickstart.md)**.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/briefing_example_dark.png">
+    <img src="docs/assets/briefing_example_light.png" width="600"
+         alt="An example issue of the Finiex Briefing with invented stories: Pip and Pipette in the byline, Pipette's field report from New York, three top stories each marked with its correspondent, and the editorial of two signed by both">
+  </picture>
+</p>
+<p align="center"><sub>An issue with invented stories, drawn with the engine's own renderer
+(<code>python -m scripts.docs.readme_briefing</code>). The pictures of Pip and Pipette are not under the MIT
+License — see <a href="TRADEMARKS.md">TRADEMARKS.md</a>.</sub></p>
 
 ---
 

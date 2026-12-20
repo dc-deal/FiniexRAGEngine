@@ -8,9 +8,13 @@ grants no rights to the names, characters and marks below, which remain the excl
 - **"Finiex Briefing" and "Finiex™ Briefing"** — the daily briefing this engine writes and sends: its name and the
   title of every issue.
 - **"Pip" and "Pipette"** — the official mascots of the Finiex™ group: their names, their character cards, their
-  pictures and every derivative of them. They are not part of this repository; the engine serves them at
-  `/v1/mascot` together with their own terms (`LICENSE.md`).
+  pictures and every derivative of them. They are not part of this repository — except in the README's two
+  pictures of an example issue (`docs/assets/briefing_example_light.png` and `…_dark.png`), which stay under these
+  terms, not the MIT License. The engine serves them at `/v1/mascot` together with their own terms (`LICENSE.md`).
 - **The FINIEX wordmark, the F signet** and every other Finiex logo or element of its visual identity.
+
+Dot and Dash, the example characters in `assets/example_mascot/`, are no Finiex™ marks: they are drawn by the
+script beside them and licensed under the MIT License like the code.
 
 ## Permitted without asking
 

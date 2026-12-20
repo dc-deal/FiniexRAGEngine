@@ -74,13 +74,16 @@ Copy [`configs/briefings/example.json`](../../configs/briefings/example.json) in
   `assets/mascot/PERSONA.md` (the mascot set, a repository of its own cloned there) in the instruction, a byline under the title with its name, an optional role and a
   round portrait for the issue's mood, a short lead with the day's top three as a list, and now and then a dry
   closing line it signs (`"persona": {"enabled": true, "name": "Pip", "role": "AI correspondent"}`). Off by
-  default.
+  default. Without the park's set, point it at the example set in the repository — Dot and Dash, drawn by program:
+  `"card": "assets/example_mascot/CARD_DOT.md", "assets": "assets/example_mascot"` inside `persona`; its
+  [README](../../assets/example_mascot/README.md) has the whole block and the format for a set of your own.
 - `persona.co` with `prompt_version` 11: a second character of the set beside the first — on some days a short field
   report on one story where the place matters, handed over at the end of the intro; every day an editorial of two
   at the end, signed by both; her or his name at the start of each story's source line
   (`"co": {"enabled": true, "character": "pipette", "role": "AI foreign correspondent", "field_reports_per_week": 3}`
   inside `persona`). Her card comes from the set's index. Off by default; `--co-report` on a test send shows a
-  report whatever the week's count. From v12 her lines in the editorial never repeat her field report.
+  report whatever the week's count. With the example set the second character is `dash`. From v12 her lines in the
+  editorial never repeat her field report.
 - `skip_dates`: days without an issue, such as public holidays (`["2026-12-25", "2027-01-01"]`). The issue after
   one covers it too.
 - `repeat_days` (default 3) and `follow_up_threshold` (default 0.5): a story shown in the last days is not shown

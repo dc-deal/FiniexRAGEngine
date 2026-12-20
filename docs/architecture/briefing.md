@@ -184,8 +184,11 @@ The call goes through the provider seam like every paid call:
 
 With `persona` on (and an instruction that explains it: the public family from v10), a character writes the
 issue — the park's mascot, whose pictures and character card live in `assets/mascot/`, a repository of their own
-cloned into the tree like the private layer (the format in its `INDEX.md`, the character in `PERSONA.md`). Without
-the clone a briefing with a persona is not scheduled — its card and pictures are read when it is assembled — and the
+cloned into the tree like the private layer (the character in `PERSONA.md`). A set is a folder with an `index.json`,
+the pictures and the cards; a clone of this repository carries a small one, drawn by program
+(`python -m scripts.mascot.example_set`, MIT): `assets/example_mascot/`, Dot and Dash, whose README describes the
+format, the moments the briefing reads and the configuration that uses it. Without
+the set a briefing with a persona is not scheduled — its card and pictures are read when it is assembled — and the
 deploy script stops before the restart, naming what is missing. The card goes into the instruction; the voice changes, the rules do
 not: the same facts only, the same figures, no advice.
 
