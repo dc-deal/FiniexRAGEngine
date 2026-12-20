@@ -35,7 +35,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -143,10 +143,12 @@ def _reading_order(boxes: List[Box]) -> List[Box]:
     return [box for row in rows for box in sorted(row, key=lambda b: b[0])]
 
 
-def _figure_mask(rgb: np.ndarray, box: Box, closing: int = _CLOSING) -> np.ndarray:
+def _figure_mask(rgb: np.ndarray, box: Box, closing: int = _CLOSING,
+                 components: Optional[Tuple[np.ndarray, int, np.ndarray]] = None) -> np.ndarray:
     """The figure inside `box`: every drawn region (larger than a speck) that lies wholly inside it — a neighbour's
-    sliver reaching into the box is not part of it."""
-    labels, count, areas = _components(rgb, closing)
+    sliver reaching into the box is not part of it. `components` are the sheet's regions when the caller has them
+    already: labelling a whole sheet costs more than cutting a figure from it."""
+    labels, count, areas = components if components is not None else _components(rgb, closing)
     x0, y0, x1, y1 = box
     inside: List[int] = []
     for index, found in enumerate(ndimage.find_objects(labels)):
@@ -212,6 +214,7 @@ def cut_set(directory: Path) -> List[Dict[str, Any]]:
     index_path = directory / 'index.json'
     index = json.loads(index_path.read_text(encoding='utf-8'))
     sheets: Dict[str, np.ndarray] = {}
+    regions: Dict[Tuple[str, int], Tuple[np.ndarray, int, np.ndarray]] = {}     # each sheet labelled once per closing
     made: Dict[str, Image.Image] = {}
     assets: List[Dict[str, Any]] = index['assets']
     for asset in sorted(assets, key=lambda entry: bool(entry.get('derived_from'))):
@@ -223,8 +226,13 @@ def cut_set(directory: Path) -> List[Dict[str, Any]]:
                 sheets[source] = np.asarray(Image.open(directory / 'sources' / source).convert('RGB'))
             rgb = sheets[source]
             box: Box = tuple(asset['box'])          # type: ignore[assignment]
-            image = (cut_whole(rgb, box) if asset['category'] in _WHOLE
-                     else cut_figure(rgb, box, _figure_mask(rgb, box, asset.get('closing', _CLOSING))))
+            if asset['category'] in _WHOLE:
+                image = cut_whole(rgb, box)
+            else:
+                closing = asset.get('closing', _CLOSING)
+                if (source, closing) not in regions:
+                    regions[(source, closing)] = _components(rgb, closing)
+                image = cut_figure(rgb, box, _figure_mask(rgb, box, closing, regions[(source, closing)]))
         made[asset['id']] = image
         path = directory / asset['file']
         path.parent.mkdir(parents=True, exist_ok=True)
