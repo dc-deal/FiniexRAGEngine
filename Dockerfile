@@ -11,10 +11,19 @@
 # upstream for OS security fixes.
 FROM python:3.14.7-slim-trixie
 
-# System packages (git for tooling, build-essential for native wheels)
+# System packages (git for tooling, build-essential for native wheels). The tools the work depends on belong in
+# the image, not in whoever remembers to install them after a rebuild:
+# - git-remote-gcrypt (with gnupg) pushes to an encrypted git remote;
+# - chromium and two font families render an e-mail or a page headless, so every visual output is looked at in
+#   light and dark before it is handed over (engineering_rules.md, "Code conventions").
 RUN apt-get update && apt-get install -y \
     build-essential \
     git \
+    git-remote-gcrypt \
+    gnupg \
+    chromium \
+    fonts-dejavu-core \
+    fonts-liberation \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
