@@ -162,9 +162,11 @@ def test_the_code_keeps_each_story_in_one_topic_drops_empty_topics_and_cuts_past
     assert [line.text for line in text.topics[0].lines] == ['One.']
     assert dropped == ['topic "Taken" (no story)', 'topic "Mute" (no dialogue)', 'topic "Third" (over 2)']
     assert text.mood == 'pensive' and len(text.off_record) == 2 and text.top == []
+    assert text.also == [2]                     # the story no kept topic took is listed under them
     # Nothing left: the week's stories with their own headlines — an edition always goes out.
     fallback, dropped = complete_weekly(_selection(), _answer(topics=[]), config)
     assert fallback.topics == [] and [item.title for item in fallback.top][0] == 'Rates headline'
+    assert fallback.also == []                  # the daily layout shows every story already
     assert dropped == ['every topic']
 
 
@@ -238,13 +240,14 @@ def test_an_edition_marks_the_late_stories_rotates_its_topic_and_keeps_both_for_
     week = writer.weeks[-1]
     assert week.late_since == _FRIDAY_SLOT and (week.topic, week.hint) == ('Sleep', 'maintenance windows')
     line = format_census(result)
-    assert 'weekly: 2 topics (3 stories, 1 late) · dialogue 4 lines, 14 words' in line
+    assert 'weekly: 2 topics (3 stories, 1 late) · also 1 (0 late) · dialogue 4 lines, 14 words' in line
     assert 'off the record: Sleep, 2 lines' in line and 'mood pensive (emotes.kit.desk)' in line
     assert 'outro' not in line and 'co:' not in line
     record = json.loads(Path(result.preview).with_suffix('.json').read_text(encoding='utf-8'))
     assert record['weekly']['personal_topic'] == 'Sleep'
     assert record['weekly']['topics'] == [{'title': 'Banks wait, and a summit ends', 'stories': [0, 1]},
                                           {'title': 'A merger late on Friday', 'stories': [2]}]
+    assert record['weekly']['also'] == [3]
     # Both heads every week — hers among the pictures that name no place — and both signatures.
     assert [image.cid for image in sender.related] == [
         'mascot-emotes-kit-desk-76@briefing', 'mascot-emotes-kit-wink-40@briefing',
@@ -305,10 +308,14 @@ def test_the_edition_renders_its_topics_dialogue_source_lines_and_the_segment_in
     assert 'Banks wait, and a summit ends' in html and '<strong class="fx-text"' in html
     assert html.index('The bank held.') < html.index('Rates headline</span> · Paper') < html.index('Summit headline')
     assert html.index('Summit headline') < html.index('A merger late on Friday')
-    assert 'href="https://www.feed.test/Merger"' in html and 'Chip headline' not in html     # not in a topic
+    assert 'href="https://www.feed.test/Merger"' in html
+    # The story no topic took: under the topics, before the closing segment, as the daily lists its further ones.
+    assert html.index('A merger late on Friday') < html.index('>Also worth a look</h2>') < html.index('Chip headline')
+    assert html.index('Chip headline') < html.index('Off the record · Sleep')
     assert html.count('emotes-ana-wink') == 1 and html.count('emotes-kit-wink') == 1
     plain = issue.text
     assert 'Kit, Market robot · Ana, Field robot' in plain
+    assert '- Chip headline\n  Paper · Thu 08:00 · Engine: cited · also at https://www.feed.test/Chip' in plain
     assert ('- Banks wait, and a summit ends\n  Kit: The bank held.\n  Ana: And the summit closed.\n'
             '  Rates headline · Paper · Tue 08:00 · Engine: cited · also at https://www.feed.test/Rates\n'
             '  Summit headline · Paper · Wed 08:00') in plain
@@ -316,3 +323,30 @@ def test_the_edition_renders_its_topics_dialogue_source_lines_and_the_segment_in
     assert issue.words == len('Banks wait and a summit ends The bank held And the summit closed A merger late on '
                               'Friday Late on Friday a merger Big one I slept in a maintenance window I re quantised '
                               'instead Good morning a week of patient banks'.split())
+
+
+def test_the_stories_no_topic_took_are_listed_in_the_order_they_arrived_the_late_ones_marked_new(tmp_path):
+    config = _config(tmp_path)
+    _cast(tmp_path / 'set')
+    # One topic on the summit: the rates story (Tue), the chip story (Thu) and the merger (Fri, after the daily's last
+    # issue) are listed — by arrival, not by their place in the list.
+    answer = _answer(topics=[WeeklyTopic(title='The summit', stories=[1],
+                                         lines=[_line('lead', 'It ended.'), _line('co', 'Quietly.')])])
+    text, _dropped = complete_weekly(_selection(), answer, config)
+    assert text.also == [0, 3, 2]
+    text = text.model_copy(update={'late_since': _FRIDAY_SLOT})
+    issue = render_issue(_selection(), text, config, _SATURDAY)
+    html, plain = issue.html, issue.text
+    assert html.index('Rates headline') < html.index('Chip headline') < html.index('Merger headline')
+    assert html.count('>new</span> · Paper') == 1
+    assert html.index('>new</span> · Paper') > html.index('Merger headline')
+    assert ('ALSO WORTH A LOOK\n- Rates headline\n  Paper · Tue 08:00 · Engine: cited · also at https://www.feed.test/Rates\n'
+            '- Chip headline\n  Paper · Thu 08:00 · Engine: cited · also at https://www.feed.test/Chip\n'
+            '- Merger headline\n  new · Paper · Fri 15:00 · Engine: cited · also at https://www.feed.test/Merger') in plain
+    # The list is the code's, not the model's: it adds no words to the budget.
+    assert issue.words == len('The summit It ended Quietly I slept in a maintenance window I re quantised instead '
+                              'Good morning a week of patient banks'.split())
+    # Every story in a topic: no list.
+    full = complete_weekly(_selection(), _answer(topics=[
+        WeeklyTopic(title='All', stories=[0, 1, 2, 3], lines=[_line('lead', 'All of it.')])]), config)[0]
+    assert full.also == [] and 'Also worth a look' not in render_issue(_selection(), full, config, _SATURDAY).html

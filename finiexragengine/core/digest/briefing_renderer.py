@@ -384,6 +384,22 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
                 for story in arrived(topic)) + '</div>'
             for topic in text.topics)
 
+    def is_new(story: BriefingItem) -> bool:
+        """A weekly story that came after the daily's last issue — new to the reader."""
+        return bool(text.late_since and story.sent_at and story.sent_at >= text.late_since)
+
+    def also() -> str:
+        """The week's stories no topic took, as the daily lists its further stories: the headline, under it the
+        source line — a new one marked so — in the order they arrived."""
+        if not text.also:
+            return ''
+        items = selection.numbered()
+        new = f'<span {css("accent", "font-weight:600")}>{escape(labels["new"])}</span> · '
+        return section(labels['more']) + '<ul style="margin:0 0 8px;padding-left:18px">' + ''.join(
+            f'<li style="margin:0 0 8px">{escape(unmarked(items[index].headline))}<br>'
+            f'<span {css("meta", "font-size:12px")}>{new if is_new(items[index]) else ""}{meta(items[index])}</span></li>'
+            for index in text.also) + '</ul>'
+
     def off_record() -> str:
         """The closing segment under its topic, then both signatures — or, without one, the signatures alone."""
         if mascot is None:
@@ -464,7 +480,7 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
             f'<div class="fx-rule" style="border-top:2px solid {c["accent"]};margin:0 0 14px"></div>'
             + byline(mascot)
             + body_of(text.intro, 'intro', 'margin:0 0 10px')
-            + (week() + off_record() if text.topics else
+            + (week() + also() + off_record() if text.topics else
                field_report()
                + top
                + more
@@ -506,6 +522,12 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
             plain += [f'- {unmarked(topic.title)}']
             plain += [f'  {who(line.speaker) or line.speaker}: {unmarked(line.text)}' for line in topic.lines]
             plain += [plain_meta(story, headline=unmarked(story.headline)) for story in arrived(topic)]
+        if text.also:
+            plain += ['', labels['more'].upper()]
+            for index in text.also:
+                story = selection.numbered()[index]
+                plain += [f'- {unmarked(story.headline)}',
+                          plain_meta(story, headline=labels['new'] if is_new(story) else '')]
         if text.off_record:
             label = labels['off_record'] + (f' · {text.off_record_topic}' if text.off_record_topic else '')
             plain += ['', label.upper()]

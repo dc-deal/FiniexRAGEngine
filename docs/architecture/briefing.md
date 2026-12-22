@@ -301,8 +301,9 @@ outro; the report kept to its story's facts and the story texts stayed in the ne
 A briefing with `"format": "weekly"` is a different edition, not a longer issue: the week's top news talked through
 by both correspondents, a topic at a time, and a short exchange "off the record" at the end. Weekend editions that
 look back on the week, and programmes in which two hosts talk the news through, are the formats it follows. It
-needs `persona.co` and an instruction family of its own (the public `prompts/briefing_weekly/`, v1); the daily
-family is refused for it, and the weekly family for a daily issue. Markup stays off in v1.
+needs `persona.co` and an instruction family of its own (the public `prompts/briefing_weekly/`, v2); the daily
+family is refused for it, and the weekly family for a daily issue. Markup stays off in this first version of the
+format.
 
 **Selection is the daily's, over a week.** `weekdays: ["sat"]` makes the window the whole week — the previous slot
 is last Saturday's — and the selector ranks the week's stories by coverage and priority as every morning, a story's
@@ -316,7 +317,14 @@ each a title, the indices of its stories and two to six lines between the two, t
 off the record. The code keeps each story in one topic only, drops an index the list does not hold, a topic with no
 story or no line and every topic past the most, and gives a topic without a title its first story's headline. When
 no topic is left, or the call fails, the week's stories go out with their own headlines and facts in the daily
-layout: an edition always goes out.
+layout: an edition always goes out. The stories no topic took are the code's to list: under the topics, as the
+daily lists its further stories ("Also worth a look", the headline over its source line), in the order they
+arrived, a late one marked `new` — so the dialogue can keep to one subject a topic and the reader still sees the
+whole week. The instruction's v2 holds what the first test issue showed: a topic is one
+subject, and a story that fits none stays out rather than joining others under a title that only lists them; the
+intro counts nothing and hands over to no one, and neither speaker is anywhere — the cards' handover and field
+report belong to the daily; no sentence pattern comes twice in one issue; and the closing topic's hint gives the
+situation, never the words.
 
 **Off the record.** `weekly.personal_topics` is a list of everyday topics (`topic`, an optional `hint`), told as the
 life of two machines — sleep as a maintenance window, a holiday as a day the scheduler skips. The code chooses
@@ -327,9 +335,11 @@ keeps it in machine life: never a human biography, never a place they claim to h
 **Pictures and rendering.** Both heads every week, the persona by the issue's mood and the second correspondent by
 the same mood among her `on-location` pictures that name no place. "The week" holds the topics: the title, the
 dialogue line by line with each speaker's name, then its stories in the order they arrived, each its headline
-before the same source line a daily story has — so a reader knows which link is which story. "Off the record · <topic>" follows with its lines, and both signatures close the edition. The plain-text
-twin carries the same order. The census line adds `weekly: 4 topics (9 stories, 2 late) · dialogue 14 lines, 312
-words · off the record: <topic>, 4 lines`, and names what the code dropped. A public example beside the daily one:
+before the same source line a daily story has — so a reader knows which link is which story. "Also worth a look" lists the rest, then "Off the record · <topic>"
+follows with its lines, and both signatures close the edition. The plain-text twin carries the same order. The
+census line adds `weekly: 5 topics (7 stories, 2 late) · also 5 (2 late) · dialogue 13 lines, 370 words · off the
+record: <topic>, 4 lines`, and names what the code dropped; the kept record holds the listed stories as
+`weekly.also`. A public example beside the daily one:
 `configs/briefings/example_weekly.json`, written by Dot and Dash.
 
 ## The week ahead

@@ -28,7 +28,7 @@
   "repeat_days": 0,
   "model": "gpt-6.1-terra",
   "prompt_name": "briefing_weekly",
-  "prompt_version": 1,
+  "prompt_version": 2,
   "max_words": 600,
   "refuse_over_words": 800,
   "persona": {

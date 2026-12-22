@@ -52,6 +52,7 @@ DEFAULT_LABELS: Dict[str, str] = {
     'image_credits': 'Images: Wikimedia Commons — {credits}',
     'week': 'The week',
     'off_record': 'Off the record',
+    'new': 'new',                                       # a weekly story that came after the daily's last issue
 }
 
 

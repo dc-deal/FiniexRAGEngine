@@ -271,6 +271,10 @@ class BriefingText(BaseModel):
     topics: List['WrittenTopic'] = []
     off_record: List['EditorialLine'] = []
     off_record_topic: str = ''
+    # The week's stories no topic took (indices into `BriefingSelection.numbered()`, in the order they arrived),
+    # listed under the topics, and the moment after which a story is new to the reader (None = none marked).
+    also: List[int] = []
+    late_since: Optional[datetime] = None
 
 
 class BriefingAnswer(BaseModel):
@@ -547,11 +551,13 @@ class WeeklyWindow:
 
 @dataclass
 class WeeklyCensus:
-    """What one weekly edition held: its topics and their stories (the late ones among them), the dialogue's length,
-    the closing segment and what the code dropped."""
+    """What one weekly edition held: its topics and their stories (the late ones among them), the stories listed
+    under them (and their late ones), the dialogue's length, the closing segment and what the code dropped."""
     topics: int = 0
     stories: int = 0
     late: int = 0
+    also: int = 0
+    also_late: int = 0
     lines: int = 0
     words: int = 0
     personal_topic: str = ''

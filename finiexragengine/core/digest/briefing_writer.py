@@ -16,6 +16,7 @@ body hash is resolved at assembly, so a missing template fails before the first 
 """
 import json
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, Type, TypeVar
 
@@ -138,8 +139,10 @@ def complete_weekly(selection: BriefingSelection, answer: WeeklyAnswer,
                     config: BriefingConfig) -> Tuple[BriefingText, List[str]]:
     """The weekly answer as the code allows it, and what was dropped: a story index outside the list or already
     in an earlier topic is ignored, a topic left without a story or without a line is dropped, and topics past
-    `weekly.topics` are cut. A topic without a title takes its first story's headline. When no topic is left, the
-    edition shows the week's stories with their own headlines and facts — an issue always goes out."""
+    `weekly.topics` are cut. A topic without a title takes its first story's headline. The stories no topic took
+    are listed under the topics (`also`), in the order they arrived, so the reader still sees the whole week. When
+    no topic is left, the edition shows the week's stories with their own headlines and facts — an issue always
+    goes out."""
     count = len(selection.numbered())
     used: Set[int] = set()
     topics: List[WrittenTopic] = []
@@ -163,8 +166,12 @@ def complete_weekly(selection: BriefingSelection, answer: WeeklyAnswer,
     if not topics:
         text, _fallbacks = complete_text(selection, None, config)
         return text.model_copy(update={'mood': answer.mood, 'off_record': off_record}), dropped + ['every topic']
+    items = selection.numbered()
+    also = sorted((index for index in range(count) if index not in used),
+                  key=lambda index: (items[index].sent_at is None,
+                                     items[index].sent_at or datetime.min.replace(tzinfo=timezone.utc)))
     return BriefingText(intro=answer.intro, top=[], more=[], tech=[], tech_more=[], week_ahead=[], today=[],
-                        outcomes=[], mood=answer.mood, topics=topics, off_record=off_record), dropped
+                        outcomes=[], mood=answer.mood, topics=topics, off_record=off_record, also=also), dropped
 
 
 class BriefingWriteError(LLMError):

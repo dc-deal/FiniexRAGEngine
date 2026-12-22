@@ -79,6 +79,7 @@ from finiexragengine.exceptions.ragengine_errors import BudgetExceededError, Con
 from finiexragengine.types.config_types.briefing_types import BriefingConfig
 from finiexragengine.types.digest_types import (
     BriefingIssue,
+    BriefingItem,
     BriefingRunResult,
     BriefingSelection,
     BriefingText,
@@ -429,13 +430,18 @@ class BriefingJob:
     @staticmethod
     def _count_week(text: BriefingText, selection: BriefingSelection, week: Optional[WeeklyWindow],
                     census: WeeklyCensus) -> None:
-        """The edition's census: its topics and their stories (the new ones among them), the dialogue's length and
-        the closing segment's."""
+        """The edition's census: its topics and their stories (the new ones among them), the stories listed under
+        them, the dialogue's length and the closing segment's."""
         items = selection.numbered()
         shown = [items[index] for topic in text.topics for index in topic.stories]
+        listed = [items[index] for index in text.also]
         late_since = week.late_since if week is not None else None
-        census.topics, census.stories = len(text.topics), len(shown)
-        census.late = sum(1 for item in shown if late_since and item.sent_at and item.sent_at >= late_since)
+
+        def late(stories: List[BriefingItem]) -> int:
+            return sum(1 for item in stories if late_since and item.sent_at and item.sent_at >= late_since)
+
+        census.topics, census.stories, census.late = len(text.topics), len(shown), late(shown)
+        census.also, census.also_late = len(listed), late(listed)
         lines = [line for topic in text.topics for line in topic.lines]
         census.lines, census.words = len(lines), sum(len(line.text.split()) for line in lines)
         census.off_record_lines = len(text.off_record)
@@ -508,7 +514,8 @@ class BriefingJob:
                 usd += written.usd or 0.0
                 if week is not None:
                     text, dropped = complete_weekly(selection, written.answer, config)
-                    text, fallbacks = text.model_copy(update={'off_record_topic': week.topic}), 0
+                    text, fallbacks = text.model_copy(update={'off_record_topic': week.topic,
+                                                              'late_since': week.late_since}), 0
                 else:
                     text, fallbacks = complete_text(selection, written.answer, config)
                     text, dropped = self._settle(text, window)
@@ -677,6 +684,7 @@ class BriefingJob:
         if text is not None and weekly is not None:
             # The topics as shown and the closing segment's topic — the memory the next edition's choice reads.
             record['weekly'] = {'topics': [{'title': topic.title, 'stories': topic.stories} for topic in text.topics],
+                                'also': text.also,
                                 'personal_topic': weekly.personal_topic if text.off_record else '',
                                 'off_record': [{'speaker': line.speaker, 'text': line.text}
                                                for line in text.off_record]}
@@ -731,8 +739,10 @@ def format_census(result: BriefingRunResult) -> str:
                         else ', no outro'))
     if result.weekly is not None:
         week = result.weekly
-        line = (f'weekly: {week.topics} topics ({week.stories} stories, {week.late} late) · dialogue {week.lines} '
-                f'lines, {week.words} words')
+        line = f'weekly: {week.topics} topics ({week.stories} stories, {week.late} late)'
+        if week.also:
+            line += f' · also {week.also} ({week.also_late} late)'
+        line += f' · dialogue {week.lines} lines, {week.words} words'
         line += (f' · off the record: {week.personal_topic}, {week.off_record_lines} lines' if week.off_record_lines
                  else ' · off the record —')
         line += ''.join(f' · {item} dropped' for item in week.dropped)
