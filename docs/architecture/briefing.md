@@ -326,19 +326,25 @@ intro counts nothing and hands over to no one, and neither speaker is anywhere �
 report belong to the daily; no sentence pattern comes twice in one issue; and the closing topic's hint gives the
 situation, never the words.
 
-**Off the record.** `weekly.personal_topics` is a list of everyday topics (`topic`, an optional `hint`), told as the
+**Off the record.** `weekly.personal_topics` is a list of everyday topics (`topic`, an optional `hint` and
+`picture`), told as the
 life of two machines — sleep as a maintenance window, a holiday as a day the scheduler skips. The code chooses
 one a week, in list order, after the one the last scheduled edition used (kept in its record as
 `weekly.personal_topic`; a test send at another hour moves nothing); an empty list has no segment. The instruction
 keeps it in machine life: never a human biography, never a place they claim to have been, no real provider.
 
-**Pictures and rendering.** Both heads every week, the persona by the issue's mood and the second correspondent by
-the same mood among her `on-location` pictures that name no place. "The week" holds the topics: the title, the
+**Pictures and rendering.** Both heads every week, by the issue's mood: each its `weekend` picture where the set has
+one (the emotion, else its tone, as a scene is chosen), else the persona's weekday picture and the second
+correspondent's among her `on-location` pictures that name no place. Above the closing segment stand the two together:
+a picture of category `pair` from the set, naming both characters — the one the topic's `picture` names (an id the
+set must hold, checked at assembly like a card), else the set's general one (moment `off-the-record`), else none. It
+is shown as cut, a sticker on a transparent ground `persona.pair_px` wide (200 by default) and sent at twice that,
+above the lines rather than beside them, so a phone does not squeeze them into a column. "The week" holds the topics: the title, the
 dialogue line by line with each speaker's name, then its stories in the order they arrived, each its headline
 before the same source line a daily story has — so a reader knows which link is which story. "Also worth a look" lists the rest, then "Off the record · <topic>"
 follows with its lines, and both signatures close the edition. The plain-text twin carries the same order. The
 census line adds `weekly: 5 topics (7 stories, 2 late) · also 5 (2 late) · dialogue 13 lines, 370 words · off the
-record: <topic>, 4 lines`, and names what the code dropped; the kept record holds the listed stories as
+record: <topic>, 4 lines (pair.<id>)`, and names what the code dropped; the kept record holds the listed stories as
 `weekly.also`. A public example beside the daily one:
 `configs/briefings/example_weekly.json`, written by Dot and Dash.
 
@@ -451,7 +457,7 @@ Every fixed word the issue prints is a label, so an issue reads in the deploymen
 is not named keeps its English default. `match_threshold` is declared. It is best calibrated by a judged
 sample on the deployment's own corpus, as `story_matching.md` describes. The week-ahead follow-up has its own
 `follow_up_threshold` (above); the memory across issues uses the match threshold and `repeat_days`. `skip_dates`
-and `persona` (`enabled`, `name`, `role`, `card`, `assets`, `picture_px`, `sign_off_px`, `scenes`,
+and `persona` (`enabled`, `name`, `role`, `card`, `assets`, `picture_px`, `sign_off_px`, `pair_px`, `scenes`,
 `scenes_per_week`, and `co`: `enabled`, `character`, `name`, `role`, `card`, `field_reports_per_week`,
 `field_reports_apart`, `handover`, `report_label`, `story_marks`) are the deployment's; `co` is off by default and in the public example. `format` (`daily` by default, or `weekly`) and
 `weekly` (`topics`, `daily_briefing`, `personal_topics`) make a briefing the Saturday edition.

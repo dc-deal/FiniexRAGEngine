@@ -408,7 +408,10 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
             return (f'<div class="fx-divider" style="border-top:1px solid {c["divider"]};margin:22px 0 14px"></div>'
                     + signatures(mascot))
         label = labels['off_record'] + (f' · {text.off_record_topic}' if text.off_record_topic else '')
-        return section(label) + said(text.off_record) + signatures(mascot)
+        # The two together under the heading, then their exchange: on a phone a picture beside the lines would
+        # squeeze them into a narrow column.
+        pair = (f'<div style="margin:0 0 12px">{portrait(mascot.pair)}</div>' if mascot.pair is not None else '')
+        return section(label) + pair + said(text.off_record) + signatures(mascot)
 
     def section(label: str, note: str = '') -> str:
         style = ('font-size:13px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;'
@@ -573,7 +576,7 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
     if mascot is not None:
         # Each picture once, though the intro and the outro may show the same one.
         pictures = {picture.image.cid: picture.image
-                    for picture in (mascot.intro, mascot.outro, mascot.co_report, mascot.co_outro)
+                    for picture in (mascot.intro, mascot.outro, mascot.co_report, mascot.co_outro, mascot.pair)
                     if picture is not None}
         inline += list(pictures.values())
     marked = len(text.top) + len(text.tech) + len(text.feeds) if config.markup else 0

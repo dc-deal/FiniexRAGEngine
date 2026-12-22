@@ -473,7 +473,8 @@ class InlineImage:
 
 @dataclass(frozen=True)
 class MascotPicture:
-    """One of the mascot's round portraits as the issue shows it: inline (`cid:`), at its shown size."""
+    """One of the mascot's pictures as the issue shows it — a round portrait, or the sticker of two — inline
+    (`cid:`), at its shown size."""
     image: InlineImage
     width: int
     height: int
@@ -486,7 +487,7 @@ class MascotShown:
     """The mascot in one issue: its byline above the intro (name, role, the portrait for the issue's emotion, or
     its scene) and its signature under the outro or the editorial (the sign-off portrait, name, role). With a second
     correspondent: her portrait beside it on a field-report day, her signature beside its own under the editorial,
-    and her colour for the report's bar."""
+    and her colour for the report's bar. In the weekly edition: the picture of the two above the closing segment."""
     intro: Optional[MascotPicture] = None
     outro: Optional[MascotPicture] = None
     name: str = ''
@@ -496,6 +497,7 @@ class MascotShown:
     co_report: Optional[MascotPicture] = None
     co_outro: Optional[MascotPicture] = None
     co_colour: str = ''
+    pair: Optional[MascotPicture] = None
 
 
 @dataclass
@@ -552,7 +554,8 @@ class WeeklyWindow:
 @dataclass
 class WeeklyCensus:
     """What one weekly edition held: its topics and their stories (the late ones among them), the stories listed
-    under them (and their late ones), the dialogue's length, the closing segment and what the code dropped."""
+    under them (and their late ones), the dialogue's length, the closing segment and its picture, and what the code
+    dropped."""
     topics: int = 0
     stories: int = 0
     late: int = 0
@@ -562,6 +565,7 @@ class WeeklyCensus:
     words: int = 0
     personal_topic: str = ''
     off_record_lines: int = 0
+    pair_picture: str = ''              # the picture of the two above the segment ('' = none)
     dropped: List[str] = field(default_factory=list)
 
 

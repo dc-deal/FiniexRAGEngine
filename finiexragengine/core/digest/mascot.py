@@ -21,7 +21,12 @@ With a second correspondent (`BriefingCoConfig`) two more choices are made here,
 - the persona's scene (a moment such as `data-centre`) shows its picture of that moment for the issue's emotion,
   else its tone — and none at all when the moment has neither, so a grave day never gets a cheerful scene.
 
-Each picture is shown as a portrait (operator, 2026-12-19, after a newspaper's author byline): the figure on a
+The weekly edition shows both heads in their `weekend` pictures where the set has them (the same rule as a scene),
+and above its closing segment a picture of the two together — category `pair`, an entry naming both `characters`:
+the one the segment's topic names, else the set's general `off-the-record` one, else none.
+
+A pair is shown as it was cut, a sticker on a transparent ground at a fixed width: two busts side by side do not fit
+a disc. Each single picture is shown as a portrait (operator, 2026-12-19, after a newspaper's author byline): the figure on a
 white disc, its head a fixed margin below the top and its bust cut by the circle, a wide figure narrowed so its
 hands stay inside, and a faint ring so the disc reads on a white page as well. The disc is baked into the picture —
 white on a dark issue too — because a mail client recolours a background in dark mode but never a picture's pixels,
@@ -36,7 +41,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from PIL import Image, ImageDraw
 
-from finiexragengine.types.config_types.briefing_types import BriefingPersonaConfig
+from finiexragengine.types.config_types.briefing_types import BriefingPersonaConfig, BriefingPersonalTopic
 from finiexragengine.types.digest_types import InlineImage, MascotPicture
 
 # What an emotion without a picture of its own falls back to, by its tone.
@@ -45,6 +50,9 @@ _TONE_FALLBACK: Dict[str, str] = {'positive': 'emotes.happy', 'neutral': 'emotes
 INTRO_MOMENTS: Tuple[str, ...] = ('morning', 'greeting', 'default')
 SIGN_OFF = 'sign-off'
 ON_LOCATION = 'on-location'
+WEEKEND = 'weekend'                     # the weekly edition's heads
+OFF_THE_RECORD = 'off-the-record'       # the pair picture for a weekly topic without one of its own
+PAIR = 'pair'                           # the category of a picture of two characters together
 # The portrait, in shares of its diameter: the room above the head, how far the figure reaches (past the bottom edge,
 # so the circle cuts the bust), and the widest it may be.
 _HEAD_ROOM = 0.15
@@ -68,7 +76,13 @@ class Mascot:
                                               if asset.get('category') == 'emote'
                                               and asset.get('character', self._character) == self._character]
         self._tones: Dict[str, List[str]] = (index.get('vocabulary') or {}).get('tone') or {}
-        self._cast: Dict[str, Any] = (index.get('characters') or {}).get(self._character) or {}
+        characters: Dict[str, Any] = index.get('characters') or {}
+        self._cast: Dict[str, Any] = characters.get(self._character) or {}
+        # The pictures of this character together with another, and every character's name for their alt text.
+        self._pairs: List[Dict[str, Any]] = [asset for asset in index.get('assets', [])
+                                             if asset.get('category') == PAIR
+                                             and self._character in (asset.get('characters') or [])]
+        self._names: Dict[str, str] = {key: (cast or {}).get('name') or key for key, cast in characters.items()}
         self._name: str = self._cast.get('name') or persona.get('name') or ''
         self._made: Dict[Tuple[str, int], MascotPicture] = {}
 
@@ -150,6 +164,36 @@ class Mascot:
         """The emote for the closing lines."""
         return next((asset for asset in self._emotes if asset.get('moment') == SIGN_OFF), None)
 
+    def pair_ids(self) -> List[str]:
+        """The ids of every picture that shows this character together with another."""
+        return [asset['id'] for asset in self._pairs]
+
+    def pair(self, picture_id: str = '') -> Optional[Dict[str, Any]]:
+        """A picture of this character with another: the one `picture_id` names, else the general off-the-record
+        one; None when the set has neither."""
+        named = next((asset for asset in self._pairs if picture_id and asset['id'] == picture_id), None)
+        return named or next((asset for asset in self._pairs if asset.get('moment') == OFF_THE_RECORD), None)
+
+    def sticker(self, asset: Optional[Dict[str, Any]], width: int) -> Optional[MascotPicture]:
+        """An index entry as it was cut, on its transparent ground, `width` pixels wide (its file at twice that);
+        its alt text names the characters it shows."""
+        if asset is None:
+            return None
+        key = (asset['id'], width)
+        if key not in self._made:
+            with Image.open(self._directory / asset['file']) as source:
+                figure = source.convert('RGBA')
+            height = round(width * figure.height / figure.width)
+            figure = figure.resize((width * 2, height * 2), Image.LANCZOS)
+            buffer = io.BytesIO()
+            figure.save(buffer, format='PNG', optimize=True)
+            cid = f'mascot-{asset["id"].replace(".", "-")}-{width}@briefing'
+            names = [self._names.get(name, name) for name in asset.get('characters') or [self._character]]
+            alt = ' and '.join(names)
+            self._made[key] = MascotPicture(image=InlineImage(cid=cid, data=buffer.getvalue()), width=width,
+                                            height=height, alt=alt, asset_id=asset['id'])
+        return self._made[key]
+
     def portrait(self, asset: Optional[Dict[str, Any]], diameter: int) -> Optional[MascotPicture]:
         """An index entry as a round inline portrait `diameter` pixels across (its file at twice that); its alt text
         names the mascot and the emotion."""
@@ -186,10 +230,12 @@ class Mascot:
         return self._made[key]
 
 
-def cast_problems(persona: BriefingPersonaConfig) -> List[str]:
+def cast_problems(persona: BriefingPersonaConfig,
+                  personal_topics: Sequence[BriefingPersonalTopic] = ()) -> List[str]:
     """What keeps a briefing's persona from being shown as configured: the set's index, the persona's card, and with
     a second correspondent her character in the index, her card, an `on-location` and a `sign-off` picture of hers,
-    and a picture of the persona for every scene. Read at assembly and by the deploy script, before a restart."""
+    and a picture of the persona for every scene; for a weekly edition, the picture each personal topic names. Read
+    at assembly and by the deploy script, before a restart."""
     if not persona.enabled:
         return []
     directory = Path(persona.assets)
@@ -200,6 +246,11 @@ def cast_problems(persona: BriefingPersonaConfig) -> List[str]:
         lead = Mascot(directory)
     except (OSError, ValueError) as exc:
         return problems + [f'the mascot set\'s index ({directory / "index.json"}) does not load: {exc}']
+    pairs = lead.pair_ids()
+    for entry in personal_topics:
+        if entry.picture and entry.picture not in pairs:
+            problems.append(f'weekly.personal_topics: the set has no picture \'{entry.picture}\' of '
+                            f'{lead.name or "the persona"} with another (topic \'{entry.topic}\')')
     co = persona.co
     if not co.enabled:
         return problems

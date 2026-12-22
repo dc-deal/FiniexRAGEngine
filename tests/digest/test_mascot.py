@@ -14,7 +14,7 @@ import pytest
 from PIL import Image
 
 from finiexragengine.core.digest.mascot import INTRO_MOMENTS, Mascot, cast_problems
-from finiexragengine.types.config_types.briefing_types import BriefingPersonaConfig
+from finiexragengine.types.config_types.briefing_types import BriefingPersonaConfig, BriefingPersonalTopic
 from finiexragengine.types.digest_types import MascotEmotion
 
 _ASSETS = Path(__file__).resolve().parents[2] / 'assets' / 'mascot'
@@ -200,6 +200,37 @@ def test_the_cast_check_names_what_keeps_a_second_correspondent_from_being_shown
     assert cast_problems(persona(character='ana')) == ["the set has no sign-off picture of 'ana'"]
 
 
+
+def test_a_picture_of_two_is_the_one_a_topic_names_else_the_general_one_as_a_sticker_never_a_byline(tmp_path):
+    """The weekly edition's picture of both (2026-12-22): category `pair`, naming both characters; shown as cut — a
+    wide sticker on a transparent ground at twice its width — and never chosen for one character's byline."""
+    directory = _two_characters(tmp_path)
+    index = json.loads((directory / 'index.json').read_text(encoding='utf-8'))
+    (directory / 'pairs').mkdir()
+    for name, moment in (('chess', ''), ('whisper', 'off-the-record')):
+        Image.new('RGBA', (300, 200), (0, 0, 255, 255)).save(directory / 'pairs' / f'{name}.png')
+        entry = {'id': f'pair.{name}', 'file': f'pairs/{name}.png', 'category': 'pair', 'characters': ['pip', 'ana'],
+                 'emotion': 'joy'}
+        index['assets'].append({**entry, 'moment': moment} if moment else {**entry, 'topic': 'Chess'})
+    (directory / 'index.json').write_text(json.dumps(index), encoding='utf-8')
+    pip, ana = Mascot(directory), Mascot(directory, 'ana')
+    assert pip.pair('pair.chess')['id'] == 'pair.chess'
+    assert pip.pair('')['id'] == pip.pair('pair.gone')['id'] == 'pair.whisper'
+    assert ana.pair_ids() == ['pair.chess', 'pair.whisper']
+    assert pip.choose('joy') is None            # both pairs are joyful, and he has no joyful picture of his own
+    sticker = pip.sticker(pip.pair('pair.chess'), 150)
+    assert (sticker.width, sticker.height, sticker.alt) == (150, 100, 'Pip and Ana')
+    assert sticker.image.cid == 'mascot-pair-chess-150@briefing'
+    with Image.open(io.BytesIO(sticker.image.data)) as image:
+        assert image.size == (300, 200) and image.mode == 'RGBA'
+    assert pip.sticker(None, 150) is None
+    persona = BriefingPersonaConfig(enabled=True, card=str(directory / 'LEAD.md'), assets=str(directory), scenes={},
+                                    co={'enabled': True, 'character': 'ana'})
+    topics = [BriefingPersonalTopic(topic='Chess', picture='pair.chess'), BriefingPersonalTopic(topic='Tea'),
+              BriefingPersonalTopic(topic='Kites', picture='pair.kites')]
+    assert cast_problems(persona, topics) == [
+        "weekly.personal_topics: the set has no picture 'pair.kites' of Pip with another (topic 'Kites')"]
+
 @_PUBLISHED
 def test_the_published_set_lists_only_files_it_has_and_shows_a_picture_for_every_emotion_an_answer_may_name():
     """The writing call's closed list and the index's vocabulary must not drift apart, and every emotion must reach
@@ -211,8 +242,10 @@ def test_the_published_set_lists_only_files_it_has_and_shows_a_picture_for_every
     for asset in index['assets']:
         assert (_ASSETS / asset['file']).is_file(), asset['file']
         assert asset['category'] in index['vocabulary']['category'], asset['id']
-        # Every picture of a figure names whose it is; only lettering stands for no one.
-        assert asset['category'] == 'brand' or asset.get('character') in index['characters'], asset['id']
+        # Every picture of a figure names whose it is — a picture of two names both; only lettering stands for no one.
+        names = asset.get('characters') if asset['category'] == 'pair' else [asset.get('character')]
+        assert asset['category'] == 'brand' or (names and all(name in index['characters'] for name in names)), \
+            asset['id']
         # An emoji carries the character itself and its CLDR name; it is never chosen by emotion.
         assert asset['category'] != 'emoji' or (asset.get('emoji') and asset.get('name')), asset['id']
     for character in index['characters'].values():
@@ -236,6 +269,10 @@ def test_the_published_set_lists_only_files_it_has_and_shows_a_picture_for_every
     assert mascot.scene('data-centre', 'serious') is None and mascot.scene('data-centre', 'calm') is not None
     assert cast_problems(BriefingPersonaConfig(enabled=True, card=str(_ASSETS / 'PERSONA.md'), assets=str(_ASSETS),
                                                co={'enabled': True, 'character': 'pipette'})) == []
+    # The weekly edition's pictures of the two: the general one for a topic without its own, and the Saturday heads
+    # never taken for a byline on a weekday (they are a moment of their own).
+    assert mascot.pair()['id'] == 'pair.off-the-record' and mascot.pair('pair.fitness')['id'] == 'pair.fitness'
+    assert pipette.pair_ids() == mascot.pair_ids() and len(mascot.pair_ids()) >= 15
 
 
 @_PUBLISHED

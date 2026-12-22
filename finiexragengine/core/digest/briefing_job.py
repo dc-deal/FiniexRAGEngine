@@ -59,7 +59,7 @@ from finiexragengine.core.digest.briefing_selector import (
 from finiexragengine.core.digest.briefing_writer import BriefingWriter, clip_sentences, complete_text, complete_weekly
 from finiexragengine.core.digest.image_cache import ImageCache
 from finiexragengine.core.digest.mail_sender import MailDelivery, MailSender, resolve_account
-from finiexragengine.core.digest.mascot import INTRO_MOMENTS, Mascot, cast_problems
+from finiexragengine.core.digest.mascot import INTRO_MOMENTS, WEEKEND, Mascot, cast_problems
 from finiexragengine.core.digest.story_images import StoryImages, person_in_headline
 from finiexragengine.core.digest.story_matcher import (
     StoryMatcher,
@@ -577,17 +577,23 @@ class BriefingJob:
     def _mascot_shown(self, text: BriefingText, result: BriefingRunResult) -> Optional[MascotShown]:
         """The persona's portraits for this text: the issue's emotion (or its scene) in the byline, the sign-off in
         the signature under an outro or the editorial. With a second correspondent, her picture of the report's place
-        beside it on a report day and her sign-off beside its own. A text without an emotion (the call failed) was
-        not written by the persona: no byline."""
+        beside it on a report day and her sign-off beside its own. The weekly edition shows both heads in their
+        Saturday pictures where the set has them, and the two together above the closing segment. A text without an
+        emotion (the call failed) was not written by the persona: no byline."""
         if self._mascot is None or not text.mood:
             return None
         persona = self._config.persona
         weekly = self._config.format == 'weekly'
         closing = bool(text.outro.strip() or text.editorial or text.off_record or text.topics)
-        co_report = co_outro = None
+        co_report = co_outro = pair = None
         try:
-            chosen = (self._mascot.scene(text.scene, text.mood) if text.scene else None) \
-                or self._mascot.choose(text.mood, INTRO_MOMENTS)
+            if weekly:
+                # Saturday at home: the edition's emotion, else its tone, among the weekend pictures — else the
+                # weekday's choice, so a set without them still shows both heads.
+                chosen = self._mascot.scene(WEEKEND, text.mood) or self._mascot.choose(text.mood, INTRO_MOMENTS)
+            else:
+                chosen = (self._mascot.scene(text.scene, text.mood) if text.scene else None) \
+                    or self._mascot.choose(text.mood, INTRO_MOMENTS)
             intro = self._mascot.portrait(chosen, persona.picture_px)
             outro = self._mascot.portrait(self._mascot.sign_off(), persona.sign_off_px) if closing else None
             if self._co_on and text.field_report is not None:
@@ -595,20 +601,29 @@ class BriefingJob:
                 co_report = self._co_mascot.portrait(self._co_mascot.on_location(report.place, report.mood),
                                                      persona.picture_px)
             elif self._co_on and weekly:
-                # The weekly edition always has both heads: hers for the edition's emotion, among her pictures that
-                # name no place — she reports from nowhere in particular on a Saturday.
-                co_report = self._co_mascot.portrait(self._co_mascot.on_location('', text.mood), persona.picture_px)
+                # The weekly edition always has both heads: hers for the edition's emotion, her weekend picture
+                # where the set has one, else among her pictures that name no place — she reports from nowhere in
+                # particular on a Saturday.
+                co_report = self._co_mascot.portrait(self._co_mascot.scene(WEEKEND, text.mood)
+                                                     or self._co_mascot.on_location('', text.mood), persona.picture_px)
             if self._co_on and (text.editorial or (weekly and closing)):
                 co_outro = self._co_mascot.portrait(self._co_mascot.sign_off(), persona.sign_off_px)
+            if weekly and text.off_record:
+                # The two together above the closing segment: the picture its topic names, else the general one.
+                named = next((entry.picture for entry in self._config.weekly.personal_topics
+                              if entry.topic == text.off_record_topic), '')
+                pair = self._mascot.sticker(self._mascot.pair(named), persona.pair_px)
         except (OSError, ValueError) as exc:
             result.notes.append(f'mascot picture failed: {type(exc).__name__}')
             return None
         result.mood = text.mood
         result.mood_picture = intro.asset_id if intro is not None else ''
         result.outro_words = len(text.outro.split())
+        if result.weekly is not None:
+            result.weekly.pair_picture = pair.asset_id if pair is not None else ''
         name = persona.name or self._mascot.name
         if not self._co_on:
-            return MascotShown(intro=intro, outro=outro, name=name, role=persona.role)
+            return MascotShown(intro=intro, outro=outro, name=name, role=persona.role, pair=pair)
         co_name = persona.co.name or self._co_mascot.name
         census = result.co if result.co is not None else CoCensus()
         if text.field_report is not None:
@@ -627,7 +642,7 @@ class BriefingJob:
         census.marks = marks
         return MascotShown(intro=intro, outro=outro, name=name, role=persona.role, co_name=co_name,
                            co_role=persona.co.role, co_report=co_report, co_outro=co_outro,
-                           co_colour=self._co_mascot.colour)
+                           co_colour=self._co_mascot.colour, pair=pair)
 
     def _story_images(self, text: BriefingText, result: BriefingRunResult) -> Dict[Tuple[str, int], StoryTile]:
         """Each story of `image_sections` to its tile, by (section, index). A failure of the stage as a whole (the
@@ -743,8 +758,8 @@ def format_census(result: BriefingRunResult) -> str:
         if week.also:
             line += f' · also {week.also} ({week.also_late} late)'
         line += f' · dialogue {week.lines} lines, {week.words} words'
-        line += (f' · off the record: {week.personal_topic}, {week.off_record_lines} lines' if week.off_record_lines
-                 else ' · off the record —')
+        line += (f' · off the record: {week.personal_topic}, {week.off_record_lines} lines '
+                 f'({week.pair_picture or "no picture"})' if week.off_record_lines else ' · off the record —')
         line += ''.join(f' · {item} dropped' for item in week.dropped)
         parts.append(line)
     if result.co is not None:
@@ -808,7 +823,8 @@ def build_briefing_job(manager: AppConfigManager, database_url: str, briefing_id
                               section='briefing', pipeline_id=briefing_id, budget_guard=budget_guard)
     # The persona's pictures and cards: a missing index, card or picture fails here, at assembly, like a missing
     # instruction — the deploy script runs the same check before a restart.
-    problems = cast_problems(briefing.persona)
+    problems = cast_problems(briefing.persona,
+                             briefing.weekly.personal_topics if briefing.format == 'weekly' else ())
     if problems:
         raise ConfigurationError(f"briefing '{briefing_id}': " + '; '.join(problems))
     mascot = co_mascot = None

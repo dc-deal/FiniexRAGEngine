@@ -100,6 +100,7 @@ class BriefingPersonaConfig(BaseModel):
     # The portraits' shown diameters; each file is sent at twice that.
     picture_px: int = Field(default=76, ge=40, le=128)   # the byline's
     sign_off_px: int = Field(default=40, ge=24, le=96)   # the signature's
+    pair_px: int = Field(default=200, ge=120, le=320)    # the width of the weekly edition's picture of the two
     # With a second correspondent: the scenes the persona may be shown in instead of its desk, each the moment of
     # its pictures in the set and when it fits — the instruction reads the description, the code picks the picture.
     scenes: Dict[str, str] = Field(default_factory=lambda: {
@@ -122,9 +123,11 @@ class BriefingPersonaConfig(BaseModel):
 
 class BriefingPersonalTopic(BaseModel):
     """A topic of everyday human life for the weekly edition's closing segment, turned to the correspondents' life
-    as AIs. The hint is an idea for the writer, never a script."""
+    as AIs. The hint is an idea for the writer, never a script; the picture is the id of a picture of the two
+    together in the persona's set, shown above the segment ('' = the set's general off-the-record picture)."""
     topic: str
     hint: str = ''
+    picture: str = ''
 
 
 class BriefingWeeklyConfig(BaseModel):

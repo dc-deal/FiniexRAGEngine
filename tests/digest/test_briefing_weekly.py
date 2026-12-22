@@ -262,6 +262,45 @@ def test_an_edition_marks_the_late_stories_rotates_its_topic_and_keeps_both_for_
     assert [week.topic for week in writer.weeks[-2:]] == ['Holidays', 'Sleep']          # through the list, and round
 
 
+
+def _saturday(directory: Path) -> None:
+    """The cast plus both in a Saturday picture, and two pictures of the two: one for a topic, one general."""
+    index = json.loads((directory / 'index.json').read_text(encoding='utf-8'))
+    (directory / 'pairs').mkdir()
+    for who in ('kit', 'ana'):
+        Image.new('RGBA', (60, 50), (0, 255, 0, 255)).save(directory / 'emotes' / f'{who}-sat.png')
+        index['assets'].append({'id': f'emotes.{who}.sat', 'file': f'emotes/{who}-sat.png', 'category': 'emote',
+                                'character': who, 'emotion': 'calm', 'moment': 'weekend'})
+    for name, extra in (('sleep', {'topic': 'Sleep'}), ('whisper', {'moment': 'off-the-record'})):
+        Image.new('RGBA', (300, 200), (255, 0, 0, 255)).save(directory / 'pairs' / f'{name}.png')
+        index['assets'].append({'id': f'pair.{name}', 'file': f'pairs/{name}.png', 'category': 'pair',
+                                'characters': ['kit', 'ana'], 'emotion': 'joy', **extra})
+    (directory / 'index.json').write_text(json.dumps(index), encoding='utf-8')
+
+
+def test_both_heads_wear_saturday_and_the_two_stand_above_the_segment_its_topic_names_else_the_general_one(tmp_path):
+    """The weekly edition's pictures (2026-12-22): the heads in their weekend pictures by the edition's tone (a pensive
+    edition takes the calm one), and above the closing segment the picture its topic names — or, for a topic without
+    one, the set's general picture of the two."""
+    _cast(tmp_path / 'set')
+    _saturday(tmp_path / 'set')
+    config = _config(tmp_path, weekly={'topics': 2, 'personal_topics': [{'topic': 'Sleep', 'picture': 'pair.sleep'}]})
+    sender = _Sender()
+    result = _WeeklyJob(config, _Writer(_answer()), sender=sender).run(_SATURDAY, send=True,
+                                                                     recipients=['reader@example.test'])
+    assert [image.cid for image in sender.related] == [
+        'mascot-emotes-kit-sat-76@briefing', 'mascot-emotes-kit-wink-40@briefing',
+        'mascot-emotes-ana-sat-76@briefing', 'mascot-emotes-ana-wink-40@briefing', 'mascot-pair-sleep-200@briefing']
+    line = format_census(result)
+    assert 'mood pensive (emotes.kit.sat)' in line and 'off the record: Sleep, 2 lines (pair.sleep)' in line
+    page = Path(result.preview).read_text(encoding='utf-8')         # the kept page carries it as a data: URI
+    assert (page.index('Off the record · Sleep</h2>') < page.index('width="200" height="133" alt="Kit and Ana"')
+            < page.index('I slept in a maintenance window.'))
+    plain = config.model_copy(update={'weekly': config.weekly.model_copy(
+        update={'personal_topics': [config.weekly.personal_topics[0].model_copy(update={'picture': ''})]})})
+    result = _WeeklyJob(plain, _Writer(_answer())).run(_SATURDAY, send=False)
+    assert 'off the record: Sleep, 2 lines (pair.whisper)' in format_census(result)
+
 def test_a_topic_the_list_no_longer_holds_starts_it_again_and_an_empty_list_has_no_segment(tmp_path):
     _cast(tmp_path / 'set')
     out = tmp_path / 'out' / 'week'
