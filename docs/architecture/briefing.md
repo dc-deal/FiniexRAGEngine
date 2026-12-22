@@ -167,7 +167,9 @@ Word engine, `float:right` for every other client). The tiles travel inside the 
 (`multipart/related`, referred to by `cid:`, `Content-Disposition: inline` without a file name), so no client
 blocks them as remote content. A part that carries a file name is listed as an attachment by Thunderbird, beside
 the issue that already shows it. A footer line credits
-each file with its licence, and a portrait with its author too (label `image_credits`). The kept preview carries
+each file with its licence, and a portrait with its author too (label `image_credits`). A file titled in a script
+other than Latin is credited by the subject it shows ("Bank of Japan" for a logo filed under its Japanese name): the
+title is no part of what an attribution must carry, and the reader may not read it. The kept preview carries
 the tiles as `data:` URIs, so it opens on its own. The selection JSON beside it records each story's subject, item
 and file. Wikimedia asks automated clients to name a contact: `image_contact`, the machine's, goes into the
 User-Agent when set.
@@ -257,7 +259,12 @@ the same facts only, the same figures, no advice.
 week's field reports and scenes (Monday to Sunday in the briefing's zone) from the kept selections of the scheduled
 issues — the files the repeat memory reads, so a test send at another hour never counts — and the data tells the
 instruction whether the report is open (`field_report_open`, at most `field_reports_per_week`) and which scenes
-are (`scenes`). After it, a report or a scene given while closed is dropped, so is a report on a story the issue
+are (`scenes`). With `field_reports_apart` the report is also closed when the week's previous scheduled issue had
+one, so three a week fall on Monday, Wednesday and Friday rather than on its first three days (the census says
+`the last issue had one`). The data also lends what both wrote in the last three scheduled issues — the reports and
+the editorial lines, kept in each record as `written` — as `recent_lines`: the instruction (from v13) reads them so
+as not to reuse an opening or a turn of phrase, which a model otherwise turns into a formula (two issues running
+had opened her editorial line the same way). After it, a report or a scene given while closed is dropped, so is a report on a story the issue
 does not hold or without a place or a text; a story without a known mark is the persona's, and the report's story
 is always hers. The handover (`handover`, "… and now over to {name}, who has just patched in from {place}.") and
 the report's label (`report_label`) are templates filled by code, so the ritual reads the same every time. The kept
@@ -399,8 +406,8 @@ is not named keeps its English default. `match_threshold` is declared. It is bes
 sample on the deployment's own corpus, as `story_matching.md` describes. The week-ahead follow-up has its own
 `follow_up_threshold` (above); the memory across issues uses the match threshold and `repeat_days`. `skip_dates`
 and `persona` (`enabled`, `name`, `role`, `card`, `assets`, `picture_px`, `sign_off_px`, `scenes`,
-`scenes_per_week`, and `co`: `enabled`, `character`, `name`, `role`, `card`, `field_reports_per_week`, `handover`,
-`report_label`, `story_marks`) are the deployment's; `co` is off by default and in the public example.
+`scenes_per_week`, and `co`: `enabled`, `character`, `name`, `role`, `card`, `field_reports_per_week`,
+`field_reports_apart`, `handover`, `report_label`, `story_marks`) are the deployment's; `co` is off by default and in the public example.
 
 Delivery uses `outbound_mail` in `app_config.json` (`core/digest/mail_sender.py`): STARTTLS on the submission
 port, credentials from the machine's overlay, or `from_mailbox` to sign in with one mail source's account.

@@ -103,6 +103,10 @@ _FOLLOW_UP_TOP_K = 3
 _FOLLOW_UP_CHARS = 200
 # Writing attempts: an answer that runs over the refusal limit or misses an item is written once more.
 _WRITE_ATTEMPTS = 2
+# The earlier scheduled issues whose editorial and report lines the instruction reads, so a turn of phrase does not
+# become a formula ('In Washington, I'd keep the distinction…' on two days running, 2026-12-21/22).
+_RECENT_ISSUES = 3
+_RECENT_DAYS = 7                  # how far back they are looked for: a week covers a weekend and a day off
 
 EnvelopeReader = Callable[[str, datetime, datetime], Iterator[Tuple[str, Any]]]
 
@@ -292,13 +296,59 @@ class BriefingJob:
             scenes += bool(kept.get('scene'))
         return reports, scenes
 
+    def _earlier_issues(self, local: datetime, days: int) -> List[Dict[str, Any]]:
+        """The kept records of the scheduled issues before this run, newest first, from the last `days` days (today
+        included — a test send at another hour reads the morning's issue). The file this run is about to write is not
+        read, and a test send's own file never is: only the scheduled hour's files are issues the reader had."""
+        config = self._config
+        this_run = f'issue_{local:%Y-%m-%d_%H%M}.json'
+        found: List[Dict[str, Any]] = []
+        for back in range(days + 1):
+            day = (local - timedelta(days=back)).date()
+            name = f'issue_{day:%Y-%m-%d}_{config.hour:02d}{config.minute:02d}.json'
+            if name == this_run:
+                continue
+            try:
+                record = json.loads((self._directory / name).read_text(encoding='utf-8'))
+            except (OSError, ValueError):
+                continue
+            if isinstance(record, dict):
+                found.append(record)
+        return found
+
+    def _recent_lines(self, local: datetime) -> List[Dict[str, str]]:
+        """The editorial lines and field reports of the last `_RECENT_ISSUES` scheduled issues, newest first — what
+        the instruction must not echo. A record kept before it carried its written lines lends nothing."""
+        lines: List[Dict[str, str]] = []
+        for record in self._earlier_issues(local, _RECENT_DAYS)[:_RECENT_ISSUES]:
+            written = record.get('written') or {}
+            if written.get('report'):
+                lines.append({'kind': 'report', 'speaker': 'co', 'text': written['report']})
+            for line in written.get('editorial') or []:
+                if line.get('text'):
+                    lines.append({'kind': 'editorial', 'speaker': line.get('speaker') or 'lead',
+                                  'text': line['text']})
+        return lines
+
+    def _report_last_issue(self, local: datetime) -> bool:
+        """Whether the week's previous scheduled issue had a field report (a forced one does not count)."""
+        earlier = self._earlier_issues(local, local.weekday())
+        if not earlier:
+            return False
+        kept = earlier[0].get('co') or {}
+        return bool(kept.get('report')) and not kept.get('forced')
+
     def _co_window(self, local: datetime, forced: bool, census: CoCensus) -> CoWindow:
-        """What the second correspondent may do today, counted before the call."""
+        """What the second correspondent may do today, counted before the call — and the lines both wrote lately."""
         persona = self._config.persona
         reports, scenes = self._co_week(local)
         census.reports_week, census.reports_cap, census.forced = reports, persona.co.field_reports_per_week, forced
-        return CoWindow(report=forced or reports < persona.co.field_reports_per_week,
-                        scenes=dict(persona.scenes) if scenes < persona.scenes_per_week else {})
+        open_by_count = reports < persona.co.field_reports_per_week
+        apart = persona.co.field_reports_apart and open_by_count and self._report_last_issue(local)
+        census.apart = apart and not forced
+        return CoWindow(report=forced or (open_by_count and not apart),
+                        scenes=dict(persona.scenes) if scenes < persona.scenes_per_week else {},
+                        recent=self._recent_lines(local))
 
     def _settle(self, text: BriefingText, window: Optional[CoWindow]) -> Tuple[BriefingText, List[str]]:
         """The answer's second-correspondent fields as the code allows them, and what was dropped: a report or a
@@ -556,6 +606,10 @@ class BriefingJob:
             record['co'] = {'report': {'section': report.section, 'index': report.index, 'place': report.place,
                                        'picture': co.report_picture} if report is not None else None,
                             'scene': text.scene or None, 'forced': co.forced}
+            # Their own lines, which the next issues read so as not to echo them.
+            record['written'] = {'report': report.text if report is not None else None,
+                                 'editorial': [{'speaker': line.speaker, 'text': line.text}
+                                               for line in text.editorial]}
         path.with_suffix('.json').write_text(json.dumps(record, indent=1, ensure_ascii=False, default=str),
                                              encoding='utf-8')
         return path
@@ -606,6 +660,8 @@ def format_census(result: BriefingRunResult) -> str:
     if result.co is not None:
         co = result.co
         week = f'{co.reports_week}/{co.reports_cap} this week' + (', forced' if co.forced else '')
+        if co.apart:
+            week += ', the last issue had one'
         line = (f'co: report {co.report_place} ({co.report_picture or "no picture"}) {week}' if co.report_place
                 else f'co: no report ({week})')
         line += (f' · editorial {co.editorial_lines} lines, {co.editorial_words} words' if co.editorial_lines

@@ -80,7 +80,8 @@ def clip_sentences(text: str, chars: int) -> str:
 def writer_input(selection: BriefingSelection, co: Optional[CoWindow] = None) -> Dict[str, Any]:
     """The data block the instruction reads — facts only, no links, tags or engine numbers: the model writes
     the prose, and everything it must not alter is added by the renderer afterwards. With a second correspondent it
-    also says whether her field report is open today and which scenes are, with when each fits."""
+    also says whether her field report is open today and which scenes are, with when each fits, and lends the lines
+    both wrote in the last issues."""
     def stories(items: Sequence[BriefingItem], chars: int, context: bool = False) -> List[Dict[str, Any]]:
         found = []
         for index, item in enumerate(items):
@@ -105,6 +106,9 @@ def writer_input(selection: BriefingSelection, co: Optional[CoWindow] = None) ->
     if co is not None:
         data['field_report_open'] = co.report
         data['scenes'] = [{'scene': name, 'when': when} for name, when in co.scenes.items()]
+        if co.recent:
+            # What both wrote in the last issues — read so as not to echo its openings and turns (from v13).
+            data['recent_lines'] = list(co.recent)
     return data
 
 

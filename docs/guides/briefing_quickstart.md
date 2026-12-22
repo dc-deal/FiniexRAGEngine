@@ -82,8 +82,10 @@ Copy [`configs/briefings/example.json`](../../configs/briefings/example.json) in
   at the end, signed by both; her or his name at the start of each story's source line
   (`"co": {"enabled": true, "character": "pipette", "role": "AI foreign correspondent", "field_reports_per_week": 3}`
   inside `persona`). Her card comes from the set's index. Off by default; `--co-report` on a test send shows a
-  report whatever the week's count. With the example set the second character is `dash`. From v12 her lines in the
-  editorial never repeat her field report.
+  report whatever the week's count; `"field_reports_apart": true` never puts two in issues running. With the example
+  set the second character is `dash`. From v12 her lines in the editorial never repeat her field report; from v13
+  neither of them reuses an opening from the last issues, and the mood is "serious" only on a day of bad news for
+  people.
 - `skip_dates`: days without an issue, such as public holidays (`["2026-12-25", "2027-01-01"]`). The issue after
   one covers it too.
 - `repeat_days` (default 3) and `follow_up_threshold` (default 0.5): a story shown in the last days is not shown

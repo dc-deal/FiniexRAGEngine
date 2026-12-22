@@ -463,6 +463,7 @@ class CoCensus:
     reports_week: int = 0            # this week's field reports, this one included
     reports_cap: int = 0
     forced: bool = False
+    apart: bool = False              # closed because the last issue of the week had one (`field_reports_apart`)
     editorial_lines: int = 0
     editorial_words: int = 0
     scene: str = ''
@@ -485,9 +486,12 @@ class ImageCensus:
 @dataclass(frozen=True)
 class CoWindow:
     """What the second correspondent may do in one issue, counted by code before the call: whether her field report
-    is open, and the persona's open scenes with when each fits ({} = closed). The instruction reads both."""
+    is open, and the persona's open scenes with when each fits ({} = closed). The instruction reads both — and the
+    lines both of them wrote in the last issues (`recent`: kind 'editorial' or 'report', speaker, text), so a turn of
+    phrase does not become a formula."""
     report: bool
     scenes: Dict[str, str]
+    recent: List[Dict[str, str]] = field(default_factory=list)
 
 
 @dataclass(frozen=True)

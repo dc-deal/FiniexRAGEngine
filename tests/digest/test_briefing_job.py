@@ -504,7 +504,7 @@ def test_the_week_counts_scheduled_reports_and_scenes_only_and_a_forced_report_n
             _NOW + timedelta(days=day), send=False, **options)
 
     tuesday = run(0)                                    # Monday counted once: open; the week's scene is used
-    assert writer.windows[-1] == CoWindow(report=True, scenes={})
+    assert (writer.windows[-1].report, writer.windows[-1].scenes) == (True, {})
     assert (tuesday.co.reports_week, tuesday.co.reports_cap) == (2, 3)
     assert 'co: report capital city (emotes.ana.city) 2/3 this week' in format_census(tuesday)
     wednesday = run(1, co_report=True)                  # forced open; recorded as forced
@@ -513,7 +513,7 @@ def test_the_week_counts_scheduled_reports_and_scenes_only_and_a_forced_report_n
     run(2)                                              # Monday and Tuesday count, Wednesday's forced one does not
     assert writer.windows[-1].report
     friday = run(3)                                     # Monday, Tuesday, Thursday: the week's three are used
-    assert writer.windows[-1] == CoWindow(report=False, scenes={})
+    assert (writer.windows[-1].report, writer.windows[-1].scenes) == (False, {})
     assert friday.co.report_place == '' and friday.co.dropped == ['report (closed)']
     line = format_census(friday)
     assert 'co: no report (3/3 this week)' in line and 'report (closed) dropped' in line
@@ -522,7 +522,68 @@ def test_the_week_counts_scheduled_reports_and_scenes_only_and_a_forced_report_n
     assert 'patched in' not in Path(friday.preview).read_text(encoding='utf-8')
     # A new week opens both again.
     run(6)
-    assert writer.windows[-1] == CoWindow(report=True, scenes={'scene-a': 'about racks'})
+    assert (writer.windows[-1].report, writer.windows[-1].scenes) == (True, {'scene-a': 'about racks'})
+
+
+def _kept_with_lines(directory: Path, name: str, report: Optional[str], editorial: List[str]) -> None:
+    """A kept scheduled record as `_keep` writes it with a second correspondent: what was shown and the lines."""
+    directory.mkdir(parents=True, exist_ok=True)
+    co = {'report': {'section': 'top', 'index': 0, 'place': 'X', 'picture': 'p'} if report else None,
+          'scene': None, 'forced': False}
+    written = {'report': report, 'editorial': [{'speaker': 'co' if i % 2 else 'lead', 'text': text}
+                                               for i, text in enumerate(editorial)]}
+    (directory / name).write_text(json.dumps({'co': co, 'written': written}), encoding='utf-8')
+
+
+def test_reports_kept_apart_close_after_a_report_day_and_the_last_issues_lines_reach_the_writer(tmp_path):
+    config = _co_config(tmp_path, field_reports_apart=True)
+    lead, ana = _cast(tmp_path / 'set')
+    kept = tmp_path / 'out' / 'test'
+    _kept_with_lines(kept, 'issue_2026-11-30_0600.json', 'From the capital: it waits.',
+                     ['The week opens slowly.', 'In the capital, I would keep it apart.'])
+    _kept_with_lines(kept, 'issue_2026-11-30_1503.json', 'A test send, never read.', ['Never read either.'])
+    (kept / 'issue_2026-11-27_0600.json').write_text(json.dumps({'co': {'report': None}}), encoding='utf-8')
+    writer = _Writer(_co_answer(_REPORT))
+
+    def run(day: int, **options: object) -> object:
+        return _StubbedJob(config, writer, None, _selection(top=2), mascot=lead, co_mascot=ana).run(
+            _NOW + timedelta(days=day), send=False, **options)
+
+    # Tuesday: Monday had a report — closed although the week's count allows it, and the census says why.
+    tuesday = run(0)
+    window = writer.windows[-1]
+    assert window.report is False and tuesday.co.apart
+    assert 'co: no report (1/3 this week, the last issue had one)' in format_census(tuesday)
+    # Monday's lines reach the writer, newest first; a test send at another hour and an old record lend nothing.
+    assert window.recent == [
+        {'kind': 'report', 'speaker': 'co', 'text': 'From the capital: it waits.'},
+        {'kind': 'editorial', 'speaker': 'lead', 'text': 'The week opens slowly.'},
+        {'kind': 'editorial', 'speaker': 'co', 'text': 'In the capital, I would keep it apart.'}]
+    record = json.loads(Path(tuesday.preview).with_suffix('.json').read_text(encoding='utf-8'))
+    assert record['written'] == {'report': None, 'editorial': [{'speaker': 'lead', 'text': 'Rates held, again.'},
+                                                               {'speaker': 'co', 'text': 'Patience is policy.'}]}
+    # Wednesday: Tuesday had none — open again; Tuesday's own lines now come first.
+    wednesday = run(1)
+    assert writer.windows[-1].report and not wednesday.co.apart
+    assert writer.windows[-1].recent[0] == {'kind': 'editorial', 'speaker': 'lead', 'text': 'Rates held, again.'}
+    # Thursday: Wednesday had one — closed; a forced report opens it whatever, and says nothing of the rule.
+    thursday = run(2, co_report=True)
+    assert writer.windows[-1].report and not thursday.co.apart
+
+
+def test_reports_are_not_kept_apart_by_default_and_a_new_week_never_looks_back(tmp_path):
+    config = _co_config(tmp_path)
+    lead, ana = _cast(tmp_path / 'set')
+    kept = tmp_path / 'out' / 'test'
+    _kept_with_lines(kept, 'issue_2026-11-30_0600.json', 'From the capital: it waits.', [])
+    writer = _Writer(_co_answer(_REPORT))
+    _StubbedJob(config, writer, None, _selection(top=2), mascot=lead, co_mascot=ana).run(_NOW, send=False)
+    assert writer.windows[-1].report                  # off by default: Monday's report closes nothing
+    apart = _co_config(tmp_path, field_reports_apart=True)
+    _kept_with_lines(kept, 'issue_2026-12-06_0600.json', 'A Sunday report.', [])
+    _StubbedJob(apart, writer, None, _selection(top=2), mascot=lead, co_mascot=ana).run(
+        _NOW + timedelta(days=6), send=False)         # Monday 7.12: last week's issues never close this week's first
+    assert writer.windows[-1].report
 
 
 def test_the_code_settles_the_report_the_scene_and_the_marks_and_keeps_what_was_shown(tmp_path):

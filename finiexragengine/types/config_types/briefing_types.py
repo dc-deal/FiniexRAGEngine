@@ -69,6 +69,9 @@ class BriefingCoConfig(BaseModel):
     card: str = ''                                  # the character card ('' = the index's card, in the set)
     # Field reports per week (Monday to Sunday in the briefing's zone), counted from the kept scheduled issues.
     field_reports_per_week: int = Field(default=3, ge=0, le=7)
+    # Never two reports in issues running within a week: the report is closed when the week's previous scheduled
+    # issue had one — three a week then fall on Monday, Wednesday and Friday rather than on its first three days.
+    field_reports_apart: bool = False
     # Filled by code with {name} and {place}: the model never writes the handover, so the ritual stays the same.
     handover: str = '… and now over to {name}, who has just patched in from {place}.'
     report_label: str = '{name} · patched in from {place}'

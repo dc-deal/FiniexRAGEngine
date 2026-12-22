@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from finiexragengine.core.digest.briefing_renderer import issue_date, prose_words, render_issue
+from finiexragengine.core.digest.briefing_renderer import credit_name, issue_date, prose_words, render_issue
 from finiexragengine.core.digest.briefing_writer import (
     BriefingWriteError,
     BriefingWriter,
@@ -546,6 +546,11 @@ def test_with_a_second_correspondent_the_instruction_carries_both_cards_and_the_
     # No window named: nothing opens.
     writer.write(_selection(), 'd')
     assert '"field_report_open": false' in provider.prompts[1] and '"scenes": []' in provider.prompts[1]
+    # The lines both wrote lately travel with the window — and only when there are some.
+    assert '"recent_lines"' not in provider.prompts[0] + provider.prompts[1]
+    writer.write(_selection(), 'd', CoWindow(report=False, scenes={}, recent=[
+        {'kind': 'editorial', 'speaker': 'co', 'text': 'Patience is policy.'}]))
+    assert '"recent_lines": [{"kind": "editorial", "speaker": "co", "text": "Patience is policy."}]' in provider.prompts[2]
     # v11 without a second correspondent reads exactly as v10.
     v10, v11 = _Provider(_persona_answer()), _Provider(_persona_answer())
     BriefingWriter(v10, PromptBuilder(_PROMPTS), _persona_config(tmp_path), None).write(_selection(), 'd')
@@ -553,6 +558,35 @@ def test_with_a_second_correspondent_the_instruction_carries_both_cards_and_the_
         _selection(), 'd')
     assert v10.prompts == v11.prompts
 
+
+
+
+def test_v13_reads_the_recent_lines_keeps_the_report_off_its_label_and_saves_serious_for_bad_news(tmp_path):
+    provider = _Provider(_co_answer())
+    config = _co_config(tmp_path, prompt_version=13)
+    BriefingWriter(provider, PromptBuilder(_PROMPTS), config, None, co_card=tmp_path / 'CO.md', co_name='Ana').write(
+        _selection(), 'd', CoWindow(report=True, scenes={}, recent=[
+            {'kind': 'editorial', 'speaker': 'co', 'text': 'Patience is policy.'}]))
+    prompt = provider.prompts[0]
+    assert '"recent_lines" in the data, when present, are what you both wrote in the last issues' in prompt
+    assert '"Ana · patched in from" and the place right above it' in prompt
+    assert '"serious" only when the day\'s leading story is bad news for people' in prompt
+    assert 'Never write about the sources or about what the data does not say' in prompt
+    # Without a second correspondent nothing of hers is read.
+    plain = _Provider(_persona_answer())
+    BriefingWriter(plain, PromptBuilder(_PROMPTS), _persona_config(tmp_path, prompt_version=13), None).write(
+        _selection(), 'd')
+    assert 'recent_lines' not in plain.prompts[0] and 'patched in' not in plain.prompts[0]
+
+def test_a_credit_names_a_file_titled_in_another_script_by_the_subject_it_shows():
+    image = StoryImage(kind='company', subject='Example Bank', item='Q1', commons='例銀行ロゴ.svg',
+                       licence='Public domain', artist='', tile=Path('tile.png'), raw=Path('raw.png'))
+    assert credit_name(image) == 'Example Bank'
+    # A title in Latin script stays as filed, accents, digits and punctuation included.
+    for title in ('Example logo 2024.svg', 'Société Exemple – logo (2025).png'):
+        assert credit_name(StoryImage(**{**image.__dict__, 'commons': title})) == title.rsplit('.', 1)[0]
+    # Without a subject to fall back on, the title stands.
+    assert credit_name(StoryImage(**{**image.__dict__, 'subject': ''})) == '例銀行ロゴ'
 
 def _co_shown(report: bool = True) -> MascotShown:
     return MascotShown(intro=_picture('emotes.coffee', 'calm'), outro=_picture('emotes.wink', 'playful', 40),

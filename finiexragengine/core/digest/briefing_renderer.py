@@ -30,6 +30,7 @@ under it side by side.
 """
 import html
 import re
+import unicodedata
 from datetime import datetime
 from typing import Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
@@ -139,6 +140,15 @@ def bold_once(paragraphs_html: List[str], phrase: str) -> Tuple[List[str], bool]
             marked = part.replace(target, f'<strong style="font-weight:700">{target}</strong>', 1)
             return paragraphs_html[:position] + [marked] + paragraphs_html[position + 1:], True
     return paragraphs_html, False
+
+
+def credit_name(image: StoryImage) -> str:
+    """How a credit names an image: its Commons file title, or — when the title is in a script the issue's reader
+    may not read ('日本銀行ロゴ', 2026-12-21) — the subject it shows. The licence follows either way; a file title is
+    no part of what an attribution must carry."""
+    title = image.commons.rsplit('.', 1)[0]
+    readable = all(not char.isalpha() or 'LATIN' in unicodedata.name(char, '') for char in title)
+    return title if readable or not image.subject else image.subject
 
 
 def _number(value: float, config: BriefingConfig) -> str:
@@ -401,7 +411,7 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
     for shows in shown.values():
         for image in shows.images:
             credited.setdefault(image.commons, image)
-    credits = '; '.join(f'{image.commons.rsplit(".", 1)[0]} ({image.licence or "licence not stated"}'
+    credits = '; '.join(f'{credit_name(image)} ({image.licence or "licence not stated"}'
                         + (f', {image.artist}' if image.kind == 'person' and image.artist else '') + ')'
                         for image in credited.values())
     credit_line = (f'<p {css("faint", "margin:6px 0 0;font-size:11px")}>'
