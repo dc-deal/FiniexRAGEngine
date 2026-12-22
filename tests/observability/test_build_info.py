@@ -57,6 +57,28 @@ def test_a_failing_git_call_is_not_fatal_either(monkeypatch: pytest.MonkeyPatch)
     assert (info.commit, info.committed_at, info.dirty) == (None, None, None)
 
 
+def test_every_git_call_takes_no_optional_lock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`git status` refreshes the index under `.git/index.lock`; one killed by the timeout leaves the lock behind,
+    and every later commit or checkout — a deploy's too — is refused. The sample is read-only: no call may lock."""
+    commands = []
+
+    class _Done:
+        returncode = 0
+        stdout = ''
+        stderr = ''
+
+    def _run(command: list, **kwargs: object) -> _Done:
+        commands.append(command)
+        return _Done()
+    monkeypatch.setattr(build_info.subprocess, 'run', _run)
+
+    build_info.sample_build_info('9.9.9')
+
+    git_calls = [command for command in commands if command[0] == 'git']
+    assert any('status' in command for command in git_calls)
+    assert all(command[3] == '--no-optional-locks' for command in git_calls)
+
+
 def test_the_start_time_is_the_sample_time() -> None:
     before = datetime.now(timezone.utc)
     info = build_info.sample_build_info('9.9.9')

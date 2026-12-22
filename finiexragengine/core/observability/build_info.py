@@ -39,12 +39,19 @@ _PRIVATE_ROOT = _REPO_ROOT / 'configs_private'
 # The mascot set (2026-12-20): its own repository too, cloned into the tree and gitignored by this one — the pictures
 # are large and grow by rounds, so they stay out of the engine's history.
 _MASCOT_ROOT = _REPO_ROOT / 'assets' / 'mascot'
-_TIMEOUT_SECONDS = 5
+# Sampled once at boot. A status on a slow mount takes seconds — 2 to 10 on the dev container's drive, mounted
+# from the host (measured 2026-12-22), most of it the index refresh — and one cut off reports `dirty` as unknown.
+_TIMEOUT_SECONDS = 20
 
 
 def _git(*args: str, root: Path = _REPO_ROOT) -> Optional[str]:
-    """One git command against a repository root — `None` on any failure, and never a raise."""
-    command: List[str] = ['git', '-C', str(root), *args]
+    """One git command against a repository root — `None` on any failure, and never a raise.
+
+    `--no-optional-locks`: `git status` otherwise refreshes the index under `.git/index.lock`, and a status cut
+    off by the timeout below is killed holding it — the lock stays behind and refuses every later commit and
+    checkout, the deploy's included (reproduced 2026-12-22: 4 of 8 kills near the end left it; none with the
+    flag). A read-only sample must never take a lock."""
+    command: List[str] = ['git', '-C', str(root), '--no-optional-locks', *args]
     try:
         completed = subprocess.run(command, capture_output=True, text=True,
                                    timeout=_TIMEOUT_SECONDS, check=False)
