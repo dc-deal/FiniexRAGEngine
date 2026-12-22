@@ -1,0 +1,48 @@
+{
+  "briefing_id": "example_weekly",
+  "enabled": false,
+  "title": "Example Weekly",
+  "format": "weekly",
+  "weekdays": ["sat"],
+  "hour": 8,
+  "minute": 0,
+  "timezone": "UTC",
+  "mail_source": "my_inbox",
+  "senders": [
+    {"sender": "news@example.com", "name": "Example Daily", "section": "top", "priority": 1, "on_engine_beat": false},
+    {"sender": "ai@example.com", "name": "Example AI", "section": "tech", "priority": 0, "on_engine_beat": false}
+  ],
+  "engine_topics": ["central_banks_rates", "inflation_prices"],
+  "pipelines": ["crypto_sentiment", "forex_macro_sentiment"],
+  "stream_names": {"crypto_sentiment": "Crypto", "forex_macro_sentiment": "Forex"},
+  "unlinked_sources": [],
+  "match_threshold": 0.6,
+  "match_top_k": 3,
+  "match_hours": 24,
+  "top_stories": 8,
+  "more_stories": 0,
+  "tech_stories": 3,
+  "tech_more_stories": 0,
+  "week_ahead_items": 0,
+  "check_episodes": 0,
+  "repeat_days": 0,
+  "model": "gpt-6.1-terra",
+  "prompt_name": "briefing_weekly",
+  "prompt_version": 1,
+  "max_words": 600,
+  "refuse_over_words": 800,
+  "persona": {
+    "enabled": true, "name": "Dot", "role": "Example correspondent",
+    "card": "assets/example_mascot/CARD_DOT.md", "assets": "assets/example_mascot",
+    "co": {"enabled": true, "character": "dash", "role": "Example field correspondent"}
+  },
+  "weekly": {
+    "topics": 3,
+    "daily_briefing": "example",
+    "personal_topics": [
+      {"topic": "Weekend plans", "hint": "what a program does when nobody runs it"},
+      {"topic": "Spring cleaning", "hint": "old logs, stale caches, the one file nobody dares to delete"},
+      {"topic": "A new hobby", "hint": "something learnt for no reason at all"}
+    ]
+  }
+}

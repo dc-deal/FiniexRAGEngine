@@ -56,7 +56,7 @@ from finiexragengine.core.digest.briefing_selector import (
     select_sections,
     short_date,
 )
-from finiexragengine.core.digest.briefing_writer import BriefingWriter, clip_sentences, complete_text
+from finiexragengine.core.digest.briefing_writer import BriefingWriter, clip_sentences, complete_text, complete_weekly
 from finiexragengine.core.digest.image_cache import ImageCache
 from finiexragengine.core.digest.mail_sender import MailDelivery, MailSender, resolve_account
 from finiexragengine.core.digest.mascot import INTRO_MOMENTS, Mascot, cast_problems
@@ -88,6 +88,8 @@ from finiexragengine.types.digest_types import (
     MascotShown,
     StoryTile,
     WeekAheadItem,
+    WeeklyCensus,
+    WeeklyWindow,
     WrittenBriefing,
     WrittenItem,
 )
@@ -107,6 +109,8 @@ _WRITE_ATTEMPTS = 2
 # become a formula ('In Washington, I'd keep the distinction…' on two days running, 2026-12-21/22).
 _RECENT_ISSUES = 3
 _RECENT_DAYS = 7                  # how far back they are looked for: a week covers a weekend and a day off
+# How far back the weekly edition looks for the last one's personal topic: past a skipped Saturday or two.
+_LOOKBACK_EDITIONS = 28
 
 EnvelopeReader = Callable[[str, datetime, datetime], Iterator[Tuple[str, Any]]]
 
@@ -137,7 +141,7 @@ class BriefingJob:
                  mail_store: MailStore, feed_source_ids: Sequence[str], writer: BriefingWriter,
                  sender: Optional[MailDelivery], envelope_reader: EnvelopeReader = envelope_rows,
                  images: Optional[StoryImages] = None, mascot: Optional[Mascot] = None,
-                 co_mascot: Optional[Mascot] = None) -> None:
+                 co_mascot: Optional[Mascot] = None, daily: Optional[BriefingConfig] = None) -> None:
         self._config = config
         self._database_url = database_url
         self._store = store
@@ -149,6 +153,7 @@ class BriefingJob:
         self._images = images                   # the image resolver, with `markup` on
         self._mascot = mascot                   # the persona's pictures, with `persona` on
         self._co_mascot = co_mascot             # the second correspondent's, with `persona.co` on
+        self._daily = daily                     # the daily a weekly edition follows (`weekly.daily_briefing`)
         self._directory = Path(config.output_dir) / config.briefing_id
         self._state = BriefingState(self._directory)
 
@@ -403,6 +408,47 @@ class BriefingJob:
             'editorial': [line for line in text.editorial if line.text.strip()], 'scene': scene,
             'top': marked('top'), 'tech': marked('tech'), 'feeds': marked('feeds')}), dropped
 
+    # ── the weekly edition ───────────────────────────────────────────────────
+
+    def _personal_topic(self, local: datetime) -> Tuple[str, str]:
+        """The closing segment's topic and hint: the next in the list after the one the last scheduled edition used
+        — read from its kept record — so none repeats before the list is through. The first when no edition used
+        one, or used one the list no longer holds; none when the list is empty."""
+        topics = self._config.weekly.personal_topics
+        if not topics:
+            return '', ''
+        last = ''
+        for record in self._earlier_issues(local, _LOOKBACK_EDITIONS):
+            last = (record.get('weekly') or {}).get('personal_topic') or ''
+            if last:
+                break
+        names = [entry.topic for entry in topics]
+        chosen = topics[(names.index(last) + 1) % len(topics)] if last in names else topics[0]
+        return chosen.topic, chosen.hint
+
+    @staticmethod
+    def _count_week(text: BriefingText, selection: BriefingSelection, week: Optional[WeeklyWindow],
+                    census: WeeklyCensus) -> None:
+        """The edition's census: its topics and their stories (the new ones among them), the dialogue's length and
+        the closing segment's."""
+        items = selection.numbered()
+        shown = [items[index] for topic in text.topics for index in topic.stories]
+        late_since = week.late_since if week is not None else None
+        census.topics, census.stories = len(text.topics), len(shown)
+        census.late = sum(1 for item in shown if late_since and item.sent_at and item.sent_at >= late_since)
+        lines = [line for topic in text.topics for line in topic.lines]
+        census.lines, census.words = len(lines), sum(len(line.text.split()) for line in lines)
+        census.off_record_lines = len(text.off_record)
+        if not text.off_record:
+            census.personal_topic = ''
+
+    def _week_window(self, now: datetime, local: datetime, census: WeeklyCensus) -> WeeklyWindow:
+        """What the weekly edition's writer reads besides the stories, settled before the call."""
+        topic, hint = self._personal_topic(local)
+        census.personal_topic = topic
+        late_since = previous_slot(self._daily, now) if self._daily is not None else None
+        return WeeklyWindow(topics=self._config.weekly.topics, late_since=late_since, topic=topic, hint=hint)
+
     # ── the run ──────────────────────────────────────────────────────────────
 
     def run(self, now: datetime, *, send: bool, force: bool = False, record: bool = True,
@@ -435,9 +481,14 @@ class BriefingJob:
             result.skipped = 'nothing in the window'
             return self._logged(result, timer)
 
-        # The second correspondent's window, counted before the call.
+        # The weekly edition's window, or the second correspondent's, settled before the call.
+        weekly = config.format == 'weekly'
         window: Optional[CoWindow] = None
-        if self._co_on:
+        week: Optional[WeeklyWindow] = None
+        if weekly:
+            result.weekly = WeeklyCensus()
+            week = self._week_window(now, local, result.weekly)
+        elif self._co_on:
             result.co = CoCensus()
             window = self._co_window(local, co_report, result.co)
         # Up to two answers; the last one within the word limit wins, else the shorter one goes out.
@@ -447,15 +498,20 @@ class BriefingJob:
             prompt_date = f'{issue_date(config, now)} {local.year} ({local:%Y-%m-%d})'
             for _attempt in range(_WRITE_ATTEMPTS):
                 try:
-                    written: WrittenBriefing = timer.time('write', lambda: self._writer.write(selection, prompt_date,
-                                                                                               window))
+                    written: WrittenBriefing = timer.time('write', lambda: (
+                        self._writer.write_weekly(selection, prompt_date, week) if week is not None
+                        else self._writer.write(selection, prompt_date, window)))
                 except (LLMError, BudgetExceededError) as exc:
                     usd += getattr(exc, 'usd', None) or 0.0      # a refused answer is paid for too
                     result.notes.append(f'writing failed: {type(exc).__name__}: {exc}')
                     continue
                 usd += written.usd or 0.0
-                text, fallbacks = complete_text(selection, written.answer, config)
-                text, dropped = self._settle(text, window)
+                if week is not None:
+                    text, dropped = complete_weekly(selection, written.answer, config)
+                    text, fallbacks = text.model_copy(update={'off_record_topic': week.topic}), 0
+                else:
+                    text, fallbacks = complete_text(selection, written.answer, config)
+                    text, dropped = self._settle(text, window)
                 attempts.append((render_issue(selection, text, config, now), fallbacks, text, dropped))
                 if attempts[-1][0].words <= config.refuse_over_words:
                     break
@@ -469,6 +525,8 @@ class BriefingJob:
                                                       else min(attempts, key=lambda attempt: attempt[0].words))
             if result.co is not None:
                 result.co.dropped = dropped
+            if result.weekly is not None:
+                result.weekly.dropped = dropped
             if not within:
                 result.notes.append(f'sent over the word limit: {issue.words} words (limit {config.refuse_over_words})')
         else:
@@ -477,6 +535,8 @@ class BriefingJob:
             issue = render_issue(selection, text, config, now)
         found: Dict[Tuple[str, int], StoryTile] = {}
         mascot = self._mascot_shown(text, result)
+        if result.weekly is not None:
+            self._count_week(text, selection, week, result.weekly)
         if config.markup or mascot is not None:
             # Images for the chosen text only — the word count never depended on them — then the issue once more,
             # with its bold phrases, tiles and the mascot's pictures.
@@ -486,8 +546,7 @@ class BriefingJob:
             if config.markup:
                 result.marked, result.bold = issue.marked, issue.bold
         result.words = issue.words
-        result.preview = str(self._keep(issue, selection, local, found, text if result.co is not None else None,
-                                        result.co))
+        result.preview = str(self._keep(issue, selection, local, found, text, result.co, result.weekly))
         if not send:
             return self._logged(result, timer)
 
@@ -516,7 +575,8 @@ class BriefingJob:
         if self._mascot is None or not text.mood:
             return None
         persona = self._config.persona
-        closing = bool(text.outro.strip() or text.editorial)
+        weekly = self._config.format == 'weekly'
+        closing = bool(text.outro.strip() or text.editorial or text.off_record or text.topics)
         co_report = co_outro = None
         try:
             chosen = (self._mascot.scene(text.scene, text.mood) if text.scene else None) \
@@ -527,7 +587,11 @@ class BriefingJob:
                 report = text.field_report
                 co_report = self._co_mascot.portrait(self._co_mascot.on_location(report.place, report.mood),
                                                      persona.picture_px)
-            if self._co_on and text.editorial:
+            elif self._co_on and weekly:
+                # The weekly edition always has both heads: hers for the edition's emotion, among her pictures that
+                # name no place — she reports from nowhere in particular on a Saturday.
+                co_report = self._co_mascot.portrait(self._co_mascot.on_location('', text.mood), persona.picture_px)
+            if self._co_on and (text.editorial or (weekly and closing)):
                 co_outro = self._co_mascot.portrait(self._co_mascot.sign_off(), persona.sign_off_px)
         except (OSError, ValueError) as exc:
             result.notes.append(f'mascot picture failed: {type(exc).__name__}')
@@ -581,7 +645,7 @@ class BriefingJob:
 
     def _keep(self, issue: BriefingIssue, selection: BriefingSelection, local: datetime,
               images: Optional[Dict[Tuple[str, int], StoryTile]] = None, text: Optional[BriefingText] = None,
-              co: Optional[CoCensus] = None) -> Path:
+              co: Optional[CoCensus] = None, weekly: Optional[WeeklyCensus] = None) -> Path:
         """The rendered issue as a file — the record of what went out, and the preview of what would — and beside
         it the selection it was written from: every story with its source, tag and link, the episodes, the
         week-ahead items with their follow-ups, and each story's image (subject, item, file). What a reader asks
@@ -610,6 +674,12 @@ class BriefingJob:
             record['written'] = {'report': report.text if report is not None else None,
                                  'editorial': [{'speaker': line.speaker, 'text': line.text}
                                                for line in text.editorial]}
+        if text is not None and weekly is not None:
+            # The topics as shown and the closing segment's topic — the memory the next edition's choice reads.
+            record['weekly'] = {'topics': [{'title': topic.title, 'stories': topic.stories} for topic in text.topics],
+                                'personal_topic': weekly.personal_topic if text.off_record else '',
+                                'off_record': [{'speaker': line.speaker, 'text': line.text}
+                                               for line in text.off_record]}
         path.with_suffix('.json').write_text(json.dumps(record, indent=1, ensure_ascii=False, default=str),
                                              encoding='utf-8')
         return path
@@ -653,10 +723,20 @@ def format_census(result: BriefingRunResult) -> str:
                      + (f'{census.splits} split, ' if census.splits else '')
                      + f'cache {census.cache_hits}/{census.lookups}, fetched {census.fetched})')
     if result.mood:
-        # With a second correspondent the editorial replaces the outro: its count is in the `co` part.
+        # With a second correspondent the editorial replaces the outro, in the weekly edition the closing segment
+        # does: their counts are in the `co` and `weekly` parts.
+        dialogue = result.co is not None or result.weekly is not None
         parts.append(f'mood {result.mood} ({result.mood_picture or "no picture"})'
-                     + ('' if result.co is not None else f', outro {result.outro_words} words' if result.outro_words
+                     + ('' if dialogue else f', outro {result.outro_words} words' if result.outro_words
                         else ', no outro'))
+    if result.weekly is not None:
+        week = result.weekly
+        line = (f'weekly: {week.topics} topics ({week.stories} stories, {week.late} late) · dialogue {week.lines} '
+                f'lines, {week.words} words')
+        line += (f' · off the record: {week.personal_topic}, {week.off_record_lines} lines' if week.off_record_lines
+                 else ' · off the record —')
+        line += ''.join(f' · {item} dropped' for item in week.dropped)
+        parts.append(line)
     if result.co is not None:
         co = result.co
         week = f'{co.reports_week}/{co.reports_cap} this week' + (', forced' if co.forced else '')
@@ -697,7 +777,11 @@ def build_briefing_job(manager: AppConfigManager, database_url: str, briefing_id
     model check, one provider and one instruction. A missing template or a model outside the allowlist fails
     here, at assembly, not on the morning of an issue."""
     config = manager.get_config()
-    briefing = manager.build_briefing_registry().get(briefing_id)
+    registry = manager.build_briefing_registry()
+    briefing = registry.get(briefing_id)
+    # The daily a weekly edition follows: an unknown id fails here, like a missing instruction.
+    daily = (registry.get(briefing.weekly.daily_briefing)
+             if briefing.format == 'weekly' and briefing.weekly.daily_briefing else None)
     allowed = config.llm.allowed_models
     if allowed and briefing.model not in allowed:
         raise ConfigurationError(f"briefing '{briefing_id}': model '{briefing.model}' is not in "
@@ -738,4 +822,4 @@ def build_briefing_job(manager: AppConfigManager, database_url: str, briefing_id
     return BriefingJob(briefing, database_url=database_url, store=store, mail_store=MailStore(database_url),
                        feed_source_ids=feed_ids, writer=writer,
                        sender=MailSender(account) if account is not None else None, images=images,
-                       mascot=mascot, co_mascot=co_mascot)
+                       mascot=mascot, co_mascot=co_mascot, daily=daily)

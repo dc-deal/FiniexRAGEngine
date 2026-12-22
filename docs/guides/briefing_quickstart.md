@@ -86,6 +86,12 @@ Copy [`configs/briefings/example.json`](../../configs/briefings/example.json) in
   set the second character is `dash`. From v12 her lines in the editorial never repeat her field report; from v13
   neither of them reuses an opening from the last issues, and the mood is "serious" only on a day of bad news for
   people.
+- `format: "weekly"`: a Saturday edition instead of a daily issue — the week's top news talked through by both
+  correspondents, a topic at a time, and a short exchange "off the record" on an everyday topic told as machine
+  life. It needs `persona.co` and the weekly instruction (`"prompt_name": "briefing_weekly"`, `"prompt_version": 1`);
+  `weekly` sets the most topics, the daily it follows (a story that came after that daily's last issue is new to
+  its readers) and the list of everyday topics, one a week in turn. `configs/briefings/example_weekly.json` is a
+  whole example with Dot and Dash; switch it on like the daily, with `user_configs/briefings/example_weekly.json`.
 - `skip_dates`: days without an issue, such as public holidays (`["2026-12-25", "2027-01-01"]`). The issue after
   one covers it too.
 - `repeat_days` (default 3) and `follow_up_threshold` (default 0.5): a story shown in the last days is not shown

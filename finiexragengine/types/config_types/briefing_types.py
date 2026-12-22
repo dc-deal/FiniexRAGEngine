@@ -12,6 +12,8 @@ from typing import Dict, List, Literal
 from pydantic import BaseModel, Field, model_validator
 
 Weekday = Literal['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']
+# The daily issue, or the weekly edition: a look back on the week written as a dialogue of two correspondents.
+BriefingFormat = Literal['daily', 'weekly']
 SenderSection = Literal['top', 'tech', 'week_ahead']
 ImageSection = Literal['top', 'tech', 'feeds']
 # The first version of each public instruction family that explains the markup fields. A deployment's own family
@@ -22,6 +24,8 @@ PERSONA_SINCE: Dict[str, int] = {'briefing': 10}
 # The first version of each public instruction family that writes with a second correspondent (a field report, an
 # editorial of two, a scene, a mark per story).
 CO_SINCE: Dict[str, int] = {'briefing': 11}
+# The public instruction families and the format each writes. A deployment's own family is its own to keep in step.
+FAMILY_FORMAT: Dict[str, str] = {'briefing': 'daily', 'briefing_weekly': 'weekly'}
 # A template may name these fields and no others.
 _TEMPLATE_FIELDS = {'name': 'N', 'place': 'P'}
 
@@ -46,6 +50,8 @@ DEFAULT_LABELS: Dict[str, str] = {
     'from_issue': 'from {source} of {date}',
     'decimal': '.',
     'image_credits': 'Images: Wikimedia Commons — {credits}',
+    'week': 'The week',
+    'off_record': 'Off the record',
 }
 
 
@@ -111,6 +117,24 @@ class BriefingPersonaConfig(BaseModel):
         if self.co.enabled and not self.co.character:
             raise ValueError('persona.co needs a character (an id from the mascot set\'s index)')
         return self
+
+
+class BriefingPersonalTopic(BaseModel):
+    """A topic of everyday human life for the weekly edition's closing segment, turned to the correspondents' life
+    as AIs. The hint is an idea for the writer, never a script."""
+    topic: str
+    hint: str = ''
+
+
+class BriefingWeeklyConfig(BaseModel):
+    """The weekly edition (`format: weekly`): the week's most covered stories talked through by the persona and the
+    second correspondent, a topic at a time, then a short personal segment "off the record". The window is the
+    briefing's own schedule — a briefing on Saturdays covers the week since the Saturday before."""
+    topics: int = Field(default=4, ge=1, le=8)              # at most this many topics; the model may write fewer
+    # The daily briefing the edition follows: a story that arrived after its last issue is marked as new ('' = none).
+    daily_briefing: str = ''
+    # The closing segment's topics, taken in turn — the next after the one the last edition used ([] = no segment).
+    personal_topics: List[BriefingPersonalTopic] = Field(default_factory=list)
 
 
 class BriefingConfig(BaseModel):
@@ -179,6 +203,8 @@ class BriefingConfig(BaseModel):
     # names only the labels it changes; the rest keep these defaults.
     labels: Dict[str, str] = Field(default_factory=lambda: dict(DEFAULT_LABELS))
     persona: BriefingPersonaConfig = Field(default_factory=BriefingPersonaConfig)
+    format: BriefingFormat = 'daily'
+    weekly: BriefingWeeklyConfig = Field(default_factory=BriefingWeeklyConfig)
 
     @model_validator(mode='after')
     def _complete(self) -> 'BriefingConfig':
@@ -202,4 +228,13 @@ class BriefingConfig(BaseModel):
         if self.persona.co.enabled and since is not None and self.prompt_version < since:
             raise ValueError(f'persona.co needs {self.prompt_name} v{since} or later (v{self.prompt_version} does '
                              'not ask for the field report, the editorial and the marks)')
+        written_for = FAMILY_FORMAT.get(self.prompt_name)
+        if written_for is not None and written_for != self.format:
+            raise ValueError(f'the instruction family {self.prompt_name} writes the {written_for} format, not '
+                             f'{self.format}')
+        if self.format == 'weekly':
+            if not (self.persona.enabled and self.persona.co.enabled):
+                raise ValueError('the weekly edition is a dialogue of two: it needs persona and persona.co')
+            if self.markup:
+                raise ValueError('the weekly edition has no bold phrases or images: markup must be off')
         return self

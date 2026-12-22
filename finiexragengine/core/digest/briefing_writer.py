@@ -17,10 +17,11 @@ body hash is resolved at assembly, so a missing template fails before the first 
 import json
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple, Type, TypeVar
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, Type, TypeVar
 
 from pydantic import ValidationError
 
+from finiexragengine.core.digest.briefing_selector import local_time
 from finiexragengine.core.llm.abstract_llm_provider import AbstractLLMProvider
 from finiexragengine.core.llm.prompt_builder import PromptBuilder
 from finiexragengine.exceptions.ragengine_errors import LLMError
@@ -42,8 +43,11 @@ from finiexragengine.types.digest_types import (
     MarkedItem,
     PersonaBriefingAnswer,
     PersonaMarkedBriefingAnswer,
+    WeeklyAnswer,
+    WeeklyWindow,
     WrittenBriefing,
     WrittenItem,
+    WrittenTopic,
 )
 
 Indexed = TypeVar('Indexed', IndexedItem, IndexedLine)
@@ -110,6 +114,57 @@ def writer_input(selection: BriefingSelection, co: Optional[CoWindow] = None) ->
             # What both wrote in the last issues — read so as not to echo its openings and turns (from v13).
             data['recent_lines'] = list(co.recent)
     return data
+
+
+def weekly_input(selection: BriefingSelection, week: WeeklyWindow, config: BriefingConfig) -> Dict[str, Any]:
+    """The weekly edition's data block: the week's stories as one numbered list (top, then tech), each with when it
+    arrived and whether it is new since the daily's last issue (`late`), the most topics, and the closing segment's
+    topic — facts only, like the daily's."""
+    stories = []
+    for index, item in enumerate(selection.numbered()):
+        entry: Dict[str, Any] = {'index': index, 'headline': item.headline,
+                                 'facts': clip_sentences(item.facts, _FACTS_CHARS)}
+        if item.context:
+            entry['context'] = [clip_sentences(text, _CONTEXT_CHARS) for text in item.context]
+        if item.sent_at is not None:
+            entry['arrived'] = local_time(item.sent_at, config)
+        entry['late'] = bool(week.late_since and item.sent_at and item.sent_at >= week.late_since)
+        stories.append(entry)
+    return {'stories': stories, 'topics_max': week.topics,
+            'personal_topic': {'topic': week.topic, 'hint': week.hint} if week.topic else None}
+
+
+def complete_weekly(selection: BriefingSelection, answer: WeeklyAnswer,
+                    config: BriefingConfig) -> Tuple[BriefingText, List[str]]:
+    """The weekly answer as the code allows it, and what was dropped: a story index outside the list or already
+    in an earlier topic is ignored, a topic left without a story or without a line is dropped, and topics past
+    `weekly.topics` are cut. A topic without a title takes its first story's headline. When no topic is left, the
+    edition shows the week's stories with their own headlines and facts — an issue always goes out."""
+    count = len(selection.numbered())
+    used: Set[int] = set()
+    topics: List[WrittenTopic] = []
+    dropped: List[str] = []
+    for topic in answer.topics:
+        stories: List[int] = []
+        for index in topic.stories:
+            if 0 <= index < count and index not in used and index not in stories:
+                stories.append(index)
+        lines = [line for line in topic.lines if line.text.strip()]
+        if not stories or not lines:
+            dropped.append(f'topic "{topic.title.strip()[:40]}" ({"no story" if not stories else "no dialogue"})')
+            continue
+        if len(topics) == config.weekly.topics:
+            dropped.append(f'topic "{topic.title.strip()[:40]}" (over {config.weekly.topics})')
+            continue
+        used.update(stories)
+        title = topic.title.strip() or selection.numbered()[stories[0]].headline
+        topics.append(WrittenTopic(title=title, stories=stories, lines=lines))
+    off_record = [line for line in answer.off_record if line.text.strip()]
+    if not topics:
+        text, _fallbacks = complete_text(selection, None, config)
+        return text.model_copy(update={'mood': answer.mood, 'off_record': off_record}), dropped + ['every topic']
+    return BriefingText(intro=answer.intro, top=[], more=[], tech=[], tech_more=[], week_ahead=[], today=[],
+                        outcomes=[], mood=answer.mood, topics=topics, off_record=off_record), dropped
 
 
 class BriefingWriteError(LLMError):
@@ -256,7 +311,22 @@ class BriefingWriter:
             persona=self._card, persona_name=config.persona.name,
             co=self._co_card if co is not None else '', co_name=self._co_name, co_role=config.persona.co.role)
         # The marked and persona schemas only for an instruction that explains them (checked against the version).
-        shape = answer_shape(config)
+        return self._ask(prompt, answer_shape(config))
+
+    def write_weekly(self, selection: BriefingSelection, issue_date: str, week: WeeklyWindow) -> WrittenBriefing:
+        """The weekly edition's dialogue: the week's stories, both cards and the closing segment's topic in, the
+        topics and their lines out (`WeeklyAnswer`)."""
+        config = self._config
+        prompt = self._prompts.render(
+            config.prompt_name, str(config.prompt_version), title=config.title, max_words=config.max_words,
+            issue_date=issue_date, data=json.dumps(weekly_input(selection, week, config), ensure_ascii=False),
+            persona=self._card, persona_name=config.persona.name, co=self._co_card, co_name=self._co_name,
+            co_role=config.persona.co.role, topics_max=week.topics)
+        return self._ask(prompt, WeeklyAnswer)
+
+    def _ask(self, prompt: str, shape: Type[Any]) -> WrittenBriefing:
+        """One structured call: the answer checked against `shape`, its cost priced — an answer outside the schema
+        is an error that carries what it cost."""
         completion = self._provider.complete_structured(prompt, shape.model_json_schema())
         usage = completion.usage
         usd = (round(usage.prompt_tokens / 1000 * self._price.input_per_1k

@@ -10,7 +10,7 @@ them.
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, List, Literal, Optional, Tuple
+from typing import Dict, List, Literal, Optional, Tuple, Union
 
 from pydantic import BaseModel, ConfigDict
 
@@ -182,6 +182,11 @@ class BriefingSelection:
     beat_caught: int = 0
     repeats: int = 0                 # stories left out because a recent issue showed them
 
+    def numbered(self) -> List[BriefingItem]:
+        """The top stories, then the tech ones, as one numbered list — how the weekly edition's writer reads them
+        and how its topics refer to them."""
+        return [*self.top, *self.tech]
+
 
 class ImageSubject(BaseModel):
     """Who or what a story is about, as the writing call names it for its image: a person (a portrait), a product
@@ -262,6 +267,10 @@ class BriefingText(BaseModel):
     report_label: str = ''
     editorial: List['EditorialLine'] = []
     scene: str = ''
+    # The weekly edition: its topics as the code settled them, and the closing segment with the topic code chose.
+    topics: List['WrittenTopic'] = []
+    off_record: List['EditorialLine'] = []
+    off_record_topic: str = ''
 
 
 class BriefingAnswer(BaseModel):
@@ -363,6 +372,37 @@ class CoMarkedBriefingAnswer(MarkedBriefingAnswer):
     field_report: Optional[FieldReport]
     editorial: List[EditorialLine]
     scene: str
+
+
+class WeeklyTopic(BaseModel):
+    """One topic of the weekly edition as the model returns it: a headline, the stories it covers (by their index
+    in the data's one numbered list) and the dialogue about them."""
+    model_config = ConfigDict(extra='forbid')
+
+    title: str
+    stories: List[int]
+    lines: List[EditorialLine]
+
+
+class WeeklyAnswer(BaseModel):
+    """The weekly edition's answer: the persona's opening, the edition's emotion, the topics talked through, and
+    the closing segment off the record ([] when the data names no personal topic)."""
+    model_config = ConfigDict(extra='forbid')
+
+    intro: str
+    mood: MascotEmotion
+    topics: List[WeeklyTopic]
+    off_record: List[EditorialLine]
+
+
+class WrittenTopic(BaseModel):
+    """A topic as the renderer reads it: the stories are valid indices into `BriefingSelection.numbered()`, each
+    story in one topic only, and the dialogue has no empty line."""
+    model_config = ConfigDict(extra='forbid')
+
+    title: str
+    stories: List[int]
+    lines: List[EditorialLine]
 
 
 @dataclass(frozen=True)
@@ -495,9 +535,34 @@ class CoWindow:
 
 
 @dataclass(frozen=True)
+class WeeklyWindow:
+    """What the weekly edition's writer reads besides the stories, settled by code before the call: the most
+    topics, the moment after which a story is new to the reader (the daily's last issue; None = none marked) and
+    the closing segment's topic and hint ('' = no segment)."""
+    topics: int
+    late_since: Optional[datetime] = None
+    topic: str = ''
+    hint: str = ''
+
+
+@dataclass
+class WeeklyCensus:
+    """What one weekly edition held: its topics and their stories (the late ones among them), the dialogue's length,
+    the closing segment and what the code dropped."""
+    topics: int = 0
+    stories: int = 0
+    late: int = 0
+    lines: int = 0
+    words: int = 0
+    personal_topic: str = ''
+    off_record_lines: int = 0
+    dropped: List[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
 class WrittenBriefing:
     """One writing call: its validated answer and what it cost."""
-    answer: BriefingAnswer
+    answer: Union[BriefingAnswer, WeeklyAnswer]
     prompt_tokens: int
     completion_tokens: int
     usd: Optional[float]
@@ -544,6 +609,7 @@ class BriefingRunResult:
     mood_picture: str = ''
     outro_words: int = 0
     co: Optional[CoCensus] = None    # the second correspondent, when one is configured
+    weekly: Optional[WeeklyCensus] = None   # the weekly edition's topics and segment
     sent: int = 0
     refused: List[str] = field(default_factory=list)
     error: Optional[str] = None

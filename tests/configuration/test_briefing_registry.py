@@ -57,9 +57,9 @@ def test_an_invalid_or_duplicate_briefing_refuses_to_load(tmp_path):
         BriefingRegistry(tmp_path / 'missing').get('nope')
 
 
-def test_the_tracked_template_loads_and_stays_off():
+def test_the_tracked_templates_load_and_stay_off():
     from finiexragengine.configuration.app_config_manager import _BRIEFINGS_DIR
     registry = BriefingRegistry(_BRIEFINGS_DIR)
     registry.load()
-    assert [(briefing.briefing_id, briefing.enabled, briefing.recipients)
-            for briefing in registry.list_briefings()] == [('example', False, [])]
+    assert sorted((briefing.briefing_id, briefing.enabled, briefing.recipients)
+                  for briefing in registry.list_briefings()) == [('example', False, []), ('example_weekly', False, [])]

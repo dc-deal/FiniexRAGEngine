@@ -165,9 +165,10 @@ round portrait for the day's mood, a short lead and, beside it, a second corresp
 some days, an editorial of two and a name on every story. Ours are Pip and Pipette, the park's mascots (pictures and
 character cards in a repository of their own, cloned into `assets/mascot/`, open at `/v1/mascot` for every
 surface); a clone of this repository has Dot and Dash, a small example set drawn by program
-(`assets/example_mascot/`, MIT), and a set of your own uses the same format. An issue leaves out what a recent one
-already showed, and public holidays are days off. It works with the two public pipelines, costs about a cent per
-issue, and is set up in eight steps: **[the briefing quickstart](docs/guides/briefing_quickstart.md)**.
+(`assets/example_mascot/`, MIT), and a set of your own uses the same format. On Saturdays an edition of its own
+looks back on the week: its top news talked through by both correspondents, a topic at a time, and a short
+exchange off the record at the end. An issue leaves out what a recent one already showed, and public holidays are
+days off. It works with the two public pipelines, costs about a cent per issue, and is set up in eight steps: **[the briefing quickstart](docs/guides/briefing_quickstart.md)**.
 
 <p align="center">
   <picture>

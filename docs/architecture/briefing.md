@@ -296,6 +296,42 @@ Measured once on a dev replay of one day's selection (2026-12-20): the second co
 sixth dearer (the second card in the instruction) and the issue about the same length, the editorial replacing the
 outro; the report kept to its story's facts and the story texts stayed in the neutral voice beside their marks.
 
+## The Saturday edition
+
+A briefing with `"format": "weekly"` is a different edition, not a longer issue: the week's top news talked through
+by both correspondents, a topic at a time, and a short exchange "off the record" at the end. Weekend editions that
+look back on the week, and programmes in which two hosts talk the news through, are the formats it follows. It
+needs `persona.co` and an instruction family of its own (the public `prompts/briefing_weekly/`, v1); the daily
+family is refused for it, and the weekly family for a daily issue. Markup stays off in v1.
+
+**Selection is the daily's, over a week.** `weekdays: ["sat"]` makes the window the whole week — the previous slot
+is last Saturday's — and the selector ranks the week's stories by coverage and priority as every morning, a story's
+tellings merged across the days. `repeat_days: 0` lets the review show what the week's issues showed, and the week
+ahead and the episodes stay at 0. The writer reads one numbered list, the top stories then the tech ones, each with
+its weekday and time of arrival; `weekly.daily_briefing` names the daily the edition follows, and a story that came
+in after that daily's last issue is marked `late`, so the dialogue says it is new rather than looking back on it.
+
+**The answer, and what the code decides.** The model answers an intro, the mood, up to `weekly.topics` topics —
+each a title, the indices of its stories and two to six lines between the two, the persona first — and the lines
+off the record. The code keeps each story in one topic only, drops an index the list does not hold, a topic with no
+story or no line and every topic past the most, and gives a topic without a title its first story's headline. When
+no topic is left, or the call fails, the week's stories go out with their own headlines and facts in the daily
+layout: an edition always goes out.
+
+**Off the record.** `weekly.personal_topics` is a list of everyday topics (`topic`, an optional `hint`), told as the
+life of two machines — sleep as a maintenance window, a holiday as a day the scheduler skips. The code chooses
+one a week, in list order, after the one the last scheduled edition used (kept in its record as
+`weekly.personal_topic`; a test send at another hour moves nothing); an empty list has no segment. The instruction
+keeps it in machine life: never a human biography, never a place they claim to have been, no real provider.
+
+**Pictures and rendering.** Both heads every week, the persona by the issue's mood and the second correspondent by
+the same mood among her `on-location` pictures that name no place. "The week" holds the topics: the title, the
+dialogue line by line with each speaker's name, then its stories in the order they arrived, each its headline
+before the same source line a daily story has — so a reader knows which link is which story. "Off the record · <topic>" follows with its lines, and both signatures close the edition. The plain-text
+twin carries the same order. The census line adds `weekly: 4 topics (9 stories, 2 late) · dialogue 14 lines, 312
+words · off the record: <topic>, 4 lines`, and names what the code dropped. A public example beside the daily one:
+`configs/briefings/example_weekly.json`, written by Dot and Dash.
+
 ## The week ahead
 
 A sender in section `week_ahead` publishes dated items for the coming days. The briefing reads the newest such
@@ -397,7 +433,7 @@ One file per briefing, `briefings/<id>.json`, through the three layers (`docs/de
 
 | Layer | Holds |
 |---|---|
-| `configs/briefings/` | the public template `example.json`, disabled |
+| `configs/briefings/` | the public templates `example.json` and `example_weekly.json` (the Saturday edition), disabled |
 | the private layer | a deployment's own briefing: its newsletters and their sections and priorities, the labels in its language, its instruction family, its threshold |
 | `user_configs/briefings/<id>.json` | the machine's switch (`enabled`) and its `recipients` |
 
@@ -407,7 +443,8 @@ sample on the deployment's own corpus, as `story_matching.md` describes. The wee
 `follow_up_threshold` (above); the memory across issues uses the match threshold and `repeat_days`. `skip_dates`
 and `persona` (`enabled`, `name`, `role`, `card`, `assets`, `picture_px`, `sign_off_px`, `scenes`,
 `scenes_per_week`, and `co`: `enabled`, `character`, `name`, `role`, `card`, `field_reports_per_week`,
-`field_reports_apart`, `handover`, `report_label`, `story_marks`) are the deployment's; `co` is off by default and in the public example.
+`field_reports_apart`, `handover`, `report_label`, `story_marks`) are the deployment's; `co` is off by default and in the public example. `format` (`daily` by default, or `weekly`) and
+`weekly` (`topics`, `daily_briefing`, `personal_topics`) make a briefing the Saturday edition.
 
 Delivery uses `outbound_mail` in `app_config.json` (`core/digest/mail_sender.py`): STARTTLS on the submission
 port, credentials from the machine's overlay, or `from_mailbox` to sign in with one mail source's account.

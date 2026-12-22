@@ -31,7 +31,7 @@ under it side by side.
 import html
 import re
 import unicodedata
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
@@ -43,12 +43,14 @@ from finiexragengine.types.digest_types import (
     BriefingItem,
     BriefingSelection,
     BriefingText,
+    EditorialLine,
     InlineImage,
     MascotPicture,
     MascotShown,
     StoryImage,
     StoryTile,
     WrittenItem,
+    WrittenTopic,
 )
 
 _FONT = "'Segoe UI',Helvetica,Arial,sans-serif"
@@ -98,6 +100,8 @@ def prose_words(text: BriefingText) -> int:
     top and are not the model's to shorten."""
     parts: List[str] = [text.intro, text.outro, *text.more, *text.tech_more, *text.week_ahead, *text.today]
     parts += [line.text for line in text.editorial]
+    parts += [topic.title for topic in text.topics] + [line.text for topic in text.topics for line in topic.lines]
+    parts += [line.text for line in text.off_record]
     if text.field_report is not None:
         parts.append(text.field_report.text)
     parts += [f'{item.title} {item.text}' for item in [*text.top, *text.tech, *text.feeds]]
@@ -345,15 +349,50 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
                         f'{escape(text.report_label)}</p>{body_of(report.text, "intro", "margin:0 0 4px")}</td>',
                         'margin:0 0 6px', wide=True))
 
+    def arrived(topic: WrittenTopic) -> List[BriefingItem]:
+        """A weekly topic's stories in the order they arrived over the week (one without a time last), whatever
+        order the answer listed them in."""
+        items = selection.numbered()
+        stories = [items[index] for index in topic.stories]
+        return sorted(stories, key=lambda story: (story.sent_at is None,
+                                                  story.sent_at or datetime.min.replace(tzinfo=timezone.utc)))
+
+    def said(lines: List[EditorialLine]) -> str:
+        """A dialogue: each line led by its speaker's name."""
+        return ''.join(f'<p {css("intro", "margin:0 0 8px")}><strong {css("text", "font-weight:600")}>'
+                       f'{escape(who(line.speaker) or line.speaker)}:</strong> {escape(unmarked(line.text))}</p>'
+                       for line in lines)
+
     def editorial() -> str:
         """The editorial of two after the divider, each line led by its speaker's name, and both signatures."""
         if not text.editorial or mascot is None:
             return ''
-        said = ''.join(f'<p {css("intro", "margin:0 0 8px")}><strong {css("text", "font-weight:600")}>'
-                       f'{escape(who(line.speaker) or line.speaker)}:</strong> {escape(unmarked(line.text))}</p>'
-                       for line in text.editorial)
         return (f'<div class="fx-divider" style="border-top:1px solid {c["divider"]};margin:22px 0 14px"></div>'
-                + said + signatures(mascot))
+                + said(text.editorial) + signatures(mascot))
+
+    def week() -> str:
+        """The weekly edition's topics: each its headline, the dialogue, and under it the stories it covers in the
+        order they arrived — each its own headline before its source line, so a reader knows which link is which
+        story — a hairline between two topics."""
+        divider = f'<div class="fx-divider" style="border-top:1px solid {c["divider"]};margin:0 0 16px"></div>'
+        return section(labels['week']) + divider.join(
+            f'<p {css("text", "font-weight:600;font-size:17px;margin:0 0 6px")}>{escape(unmarked(topic.title))}</p>'
+            + said(topic.lines)
+            + f'<div style="margin:2px 0 18px">' + ''.join(
+                f'<p {css("meta", "margin:0 0 3px;font-size:12px")}><span style="font-weight:600">'
+                f'{escape(unmarked(story.headline))}</span> · {meta(story)}</p>'
+                for story in arrived(topic)) + '</div>'
+            for topic in text.topics)
+
+    def off_record() -> str:
+        """The closing segment under its topic, then both signatures — or, without one, the signatures alone."""
+        if mascot is None:
+            return ''
+        if not text.off_record:
+            return (f'<div class="fx-divider" style="border-top:1px solid {c["divider"]};margin:22px 0 14px"></div>'
+                    + signatures(mascot))
+        label = labels['off_record'] + (f' · {text.off_record_topic}' if text.off_record_topic else '')
+        return section(label) + said(text.off_record) + signatures(mascot)
 
     def section(label: str, note: str = '') -> str:
         style = ('font-size:13px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;'
@@ -425,13 +464,14 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
             f'<div class="fx-rule" style="border-top:2px solid {c["accent"]};margin:0 0 14px"></div>'
             + byline(mascot)
             + body_of(text.intro, 'intro', 'margin:0 0 10px')
-            + field_report()
-            + top
-            + more
-            + lines(labels['week_ahead'], text.week_ahead)
-            + lines(labels['today'], text.today)
-            + lines(labels['outcomes'], outcome_lines)
-            + tech + feeds + outro
+            + (week() + off_record() if text.topics else
+               field_report()
+               + top
+               + more
+               + lines(labels['week_ahead'], text.week_ahead)
+               + lines(labels['today'], text.today)
+               + lines(labels['outcomes'], outcome_lines)
+               + tech + feeds + outro)
             + f'<p {css("faint", "margin:22px 0 0;font-size:11px")}>{escape(labels["legend"])}<br>'
               f'{escape(footer)}</p>{credit_line}</div>')
     # A whole document: the colour-scheme declaration and the dark rule need a head. `auto` declares both
@@ -444,9 +484,9 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
             f'{style}</head><body class="fx-root" style="margin:0;padding:12px 0;background:{c["background"]}">'
             f'{root}</body></html>')
 
-    def plain_meta(c: BriefingItem, by: str = '') -> str:
+    def plain_meta(c: BriefingItem, by: str = '', headline: str = '') -> str:
         when = local_time(c.sent_at, config) if c.sent_at is not None else ''
-        return '  ' + ' · '.join(part for part in (who(by), c.source_name, when, c.tag,
+        return '  ' + ' · '.join(part for part in (headline, who(by), c.source_name, when, c.tag,
                                                    f'{labels["also_at"]} {c.link}' if c.link else '') if part)
 
     def plain_story(w: WrittenItem, metaline: str) -> List[str]:
@@ -456,41 +496,56 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
     # it on a field-report day, and under the editorial: 'Pip, AI correspondent · Pipette, AI foreign correspondent'.
     lead_line = ', '.join(part for part in (mascot.name, mascot.role) if part) if mascot is not None else ''
     co_line = ', '.join(part for part in (mascot.co_name, mascot.co_role) if part) if mascot is not None else ''
-    heads = ' · '.join(part for part in (lead_line, co_line if text.field_report is not None else '') if part)
+    both = text.field_report is not None or bool(text.topics)
+    heads = ' · '.join(part for part in (lead_line, co_line if both else '') if part)
     plain: List[str] = ([subject, ''] + ([heads, ''] if heads else []) + paragraphs(text.intro))
-    if text.field_report is not None and mascot is not None and mascot.co_name:
-        plain += ['', *paragraphs(text.handover), '',
-                  f'— {text.report_label}: ' + ' '.join(paragraphs(text.field_report.text))]
-    plain += ['', labels['top'].upper()]
-    for w, c in zip(text.top, selection.top):
-        plain += plain_story(w, plain_meta(c, w.by))
-    if text.more:
-        plain += ['', labels['more'].upper()]
-        for line, c in zip(text.more, selection.more):
-            plain += [f'- {unmarked(line)}', plain_meta(c)]
-    for title, entries in ((labels['week_ahead'], text.week_ahead), (labels['today'], text.today),
-                           (labels['outcomes'], outcome_lines)):
-        if entries:
-            plain += ['', heading(title.upper())] + [f'- {entry}' for entry in entries]
-    if text.tech:
-        plain += ['', labels['tech'].upper()]
-        for w, c in zip(text.tech, selection.tech):
+    if text.topics:
+        # The weekly edition: its topics with their dialogue and source lines, the closing segment, both names.
+        plain += ['', labels['week'].upper()]
+        for topic in text.topics:
+            plain += [f'- {unmarked(topic.title)}']
+            plain += [f'  {who(line.speaker) or line.speaker}: {unmarked(line.text)}' for line in topic.lines]
+            plain += [plain_meta(story, headline=unmarked(story.headline)) for story in arrived(topic)]
+        if text.off_record:
+            label = labels['off_record'] + (f' · {text.off_record_topic}' if text.off_record_topic else '')
+            plain += ['', label.upper()]
+            plain += [f'{who(line.speaker) or line.speaker}: {unmarked(line.text)}' for line in text.off_record]
+        if mascot is not None:
+            plain.append('— ' + ' · '.join(part for part in (lead_line, co_line) if part))
+    else:
+        if text.field_report is not None and mascot is not None and mascot.co_name:
+            plain += ['', *paragraphs(text.handover), '',
+                      f'— {text.report_label}: ' + ' '.join(paragraphs(text.field_report.text))]
+        plain += ['', labels['top'].upper()]
+        for w, c in zip(text.top, selection.top):
             plain += plain_story(w, plain_meta(c, w.by))
-    if text.tech_more:
-        plain += ['', labels['tech_more'].upper()] + [
-            f'- {line}' + (f' · {labels["also_at"]} {c.link}' if c.link else '')
-            for line, c in zip(text.tech_more, selection.tech_more)]
-    if text.feeds:
-        plain += ['', labels['feeds'].upper(), labels['feeds_note']]
-        for w, e in zip(text.feeds, selection.unconfirmed):
-            plain += plain_story(w, '  ' + (f'{who(w.by)} · ' if who(w.by) else '')
-                                    + f'{labels["recognised"]} {episode_line(e, config)}'
-                                    + (f' · {e.trigger_url}' if e.trigger_url.startswith('http') else ''))
-    if text.outro.strip():
-        plain += [''] + paragraphs(text.outro) + ([f'— {lead_line}'] if lead_line else [])
-    if text.editorial and mascot is not None:
-        plain += [''] + [f'{who(line.speaker) or line.speaker}: {unmarked(line.text)}' for line in text.editorial]
-        plain.append('— ' + ' · '.join(part for part in (lead_line, co_line) if part))
+        if text.more:
+            plain += ['', labels['more'].upper()]
+            for line, c in zip(text.more, selection.more):
+                plain += [f'- {unmarked(line)}', plain_meta(c)]
+        for title, entries in ((labels['week_ahead'], text.week_ahead), (labels['today'], text.today),
+                               (labels['outcomes'], outcome_lines)):
+            if entries:
+                plain += ['', heading(title.upper())] + [f'- {entry}' for entry in entries]
+        if text.tech:
+            plain += ['', labels['tech'].upper()]
+            for w, c in zip(text.tech, selection.tech):
+                plain += plain_story(w, plain_meta(c, w.by))
+        if text.tech_more:
+            plain += ['', labels['tech_more'].upper()] + [
+                f'- {line}' + (f' · {labels["also_at"]} {c.link}' if c.link else '')
+                for line, c in zip(text.tech_more, selection.tech_more)]
+        if text.feeds:
+            plain += ['', labels['feeds'].upper(), labels['feeds_note']]
+            for w, e in zip(text.feeds, selection.unconfirmed):
+                plain += plain_story(w, '  ' + (f'{who(w.by)} · ' if who(w.by) else '')
+                                        + f'{labels["recognised"]} {episode_line(e, config)}'
+                                        + (f' · {e.trigger_url}' if e.trigger_url.startswith('http') else ''))
+        if text.outro.strip():
+            plain += [''] + paragraphs(text.outro) + ([f'— {lead_line}'] if lead_line else [])
+        if text.editorial and mascot is not None:
+            plain += [''] + [f'{who(line.speaker) or line.speaker}: {unmarked(line.text)}' for line in text.editorial]
+            plain.append('— ' + ' · '.join(part for part in (lead_line, co_line) if part))
     plain += ['', labels['legend'], footer] + ([labels['image_credits'].format(credits=credits)] if credits else [])
     inline = [InlineImage(cid=f'{shows.path.stem}@briefing', data=shows.path.read_bytes()) for shows in shown.values()]
     if mascot is not None:
