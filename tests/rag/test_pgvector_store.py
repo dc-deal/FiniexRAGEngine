@@ -249,3 +249,11 @@ def test_the_embeddings_of_chosen_articles_by_id_or_title_inside_the_window_and_
     assert found == [_vec(0.0, 1.0), _vec(1.0)]          # by time, then id; not the feed's, not a later one
     assert store.embeddings_of(['inbox'], since, until, []) == []
     assert store.embeddings_of([], since, until, ['shown']) == []
+
+
+def test_the_embeddings_of_given_articles_by_id_whatever_their_source_or_time(store):
+    """The weekly edition looks for what came after each story with the story's own vector: one read by id."""
+    store.upsert([_article('rates', _BASE, source_id='inbox'), _article('chip', _BASE + timedelta(days=3), 'feed')],
+                 [_vec(1.0), _vec(0.0, 1.0)])
+    assert store.embeddings_by_id(['rates', 'chip', 'unknown']) == {'rates': _vec(1.0), 'chip': _vec(0.0, 1.0)}
+    assert store.embeddings_by_id([]) == {}

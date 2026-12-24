@@ -296,6 +296,20 @@ class PgVectorStore(AbstractVectorStore):
             raise VectorStoreError(f'embedding read failed: {exc}') from exc
         return [_to_float_list(row[0]) for row in rows]
 
+    def embeddings_by_id(self, article_ids: Sequence[str]) -> Dict[str, List[float]]:
+        """The embeddings of the given articles, by id — one round trip. Ids the corpus does not hold are simply
+        absent. The weekly edition looks for what came after each of its stories with the story's own vector."""
+        if not article_ids:
+            return {}
+        try:
+            with self._connect() as conn, conn.cursor() as cur:
+                cur.execute(f'SELECT article_id, embedding FROM {_TABLE} WHERE article_id = ANY(%s)',
+                            (list(article_ids),))
+                rows = cur.fetchall()
+        except psycopg.Error as exc:
+            raise VectorStoreError(f'embedding read failed: {exc}') from exc
+        return {row[0]: _to_float_list(row[1]) for row in rows}
+
     def query(self, vector: List[float], top_k: int, since: datetime,
               min_importance: Optional[int] = None,
               until: Optional[datetime] = None,

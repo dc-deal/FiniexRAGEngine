@@ -113,7 +113,7 @@ def item(match: StoryMatch, sender: BriefingSenderConfig, config: BriefingConfig
     return BriefingItem(headline=match.headline, facts=match.facts, source_name=sender.name,
                         tag=engine_tag(match, on_beat, config), link=link, link_site=site(link) if link else '',
                         state=state, sent_at=match.sent_at, context=story_context(match),
-                        article_id=match.article_id)
+                        article_id=match.article_id, matched_ids=[n.article_id for n in match.matched])
 
 
 def story_context(match: StoryMatch, count: int = _CONTEXT_ARTICLES) -> List[str]:

@@ -21,11 +21,14 @@ from finiexragengine.types.digest_types import (
     BriefingItem,
     BriefingSelection,
     EditorialLine,
+    FollowedWeeklyAnswer,
+    FollowedWeeklyTopic,
     ImageCensus,
     ImageSubject,
     InlineImage,
     LedWeeklyAnswer,
     LedWeeklyTopic,
+    SinceThenCandidate,
     StoryImage,
     StoryTile,
     WeeklyAnswer,
@@ -33,6 +36,7 @@ from finiexragengine.types.digest_types import (
     WeeklyWindow,
     WrittenBriefing,
 )
+from finiexragengine.types.article_types import Article, ScoredArticle
 from finiexragengine.types.llm_types import LlmCompletion, LlmUsage
 
 UTC = timezone.utc
@@ -65,7 +69,7 @@ def _selection() -> BriefingSelection:
     def item(name: str, sent: datetime) -> BriefingItem:
         return BriefingItem(headline=f'{name} headline', facts=f'{name} facts.', source_name='Paper',
                             tag='Engine: cited', sent_at=sent, link=f'https://www.feed.test/{name}',
-                            link_site='feed.test', context=[f'{name} context.'])
+                            link_site='feed.test', context=[f'{name} context.'], article_id=name.lower())
     return BriefingSelection(since=_SATURDAY - timedelta(days=7), until=_SATURDAY, stories=40,
                              top=[item('Rates', _SATURDAY - timedelta(days=4)),
                                   item('Summit', _SATURDAY - timedelta(days=3)),
@@ -257,9 +261,10 @@ class _Sender:
 
 class _WeeklyJob(BriefingJob):
     def __init__(self, config: BriefingConfig, writer: _Writer, daily: Optional[BriefingConfig] = None,
-                 sender: Optional[_Sender] = None, images: Optional[object] = None) -> None:
+                 sender: Optional[_Sender] = None, images: Optional[object] = None,
+                 store: Optional[object] = None) -> None:
         directory = Path(config.persona.assets)
-        super().__init__(config, database_url='unused', store=None, mail_store=None, feed_source_ids=[],
+        super().__init__(config, database_url='unused', store=store, mail_store=None, feed_source_ids=['wire'],
                          writer=writer, sender=sender, mascot=Mascot(directory), co_mascot=Mascot(directory, 'ana'),
                          daily=daily, images=images)
 
@@ -386,6 +391,114 @@ def test_a_led_topic_opens_with_its_summary_beside_its_picture_and_the_census_co
     assert '- Banks wait, and a summit ends\n  The bank held its rate.\n  lead: The bank held.' in issue.text  # no cast
     assert issue.words == render_issue(_selection(), text.model_copy(update={'topics': [
         topic.model_copy(update={'summary': ''}) for topic in text.topics]}), config, _SATURDAY).words + 7
+
+# ── since then (v5) ──────────────────────────────────────────────────────────
+
+def _later(n: int, story: int, name: str, hours: int) -> SinceThenCandidate:
+    """A later feed article of story `story`, `hours` after Friday's daily."""
+    return SinceThenCandidate(n=n, story=story, article_id=name, title=f'{name} headline', source_id='wire',
+                              url=f'https://www.wire.test/{name}', published_at=_FRIDAY_SLOT - timedelta(hours=hours),
+                              similarity=0.6, summary=f'{name} summary.')
+
+
+_LATER = [_later(0, 0, 'decision', 20), _later(1, 0, 'retold', 18), _later(2, 2, 'reaction', -15)]
+
+
+def _followed_answer(*told: List[int]) -> FollowedWeeklyAnswer:
+    """`_led_answer` as v5 writes it: each topic naming the later articles its second correspondent told."""
+    led = _led_answer()
+    topics = [FollowedWeeklyTopic(**topic.model_dump(), since_then=list(names)) for topic, names in zip(led.topics, told)]
+    return FollowedWeeklyAnswer(**{**led.model_dump(), 'topics': [topic.model_dump() for topic in topics]})
+
+
+def _since(**values: object) -> dict:
+    weekly = {'topics': 2, 'daily_briefing': 'day', 'personal_topics': [{'topic': 'Sleep'}],
+              'since_then': {'enabled': True, **values}}
+    return dict(prompt_version=5, weekly=weekly)
+
+
+def test_v5_reads_the_later_articles_beside_each_story_and_since_then_needs_it(tmp_path):
+    """From `briefing_weekly` v5 (2026-12-24) a story may carry the feed articles that came after it, numbered across
+    the edition — never a link — and a topic names the ones it told; an earlier version keeps its shape."""
+    with pytest.raises(ValueError, match='weekly.since_then needs briefing_weekly v5'):
+        _config(tmp_path, **{**_since(), 'prompt_version': 4})
+    config = _config(tmp_path, **_since())
+    assert weekly_shape(config) is FollowedWeeklyAnswer
+    assert weekly_shape(_config(tmp_path, prompt_version=4)) is LedWeeklyAnswer
+    week = WeeklyWindow(topics=2, late_since=_FRIDAY_SLOT, since_then=_LATER)
+    stories = weekly_input(_selection(), week, config)['stories']
+    assert stories[0]['since_then'] == [
+        {'n': 0, 'headline': 'decision headline', 'source': 'wire.test', 'arrived': 'Thu 10:00',
+         'facts': 'decision summary.'},
+        {'n': 1, 'headline': 'retold headline', 'source': 'wire.test', 'arrived': 'Thu 12:00',
+         'facts': 'retold summary.'}]
+    assert 'since_then' not in stories[1] and stories[2]['since_then'][0]['n'] == 2
+    assert 'url' not in json.dumps(stories)
+    provider = _Provider(_followed_answer([0], [2]).model_dump())
+    writer = BriefingWriter(provider, PromptBuilder(_PROMPTS), config, None, co_card=tmp_path / 'CO.md',
+                            co_name='Ana')
+    written = writer.write_weekly(_selection(), 'Saturday', week)
+    assert 'What became of it is the "co"\'s to tell' in provider.prompts[0]
+    assert '"decision headline"' in provider.prompts[0] and '"since_then"' in json.dumps(provider.schemas[0])
+    assert isinstance(written.answer, FollowedWeeklyAnswer) and written.answer.topics[1].since_then == [2]
+
+
+def test_a_topic_keeps_the_later_articles_of_its_own_stories_once_shown_under_its_sources_not_as_prose(tmp_path):
+    config = _config(tmp_path, **_since())
+    text, dropped = complete_weekly(_selection(), _followed_answer([0, 7, 2, 0], [2, 1]), config, _LATER)
+    assert [[later.title for later in topic.since_then] for topic in text.topics] == [
+        ['decision headline'], ['reaction headline']]
+    assert dropped == ['since then 7 (unknown)', 'since then 2 (not its stories\')', 'since then 0 (told twice)',
+                       'since then 1 (not its stories\')']
+    assert text.topics[0].since_then[0].site == 'wire.test'
+    issue = render_issue(_selection(), text, config, _SATURDAY)
+    assert ('Since then</span> · <span style="font-weight:600">decision headline</span> · '
+            '<a href="https://www.wire.test/decision"') in issue.html
+    assert issue.html.index('Summit headline</span>') < issue.html.index('decision headline')
+    assert '  Since then · decision headline · wire.test · Thu 10:00 · https://www.wire.test/decision' in issue.text
+    bare = text.model_copy(update={'topics': [topic.model_copy(update={'since_then': []}) for topic in text.topics]})
+    assert issue.words == render_issue(_selection(), bare, config, _SATURDAY).words
+    assert 'Since then' not in render_issue(_selection(), bare, config, _SATURDAY).html
+
+
+class _Later:
+    """A vector store that knows three of the four stories and returns later articles for two of them."""
+
+    def __init__(self) -> None:
+        self.windows: List[tuple] = []
+
+    def embeddings_by_id(self, article_ids: Sequence[str]) -> dict:
+        vectors = {'rates': [0.0], 'summit': [1.0], 'merger': [2.0]}
+        return {article_id: vectors[article_id] for article_id in article_ids if article_id in vectors}
+
+    def query(self, vector, top_k, since, min_importance=None, until=None, exclude_source_ids=None,
+              only_source_ids=None):
+        self.windows.append((since, until, only_source_ids))
+        def hit(name: str, similarity: float) -> ScoredArticle:
+            at = _FRIDAY_SLOT - timedelta(hours=20)
+            article = Article(article_id=name, source_id='wire', source_weight=1.0, url=f'https://www.wire.test/{name}',
+                              title=f'{name} headline', summary='', language='en', published_at=at, fetched_at=at)
+            return ScoredArticle(article=article, distance=1.0 - similarity, embedding=[])
+        return {0.0: [hit('decision', 0.7), hit('retold', 0.6)], 2.0: [hit('reaction', 0.65)]}.get(vector[0], [])
+
+
+def test_an_edition_looks_up_what_came_after_its_stories_and_counts_what_it_told(tmp_path):
+    _cast(tmp_path / 'set')
+    store = _Later()
+    result = _WeeklyJob(_config(tmp_path, **_since()), _Writer(_followed_answer([0], [2])), store=store).run(
+        _SATURDAY, send=False)
+    assert [window[2] for window in store.windows] == [['wire']] * 3
+    assert all(window[1] == _SATURDAY for window in store.windows)
+    line = format_census(result)
+    assert 'since then: 3 found for 2 of 3 stories · 2 told in 2 topics' in line
+    record = json.loads(Path(result.preview).with_suffix('.json').read_text(encoding='utf-8'))
+    assert [topic.get('since_then', []) and topic['since_then'][0]['url'] for topic in record['weekly']['topics']] == [
+        'https://www.wire.test/decision', 'https://www.wire.test/reaction']
+    # Switched off, nothing is looked up and the census says nothing of it.
+    quiet = _WeeklyJob(_config(tmp_path, prompt_version=5), _Writer(_followed_answer([], [])), store=_Later()).run(
+        _SATURDAY + timedelta(days=7), send=False)
+    assert 'since then' not in format_census(quiet)
+
 
 def test_a_topic_the_list_no_longer_holds_starts_it_again_and_an_empty_list_has_no_segment(tmp_path):
     _cast(tmp_path / 'set')

@@ -90,9 +90,11 @@ Copy [`configs/briefings/example.json`](../../configs/briefings/example.json) in
   correspondents, a topic at a time — each opened by a short summary of the report, with a picture of what it is
   about where `image_sections` is `["topics"]` — the week's other stories listed under the topics, and a short
   exchange "off the record" on an everyday topic told as machine life. It needs `persona.co` and the weekly
-  instruction (`"prompt_name": "briefing_weekly"`, `"prompt_version": 4`);
+  instruction (`"prompt_name": "briefing_weekly"`, `"prompt_version": 5`);
   `weekly` sets the most topics, the daily it follows (a story that came after that daily's last issue is new to
-  its readers) and the list of everyday topics, one a week in turn. `configs/briefings/example_weekly.json` is a
+  its readers) and the list of everyday topics, one a week in turn. `weekly.since_then` (v5) lets the second
+  correspondent tell what became of a topic, from the feed articles that came after its stories — found without a
+  call, the told ones linked under the topic. `configs/briefings/example_weekly.json` is a
   whole example with Dot and Dash; switch it on like the daily, with `user_configs/briefings/example_weekly.json`.
 - `skip_dates`: days without an issue, such as public holidays (`["2026-12-25", "2027-01-01"]`). The issue after
   one covers it too.

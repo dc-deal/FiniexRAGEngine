@@ -132,6 +132,8 @@ class BriefingItem:
     # beyond what these sources say.
     context: List[str] = field(default_factory=list)
     article_id: str = ''             # the story's own article (its first telling): what later issues remember
+    # The feed articles matched to it (every telling's): what it already shows, never a later development.
+    matched_ids: List[str] = field(default_factory=list)
 
 
 @dataclass
@@ -411,6 +413,28 @@ class LedWeeklyAnswer(WeeklyAnswer):
     topics: List[LedWeeklyTopic]  # type: ignore[assignment]
 
 
+class FollowedWeeklyTopic(LedWeeklyTopic):
+    """A led topic that also names what the second correspondent told of what became of it (from `briefing_weekly`
+    v5): the numbers of the later feed articles she used, from its stories' `since_then` ([] = none)."""
+    since_then: List[int] = []
+
+
+class FollowedWeeklyAnswer(LedWeeklyAnswer):
+    """The weekly answer whose topics name the later articles they told (from `briefing_weekly` v5)."""
+    topics: List[FollowedWeeklyTopic]  # type: ignore[assignment]
+
+
+class SinceThenLink(BaseModel):
+    """A later feed article a topic told, as the renderer shows it: its headline, its site, when it was published,
+    and its address ('' when its source is never linked)."""
+    model_config = ConfigDict(extra='forbid')
+
+    title: str
+    site: str
+    published_at: datetime
+    url: str = ''
+
+
 class WrittenTopic(BaseModel):
     """A topic as the renderer reads it: the stories are valid indices into `BriefingSelection.numbered()`, each
     story in one topic only, and the dialogue has no empty line; from v3 the summary that opens it (within the code's
@@ -422,6 +446,7 @@ class WrittenTopic(BaseModel):
     lines: List[EditorialLine]
     summary: str = ''
     images: List[ImageSubject] = []
+    since_then: List[SinceThenLink] = []          # what became of it, from the feeds (v5; [] = none told)
 
 
 @dataclass(frozen=True)
@@ -564,6 +589,24 @@ class WeeklyWindow:
     late_since: Optional[datetime] = None
     topic: str = ''
     hint: str = ''
+    # The feed articles that came after the week's stories, numbered across the edition ([] = none looked for).
+    since_then: List['SinceThenCandidate'] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class SinceThenCandidate:
+    """A feed article that came after one of the week's stories and is near it — a development of the story, a
+    reaction to it, a retelling or merely news of the same company: the writer tells which, the code only finds it.
+    `n` numbers it across the edition, `story` is the story's index in `BriefingSelection.numbered()`."""
+    n: int
+    story: int
+    article_id: str
+    title: str
+    source_id: str
+    url: str
+    published_at: datetime
+    similarity: float
+    summary: str = ''                # the article's own summary, for the writer
 
 
 @dataclass
@@ -580,6 +623,14 @@ class WeeklyCensus:
     words: int = 0
     summaries: int = 0                  # the topics opened by a summary (from v3)
     summary_words: int = 0
+    # 'Since then' (v5): whether it was looked for, the later articles found, for how many of how many stories,
+    # and those the topics told (in how many topics).
+    since_looked: bool = False
+    since_found: int = 0
+    since_stories: int = 0
+    since_of: int = 0
+    since_told: int = 0
+    since_topics: int = 0
     personal_topic: str = ''
     off_record_lines: int = 0
     pair_picture: str = ''              # the picture of the two above the segment ('' = none)

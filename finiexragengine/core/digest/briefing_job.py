@@ -60,6 +60,7 @@ from finiexragengine.core.digest.briefing_writer import BriefingWriter, clip_sen
 from finiexragengine.core.digest.image_cache import ImageCache
 from finiexragengine.core.digest.mail_sender import MailDelivery, MailSender, resolve_account
 from finiexragengine.core.digest.mascot import INTRO_MOMENTS, WEEKEND, Mascot, cast_problems
+from finiexragengine.core.digest.since_then import since_then_candidates
 from finiexragengine.core.digest.story_images import StoryImages, person_in_headline
 from finiexragengine.core.digest.story_matcher import (
     StoryMatcher,
@@ -90,6 +91,7 @@ from finiexragengine.types.digest_types import (
     StoryTile,
     WeekAheadItem,
     WeeklyCensus,
+    SinceThenCandidate,
     WeeklyWindow,
     WrittenBriefing,
     WrittenItem,
@@ -446,16 +448,27 @@ class BriefingJob:
         census.lines, census.words = len(lines), sum(len(line.text.split()) for line in lines)
         summaries = [topic.summary for topic in text.topics if topic.summary]
         census.summaries, census.summary_words = len(summaries), sum(len(summary.split()) for summary in summaries)
+        census.since_told = sum(len(topic.since_then) for topic in text.topics)
+        census.since_topics = sum(1 for topic in text.topics if topic.since_then)
         census.off_record_lines = len(text.off_record)
         if not text.off_record:
             census.personal_topic = ''
 
-    def _week_window(self, now: datetime, local: datetime, census: WeeklyCensus) -> WeeklyWindow:
-        """What the weekly edition's writer reads besides the stories, settled before the call."""
+    def _week_window(self, now: datetime, local: datetime, census: WeeklyCensus, selection: BriefingSelection,
+                     timer: StageTimer) -> WeeklyWindow:
+        """What the weekly edition's writer reads besides the stories, settled before the call — with 'since then'
+        switched on, the later feed articles of its stories (no call, nothing spent)."""
         topic, hint = self._personal_topic(local)
         census.personal_topic = topic
         late_since = previous_slot(self._daily, now) if self._daily is not None else None
-        return WeeklyWindow(topics=self._config.weekly.topics, late_since=late_since, topic=topic, hint=hint)
+        later: List[SinceThenCandidate] = []
+        if self._config.weekly.since_then.enabled:
+            later, census.since_of = timer.time('since_then', lambda: since_then_candidates(
+                selection, self._store, self._feeds, self._config.weekly.since_then, self._config.unlinked_sources))
+            census.since_looked, census.since_found = True, len(later)
+            census.since_stories = len({candidate.story for candidate in later})
+        return WeeklyWindow(topics=self._config.weekly.topics, late_since=late_since, topic=topic, hint=hint,
+                            since_then=later)
 
     # ── the run ──────────────────────────────────────────────────────────────
 
@@ -495,7 +508,7 @@ class BriefingJob:
         week: Optional[WeeklyWindow] = None
         if weekly:
             result.weekly = WeeklyCensus()
-            week = self._week_window(now, local, result.weekly)
+            week = self._week_window(now, local, result.weekly, selection, timer)
         elif self._co_on:
             result.co = CoCensus()
             window = self._co_window(local, co_report, result.co)
@@ -515,7 +528,7 @@ class BriefingJob:
                     continue
                 usd += written.usd or 0.0
                 if week is not None:
-                    text, dropped = complete_weekly(selection, written.answer, config)
+                    text, dropped = complete_weekly(selection, written.answer, config, week.since_then)
                     text, fallbacks = text.model_copy(update={'off_record_topic': week.topic,
                                                               'late_since': week.late_since}), 0
                 else:
@@ -700,7 +713,12 @@ class BriefingJob:
                                                for line in text.editorial]}
         if text is not None and weekly is not None:
             # The topics as shown and the closing segment's topic — the memory the next edition's choice reads.
-            record['weekly'] = {'topics': [{'title': topic.title, 'stories': topic.stories} for topic in text.topics],
+            record['weekly'] = {'topics': [{'title': topic.title, 'stories': topic.stories,
+                                            **({'since_then': [{'title': later.title, 'url': later.url,
+                                                                'published_at': later.published_at.isoformat()}
+                                                               for later in topic.since_then]}
+                                               if topic.since_then else {})}
+                                           for topic in text.topics],
                                 'also': text.also,
                                 'personal_topic': weekly.personal_topic if text.off_record else '',
                                 'off_record': [{'speaker': line.speaker, 'text': line.text}
@@ -761,6 +779,9 @@ def format_census(result: BriefingRunResult) -> str:
             line += f' · summaries {week.summaries}, {week.summary_words} words'
         if week.also:
             line += f' · also {week.also} ({week.also_late} late)'
+        if week.since_looked:
+            line += (f' · since then: {week.since_found} found for {week.since_stories} of {week.since_of} stories'
+                     f' · {week.since_told} told in {week.since_topics} topics')
         line += f' · dialogue {week.lines} lines, {week.words} words'
         line += (f' · off the record: {week.personal_topic}, {week.off_record_lines} lines '
                  f'({week.pair_picture or "no picture"})' if week.off_record_lines else ' · off the record —')

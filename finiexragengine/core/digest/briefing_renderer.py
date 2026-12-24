@@ -374,8 +374,8 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
     def week() -> str:
         """The weekly edition's topics: each its picture beside the headline (where one was found), the summary of
         what the report was, the dialogue, and under it the stories it covers in the order they arrived — each its
-        own headline before its source line, so a reader knows which link is which story — a hairline between two
-        topics."""
+        own headline before its source line, so a reader knows which link is which story — then the later articles
+        the dialogue told ('Since then'), a hairline between two topics."""
         divider = f'<div class="fx-divider" style="border-top:1px solid {c["divider"]};margin:0 0 16px"></div>'
         return section(labels['week']) + divider.join(
             tile(images.get(('topics', index)))
@@ -385,7 +385,12 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
             + f'<div style="margin:2px 0 18px">' + ''.join(
                 f'<p {css("meta", "margin:0 0 3px;font-size:12px")}><span style="font-weight:600">'
                 f'{escape(unmarked(story.headline))}</span> · {meta(story)}</p>'
-                for story in arrived(topic)) + '</div>'
+                for story in arrived(topic)) + ''.join(
+                f'<p {css("meta", "margin:0 0 3px;font-size:12px")}><span {css("accent", "font-weight:600")}>'
+                f'{escape(labels["since_then"])}</span> · <span style="font-weight:600">{escape(unmarked(later.title))}'
+                f'</span> · {link(later.url, later.site) if later.url else escape(later.site)} · '
+                f'{escape(local_time(later.published_at, config))}</p>'
+                for later in topic.since_then) + '</div>'
             for index, topic in enumerate(text.topics))
 
     def is_new(story: BriefingItem) -> bool:
@@ -529,6 +534,9 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
             plain += [f'- {unmarked(topic.title)}'] + ([f'  {unmarked(topic.summary)}'] if topic.summary else [])
             plain += [f'  {who(line.speaker) or line.speaker}: {unmarked(line.text)}' for line in topic.lines]
             plain += [plain_meta(story, headline=unmarked(story.headline)) for story in arrived(topic)]
+            plain += ['  ' + ' · '.join(part for part in (labels['since_then'], unmarked(later.title), later.site,
+                                                          local_time(later.published_at, config), later.url) if part)
+                      for later in topic.since_then]
         if text.also:
             plain += ['', labels['more'].upper()]
             for index in text.also:

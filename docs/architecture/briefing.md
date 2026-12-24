@@ -301,7 +301,7 @@ outro; the report kept to its story's facts and the story texts stayed in the ne
 A briefing with `"format": "weekly"` is a different edition, not a longer issue: the week's top news talked through
 by both correspondents, a topic at a time, and a short exchange "off the record" at the end. Weekend editions that
 look back on the week, and programmes in which two hosts talk the news through, are the formats it follows. It
-needs `persona.co` and an instruction family of its own (the public `prompts/briefing_weekly/`, v4); the daily
+needs `persona.co` and an instruction family of its own (the public `prompts/briefing_weekly/`, v5); the daily
 family is refused for it, and the weekly family for a daily issue. Bold phrases stay off; its pictures are a section
 of their own (below).
 
@@ -336,6 +336,22 @@ order of preference (a person the title names, a product, a company, a coin or a
 Wikimedia file, a split of two where two have one, credited in the footer — and the tile stands beside the topic's
 headline; a topic nothing fits shows none. An earlier version's answer keeps the shape it was written for.
 
+**Since then (v5).** What became of a story lies in the days after it, in the feeds the engine reads. With
+`weekly.since_then.enabled` (v5 or later) the job looks for it before the call, with each story's own embedding and
+without spending anything: the feed articles published from `after_hours` (12) after the story up to the edition's
+slot, at `min_similarity` (0.55) or nearer, at most `per_story` (3) a story. An article any story of the week already
+shows (a matched article, a story's link) is left out, as is a source that is never named; an article near two
+stories goes to the nearer one. Similarity alone cannot tell a development or a reaction from a retelling or from
+other news of the same company — measured on one corpus: a retelling 0.69–0.80, a follow-up or a reaction
+0.60–0.67, the same company's other news 0.57–0.68 — so the code only finds the candidates and numbers them across
+the edition, and the writer reads them beside their story (headline, site, time, facts; never a link). Only the
+second correspondent tells what became of a topic, in one line, from an article that reports a development of that
+very story or a reaction to it, and the topic names the articles it told. The code keeps a number only when it
+exists, belongs to one of the topic's own stories and was not told before; the rest is dropped and named in the
+census. The told articles stand under the topic's source lines, `Since then · <headline> · <site> · <time>`, linked;
+they are not counted as prose. The census adds `since then: 9 found for 6 of 14 stories · 3 told in 2 topics`, and
+the kept record holds the told articles per topic.
+
 **Off the record.** `weekly.personal_topics` is a list of everyday topics (`topic`, an optional `hint` and
 `picture`), told as the
 life of two machines — sleep as a maintenance window, a holiday as a day the scheduler skips. The code chooses
@@ -354,7 +370,8 @@ dialogue line by line with each speaker's name, then its stories in the order th
 before the same source line a daily story has — so a reader knows which link is which story. "Also worth a look" lists the rest, then "Off the record · <topic>"
 follows with its lines, and both signatures close the edition. The plain-text twin carries the same order. The
 census line adds `weekly: 5 topics (7 stories, 2 late) · summaries 5, 190 words · also 5 (2 late) · dialogue 13
-lines, 370 words · off the record: <topic>, 4 lines (pair.<id>)` (and `images 4/5 (…)` with pictures per topic),
+lines, 370 words · off the record: <topic>, 4 lines (pair.<id>)` (and `images 4/5 (…)` with pictures per topic, and
+`since then: …` when it is looked for),
 and names what the code dropped; the kept record holds the listed stories as
 `weekly.also`. A public example beside the daily one:
 `configs/briefings/example_weekly.json`, written by Dot and Dash.

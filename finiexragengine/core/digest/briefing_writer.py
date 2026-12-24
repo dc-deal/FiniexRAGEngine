@@ -22,12 +22,12 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, Type, TypeVa
 
 from pydantic import ValidationError
 
-from finiexragengine.core.digest.briefing_selector import local_time
+from finiexragengine.core.digest.briefing_selector import local_time, site
 from finiexragengine.core.llm.abstract_llm_provider import AbstractLLMProvider
 from finiexragengine.core.llm.prompt_builder import PromptBuilder
 from finiexragengine.exceptions.ragengine_errors import LLMError
 from finiexragengine.types.config_types.app_config_types import ModelPrice
-from finiexragengine.types.config_types.briefing_types import WEEKLY_LEAD_SINCE, BriefingConfig
+from finiexragengine.types.config_types.briefing_types import WEEKLY_LEAD_SINCE, WEEKLY_SINCE_THEN_SINCE, BriefingConfig
 from finiexragengine.types.digest_types import (
     BriefingAnswer,
     BriefingItem,
@@ -38,6 +38,8 @@ from finiexragengine.types.digest_types import (
     CoMarkedBriefingAnswer,
     CoMarkedItem,
     CoWindow,
+    FollowedWeeklyAnswer,
+    FollowedWeeklyTopic,
     IndexedItem,
     IndexedLine,
     LedWeeklyAnswer,
@@ -46,6 +48,8 @@ from finiexragengine.types.digest_types import (
     MarkedItem,
     PersonaBriefingAnswer,
     PersonaMarkedBriefingAnswer,
+    SinceThenCandidate,
+    SinceThenLink,
     WeeklyAnswer,
     WeeklyWindow,
     WrittenBriefing,
@@ -123,8 +127,15 @@ def writer_input(selection: BriefingSelection, co: Optional[CoWindow] = None) ->
 
 def weekly_input(selection: BriefingSelection, week: WeeklyWindow, config: BriefingConfig) -> Dict[str, Any]:
     """The weekly edition's data block: the week's stories as one numbered list (top, then tech), each with when it
-    arrived and whether it is new since the daily's last issue (`late`), the most topics, and the closing segment's
-    topic — facts only, like the daily's."""
+    arrived and whether it is new since the daily's last issue (`late`) — and, with 'since then', the later feed
+    articles near it, numbered across the edition — the most topics, and the closing segment's topic. Facts only,
+    like the daily's: never a link."""
+    later: Dict[int, List[Dict[str, Any]]] = {}
+    for candidate in week.since_then:
+        later.setdefault(candidate.story, []).append({
+            'n': candidate.n, 'headline': candidate.title, 'source': site(candidate.url),
+            'arrived': local_time(candidate.published_at, config),
+            **({'facts': clip_sentences(candidate.summary, _CONTEXT_CHARS)} if candidate.summary.strip() else {})})
     stories = []
     for index, item in enumerate(selection.numbered()):
         entry: Dict[str, Any] = {'index': index, 'headline': item.headline,
@@ -134,6 +145,8 @@ def weekly_input(selection: BriefingSelection, week: WeeklyWindow, config: Brief
         if item.sent_at is not None:
             entry['arrived'] = local_time(item.sent_at, config)
         entry['late'] = bool(week.late_since and item.sent_at and item.sent_at >= week.late_since)
+        if index in later:
+            entry['since_then'] = later[index]
         stories.append(entry)
     return {'stories': stories, 'topics_max': week.topics,
             'personal_topic': {'topic': week.topic, 'hint': week.hint} if week.topic else None}
@@ -156,22 +169,27 @@ def clip_words(text: str, words: int) -> str:
 def weekly_shape(config: BriefingConfig) -> Type[WeeklyAnswer]:
     """The weekly answer model for the instruction's version: topics with a summary and image subjects from the
     version that asks for them, so an earlier version's answer keeps the shape it was written for."""
+    followed = WEEKLY_SINCE_THEN_SINCE.get(config.prompt_name)
+    if followed is not None and config.prompt_version >= followed:
+        return FollowedWeeklyAnswer
     since = WEEKLY_LEAD_SINCE.get(config.prompt_name)
     return LedWeeklyAnswer if since is not None and config.prompt_version >= since else WeeklyAnswer
 
 
-def complete_weekly(selection: BriefingSelection, answer: WeeklyAnswer,
-                    config: BriefingConfig) -> Tuple[BriefingText, List[str]]:
+def complete_weekly(selection: BriefingSelection, answer: WeeklyAnswer, config: BriefingConfig,
+                    since_then: Sequence[SinceThenCandidate] = ()) -> Tuple[BriefingText, List[str]]:
     """The weekly answer as the code allows it, and what was dropped: a story index outside the list or already
     in an earlier topic is ignored, a topic left without a story or without a line is dropped, and topics past
     `weekly.topics` are cut. A topic without a title takes its first story's headline. A led topic (v3) keeps its
     summary within `_SUMMARY_WORDS` — without one, its first story's facts in the same measure — and its image
-    subjects. The stories no topic took
+    subjects. A followed topic (v5) keeps the later articles it names that belong to its own stories, each once; any
+    other number is dropped. The stories no topic took
     are listed under the topics (`also`), in the order they arrived, so the reader still sees the whole week. When
     no topic is left, the edition shows the week's stories with their own headlines and facts — an issue always
     goes out."""
     count = len(selection.numbered())
     used: Set[int] = set()
+    told: Set[int] = set()
     topics: List[WrittenTopic] = []
     dropped: List[str] = []
     for topic in answer.topics:
@@ -192,7 +210,20 @@ def complete_weekly(selection: BriefingSelection, answer: WeeklyAnswer,
         if isinstance(topic, LedWeeklyTopic):
             summary = clip_words(topic.summary.strip() or selection.numbered()[stories[0]].facts, _SUMMARY_WORDS)
             images = list(topic.images)
-        topics.append(WrittenTopic(title=title, stories=stories, lines=lines, summary=summary, images=images))
+        links: List[SinceThenLink] = []
+        if isinstance(topic, FollowedWeeklyTopic):
+            for n in topic.since_then:
+                if not (0 <= n < len(since_then)) or n in told or since_then[n].story not in stories:
+                    reason = ('unknown' if not (0 <= n < len(since_then)) else 'told twice' if n in told
+                              else 'not its stories\'')
+                    dropped.append(f'since then {n} ({reason})')
+                    continue
+                told.add(n)
+                later = since_then[n]
+                links.append(SinceThenLink(title=later.title, site=site(later.url), published_at=later.published_at,
+                                           url=later.url))
+        topics.append(WrittenTopic(title=title, stories=stories, lines=lines, summary=summary, images=images,
+                                   since_then=links))
     off_record = [line for line in answer.off_record if line.text.strip()]
     if not topics:
         text, _fallbacks = complete_text(selection, None, config)

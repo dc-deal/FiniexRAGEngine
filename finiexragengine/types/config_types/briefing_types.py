@@ -26,6 +26,8 @@ PERSONA_SINCE: Dict[str, int] = {'briefing': 10}
 CO_SINCE: Dict[str, int] = {'briefing': 11}
 # The first version of each weekly instruction family that opens a topic with a summary and names its image subjects.
 WEEKLY_LEAD_SINCE: Dict[str, int] = {'briefing_weekly': 3}
+# The first version of each weekly instruction family that reads the later feed articles ('since then').
+WEEKLY_SINCE_THEN_SINCE: Dict[str, int] = {'briefing_weekly': 5}
 # The public instruction families and the format each writes. A deployment's own family is its own to keep in step.
 FAMILY_FORMAT: Dict[str, str] = {'briefing': 'daily', 'briefing_weekly': 'weekly'}
 # A template may name these fields and no others.
@@ -55,6 +57,7 @@ DEFAULT_LABELS: Dict[str, str] = {
     'week': 'The week',
     'off_record': 'Off the record',
     'new': 'new',                                       # a weekly story that came after the daily's last issue
+    'since_then': 'Since then',                         # a later feed article a weekly topic told
 }
 
 
@@ -132,6 +135,19 @@ class BriefingPersonalTopic(BaseModel):
     picture: str = ''
 
 
+class BriefingSinceThenConfig(BaseModel):
+    """'Since then' in the weekly edition: the feed articles that came after a story and are near it, for the second
+    correspondent to tell what became of it. Found with the story's own embedding — no call, nothing spent. The
+    code finds them; the writer tells a development or a reaction from a retelling or other news of the same
+    company, and names the ones it used."""
+    enabled: bool = False
+    # How near a later article must be to its story (cosine similarity; a retelling is nearer than a follow-up).
+    min_similarity: float = Field(default=0.55, ge=0.0, le=1.0)
+    per_story: int = Field(default=3, ge=1, le=6)            # at most this many later articles per story
+    # How long after a story the window opens: the hours before belong to the story's own telling.
+    after_hours: int = Field(default=12, ge=0, le=72)
+
+
 class BriefingWeeklyConfig(BaseModel):
     """The weekly edition (`format: weekly`): the week's most covered stories talked through by the persona and the
     second correspondent, a topic at a time, then a short personal segment "off the record". The window is the
@@ -141,6 +157,7 @@ class BriefingWeeklyConfig(BaseModel):
     daily_briefing: str = ''
     # The closing segment's topics, taken in turn — the next after the one the last edition used ([] = no segment).
     personal_topics: List[BriefingPersonalTopic] = Field(default_factory=list)
+    since_then: BriefingSinceThenConfig = Field(default_factory=BriefingSinceThenConfig)
 
 
 class BriefingConfig(BaseModel):
@@ -248,6 +265,10 @@ class BriefingConfig(BaseModel):
             if 'topics' in self.image_sections and since is not None and self.prompt_version < since:
                 raise ValueError(f'a picture per topic needs {self.prompt_name} v{since} or later '
                                  f'(v{self.prompt_version} does not name the subjects)')
+            since = WEEKLY_SINCE_THEN_SINCE.get(self.prompt_name)
+            if self.weekly.since_then.enabled and since is not None and self.prompt_version < since:
+                raise ValueError(f'weekly.since_then needs {self.prompt_name} v{since} or later '
+                                 f'(v{self.prompt_version} does not read the later articles)')
         elif 'topics' in self.image_sections:
             raise ValueError('image_sections "topics" is the weekly edition\'s: a daily issue has no topics')
         return self
