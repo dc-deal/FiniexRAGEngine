@@ -27,7 +27,7 @@ from finiexragengine.core.llm.abstract_llm_provider import AbstractLLMProvider
 from finiexragengine.core.llm.prompt_builder import PromptBuilder
 from finiexragengine.exceptions.ragengine_errors import LLMError
 from finiexragengine.types.config_types.app_config_types import ModelPrice
-from finiexragengine.types.config_types.briefing_types import BriefingConfig
+from finiexragengine.types.config_types.briefing_types import WEEKLY_LEAD_SINCE, BriefingConfig
 from finiexragengine.types.digest_types import (
     BriefingAnswer,
     BriefingItem,
@@ -40,6 +40,8 @@ from finiexragengine.types.digest_types import (
     CoWindow,
     IndexedItem,
     IndexedLine,
+    LedWeeklyAnswer,
+    LedWeeklyTopic,
     MarkedBriefingAnswer,
     MarkedItem,
     PersonaBriefingAnswer,
@@ -54,6 +56,8 @@ from finiexragengine.types.digest_types import (
 Indexed = TypeVar('Indexed', IndexedItem, IndexedLine)
 # A fallback text: the facts' first sentence, cut at this many words.
 _FALLBACK_WORDS = 30
+# A weekly topic's summary: whole sentences up to this many words (the instruction asks for one to four).
+_SUMMARY_WORDS = 80
 
 # How much of a story's facts reaches the model. A story's facts run to a few sentences; the cap only stops an
 # extract that ran long from carrying a whole newsletter into every issue.
@@ -135,11 +139,34 @@ def weekly_input(selection: BriefingSelection, week: WeeklyWindow, config: Brief
             'personal_topic': {'topic': week.topic, 'hint': week.hint} if week.topic else None}
 
 
+def clip_words(text: str, words: int) -> str:
+    """Whole sentences up to `words` words; a first sentence longer than that is cut at a word and marked ' …'."""
+    kept: List[str] = []
+    for sentence in re.split(r'(?<=[.!?])\s+', ' '.join((text or '').split())):
+        if not sentence:
+            continue
+        if len(' '.join(kept + [sentence]).split()) > words:
+            if not kept:
+                return ' '.join(sentence.split()[:words]) + ' …'
+            break
+        kept.append(sentence)
+    return ' '.join(kept)
+
+
+def weekly_shape(config: BriefingConfig) -> Type[WeeklyAnswer]:
+    """The weekly answer model for the instruction's version: topics with a summary and image subjects from the
+    version that asks for them, so an earlier version's answer keeps the shape it was written for."""
+    since = WEEKLY_LEAD_SINCE.get(config.prompt_name)
+    return LedWeeklyAnswer if since is not None and config.prompt_version >= since else WeeklyAnswer
+
+
 def complete_weekly(selection: BriefingSelection, answer: WeeklyAnswer,
                     config: BriefingConfig) -> Tuple[BriefingText, List[str]]:
     """The weekly answer as the code allows it, and what was dropped: a story index outside the list or already
     in an earlier topic is ignored, a topic left without a story or without a line is dropped, and topics past
-    `weekly.topics` are cut. A topic without a title takes its first story's headline. The stories no topic took
+    `weekly.topics` are cut. A topic without a title takes its first story's headline. A led topic (v3) keeps its
+    summary within `_SUMMARY_WORDS` — without one, its first story's facts in the same measure — and its image
+    subjects. The stories no topic took
     are listed under the topics (`also`), in the order they arrived, so the reader still sees the whole week. When
     no topic is left, the edition shows the week's stories with their own headlines and facts — an issue always
     goes out."""
@@ -161,7 +188,11 @@ def complete_weekly(selection: BriefingSelection, answer: WeeklyAnswer,
             continue
         used.update(stories)
         title = topic.title.strip() or selection.numbered()[stories[0]].headline
-        topics.append(WrittenTopic(title=title, stories=stories, lines=lines))
+        summary, images = '', []
+        if isinstance(topic, LedWeeklyTopic):
+            summary = clip_words(topic.summary.strip() or selection.numbered()[stories[0]].facts, _SUMMARY_WORDS)
+            images = list(topic.images)
+        topics.append(WrittenTopic(title=title, stories=stories, lines=lines, summary=summary, images=images))
     off_record = [line for line in answer.off_record if line.text.strip()]
     if not topics:
         text, _fallbacks = complete_text(selection, None, config)
@@ -329,7 +360,7 @@ class BriefingWriter:
             issue_date=issue_date, data=json.dumps(weekly_input(selection, week, config), ensure_ascii=False),
             persona=self._card, persona_name=config.persona.name, co=self._co_card, co_name=self._co_name,
             co_role=config.persona.co.role, topics_max=week.topics)
-        return self._ask(prompt, WeeklyAnswer)
+        return self._ask(prompt, weekly_shape(config))
 
     def _ask(self, prompt: str, shape: Type[Any]) -> WrittenBriefing:
         """One structured call: the answer checked against `shape`, its cost priced — an answer outside the schema

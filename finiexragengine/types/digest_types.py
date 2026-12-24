@@ -388,6 +388,13 @@ class WeeklyTopic(BaseModel):
     lines: List[EditorialLine]
 
 
+class LedWeeklyTopic(WeeklyTopic):
+    """A topic from a weekly instruction that leads it (from `briefing_weekly` v3): a neutral summary of what the
+    report was, spoken by no one, and who or what the topic is about for its picture."""
+    summary: str
+    images: List[ImageSubject] = []                 # image subjects in the rule's order ([] = none)
+
+
 class WeeklyAnswer(BaseModel):
     """The weekly edition's answer: the persona's opening, the edition's emotion, the topics talked through, and
     the closing segment off the record ([] when the data names no personal topic)."""
@@ -399,14 +406,22 @@ class WeeklyAnswer(BaseModel):
     off_record: List[EditorialLine]
 
 
+class LedWeeklyAnswer(WeeklyAnswer):
+    """The weekly answer whose topics carry a summary and image subjects (from `briefing_weekly` v3)."""
+    topics: List[LedWeeklyTopic]  # type: ignore[assignment]
+
+
 class WrittenTopic(BaseModel):
     """A topic as the renderer reads it: the stories are valid indices into `BriefingSelection.numbered()`, each
-    story in one topic only, and the dialogue has no empty line."""
+    story in one topic only, and the dialogue has no empty line; from v3 the summary that opens it (within the code's
+    limit) and the subjects its picture is looked up by."""
     model_config = ConfigDict(extra='forbid')
 
     title: str
     stories: List[int]
     lines: List[EditorialLine]
+    summary: str = ''
+    images: List[ImageSubject] = []
 
 
 @dataclass(frozen=True)
@@ -563,6 +578,8 @@ class WeeklyCensus:
     also_late: int = 0
     lines: int = 0
     words: int = 0
+    summaries: int = 0                  # the topics opened by a summary (from v3)
+    summary_words: int = 0
     personal_topic: str = ''
     off_record_lines: int = 0
     pair_picture: str = ''              # the picture of the two above the segment ('' = none)

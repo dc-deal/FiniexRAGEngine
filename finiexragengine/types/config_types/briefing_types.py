@@ -15,7 +15,7 @@ Weekday = Literal['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']
 # The daily issue, or the weekly edition: a look back on the week written as a dialogue of two correspondents.
 BriefingFormat = Literal['daily', 'weekly']
 SenderSection = Literal['top', 'tech', 'week_ahead']
-ImageSection = Literal['top', 'tech', 'feeds']
+ImageSection = Literal['top', 'tech', 'feeds', 'topics']        # 'topics': the weekly edition's
 # The first version of each public instruction family that explains the markup fields. A deployment's own family
 # is its own to keep in step.
 MARKUP_SINCE: Dict[str, int] = {'briefing': 6}
@@ -24,6 +24,8 @@ PERSONA_SINCE: Dict[str, int] = {'briefing': 10}
 # The first version of each public instruction family that writes with a second correspondent (a field report, an
 # editorial of two, a scene, a mark per story).
 CO_SINCE: Dict[str, int] = {'briefing': 11}
+# The first version of each weekly instruction family that opens a topic with a summary and names its image subjects.
+WEEKLY_LEAD_SINCE: Dict[str, int] = {'briefing_weekly': 3}
 # The public instruction families and the format each writes. A deployment's own family is its own to keep in step.
 FAMILY_FORMAT: Dict[str, str] = {'briefing': 'daily', 'briefing_weekly': 'weekly'}
 # A template may name these fields and no others.
@@ -240,5 +242,17 @@ class BriefingConfig(BaseModel):
             if not (self.persona.enabled and self.persona.co.enabled):
                 raise ValueError('the weekly edition is a dialogue of two: it needs persona and persona.co')
             if self.markup:
-                raise ValueError('the weekly edition has no bold phrases or images: markup must be off')
+                raise ValueError('the weekly edition has no bold phrases: markup must be off (its pictures are '
+                                 'image_sections "topics")')
+            since = WEEKLY_LEAD_SINCE.get(self.prompt_name)
+            if 'topics' in self.image_sections and since is not None and self.prompt_version < since:
+                raise ValueError(f'a picture per topic needs {self.prompt_name} v{since} or later '
+                                 f'(v{self.prompt_version} does not name the subjects)')
+        elif 'topics' in self.image_sections:
+            raise ValueError('image_sections "topics" is the weekly edition\'s: a daily issue has no topics')
         return self
+
+    @property
+    def shows_images(self) -> bool:
+        """Whether an issue looks pictures up: a daily with markup, a weekly edition with pictures per topic."""
+        return self.markup or (self.format == 'weekly' and 'topics' in self.image_sections)

@@ -87,8 +87,10 @@ Copy [`configs/briefings/example.json`](../../configs/briefings/example.json) in
   neither of them reuses an opening from the last issues, and the mood is "serious" only on a day of bad news for
   people.
 - `format: "weekly"`: a Saturday edition instead of a daily issue — the week's top news talked through by both
-  correspondents, a topic at a time, the week's other stories listed under the topics, and a short exchange "off
-  the record" on an everyday topic told as machine life. It needs `persona.co` and the weekly instruction (`"prompt_name": "briefing_weekly"`, `"prompt_version": 2`);
+  correspondents, a topic at a time — each opened by a short summary of the report, with a picture of what it is
+  about where `image_sections` is `["topics"]` — the week's other stories listed under the topics, and a short
+  exchange "off the record" on an everyday topic told as machine life. It needs `persona.co` and the weekly
+  instruction (`"prompt_name": "briefing_weekly"`, `"prompt_version": 4`);
   `weekly` sets the most topics, the daily it follows (a story that came after that daily's last issue is new to
   its readers) and the list of everyday topics, one a week in turn. `configs/briefings/example_weekly.json` is a
   whole example with Dot and Dash; switch it on like the daily, with `user_configs/briefings/example_weekly.json`.

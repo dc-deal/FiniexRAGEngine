@@ -301,9 +301,9 @@ outro; the report kept to its story's facts and the story texts stayed in the ne
 A briefing with `"format": "weekly"` is a different edition, not a longer issue: the week's top news talked through
 by both correspondents, a topic at a time, and a short exchange "off the record" at the end. Weekend editions that
 look back on the week, and programmes in which two hosts talk the news through, are the formats it follows. It
-needs `persona.co` and an instruction family of its own (the public `prompts/briefing_weekly/`, v2); the daily
-family is refused for it, and the weekly family for a daily issue. Markup stays off in this first version of the
-format.
+needs `persona.co` and an instruction family of its own (the public `prompts/briefing_weekly/`, v4); the daily
+family is refused for it, and the weekly family for a daily issue. Bold phrases stay off; its pictures are a section
+of their own (below).
 
 **Selection is the daily's, over a week.** `weekdays: ["sat"]` makes the window the whole week — the previous slot
 is last Saturday's — and the selector ranks the week's stories by coverage and priority as every morning, a story's
@@ -313,8 +313,8 @@ its weekday and time of arrival; `weekly.daily_briefing` names the daily the edi
 in after that daily's last issue is marked `late`, so the dialogue says it is new rather than looking back on it.
 
 **The answer, and what the code decides.** The model answers an intro, the mood, up to `weekly.topics` topics —
-each a title, the indices of its stories and two to six lines between the two, the persona first — and the lines
-off the record. The code keeps each story in one topic only, drops an index the list does not hold, a topic with no
+each a title, the indices of its stories, from v3 a summary of what the report was and the subjects of its picture,
+and two to six lines between the two, the persona first — and the lines off the record. The code keeps each story in one topic only, drops an index the list does not hold, a topic with no
 story or no line and every topic past the most, and gives a topic without a title its first story's headline. When
 no topic is left, or the call fails, the week's stories go out with their own headlines and facts in the daily
 layout: an edition always goes out. The stories no topic took are the code's to list: under the topics, as the
@@ -325,6 +325,16 @@ subject, and a story that fits none stays out rather than joining others under a
 intro counts nothing and hands over to no one, and neither speaker is anywhere — the cards' handover and field
 report belong to the daily; no sentence pattern comes twice in one issue; and the closing topic's hint gives the
 situation, never the words.
+
+**Each topic opens with the report (v3).** The first server test showed the dialogue starting in the middle of a
+story a reader may have missed. From v3 a topic opens, under its title, with a summary spoken by no one: who did
+what, when, and the figure that matters — one sentence for a simple event, up to four for an involved one. The code
+keeps whole sentences up to 80 words, and a topic answered without one opens with its first story's facts in the same
+measure; the dialogue no longer repeats those facts. The topic also names who or what it is about, in the daily's
+order of preference (a person the title names, a product, a company, a coin or a country). With `image_sections:
+["topics"]` (v3 or later; refused for a daily issue) the daily's image stage looks each topic up once — a free
+Wikimedia file, a split of two where two have one, credited in the footer — and the tile stands beside the topic's
+headline; a topic nothing fits shows none. An earlier version's answer keeps the shape it was written for.
 
 **Off the record.** `weekly.personal_topics` is a list of everyday topics (`topic`, an optional `hint` and
 `picture`), told as the
@@ -343,8 +353,9 @@ above the lines rather than beside them, so a phone does not squeeze them into a
 dialogue line by line with each speaker's name, then its stories in the order they arrived, each its headline
 before the same source line a daily story has — so a reader knows which link is which story. "Also worth a look" lists the rest, then "Off the record · <topic>"
 follows with its lines, and both signatures close the edition. The plain-text twin carries the same order. The
-census line adds `weekly: 5 topics (7 stories, 2 late) · also 5 (2 late) · dialogue 13 lines, 370 words · off the
-record: <topic>, 4 lines (pair.<id>)`, and names what the code dropped; the kept record holds the listed stories as
+census line adds `weekly: 5 topics (7 stories, 2 late) · summaries 5, 190 words · also 5 (2 late) · dialogue 13
+lines, 370 words · off the record: <topic>, 4 lines (pair.<id>)` (and `images 4/5 (…)` with pictures per topic),
+and names what the code dropped; the kept record holds the listed stories as
 `weekly.also`. A public example beside the daily one:
 `configs/briefings/example_weekly.json`, written by Dot and Dash.
 

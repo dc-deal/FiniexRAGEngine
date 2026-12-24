@@ -444,6 +444,8 @@ class BriefingJob:
         census.also, census.also_late = len(listed), late(listed)
         lines = [line for topic in text.topics for line in topic.lines]
         census.lines, census.words = len(lines), sum(len(line.text.split()) for line in lines)
+        summaries = [topic.summary for topic in text.topics if topic.summary]
+        census.summaries, census.summary_words = len(summaries), sum(len(summary.split()) for summary in summaries)
         census.off_record_lines = len(text.off_record)
         if not text.off_record:
             census.personal_topic = ''
@@ -544,10 +546,10 @@ class BriefingJob:
         mascot = self._mascot_shown(text, result)
         if result.weekly is not None:
             self._count_week(text, selection, week, result.weekly)
-        if config.markup or mascot is not None:
+        if config.shows_images or mascot is not None:
             # Images for the chosen text only — the word count never depended on them — then the issue once more,
             # with its bold phrases, tiles and the mascot's pictures.
-            if config.markup and self._images is not None:
+            if config.shows_images and self._images is not None:
                 found = timer.time('images', lambda: self._story_images(text, result))
             issue = render_issue(selection, text, config, now, found, mascot)
             if config.markup:
@@ -645,9 +647,9 @@ class BriefingJob:
                            co_colour=self._co_mascot.colour, pair=pair)
 
     def _story_images(self, text: BriefingText, result: BriefingRunResult) -> Dict[Tuple[str, int], StoryTile]:
-        """Each story of `image_sections` to its tile, by (section, index). A failure of the stage as a whole (the
-        cache's disk, say) is a note: the issue goes out without images."""
-        written = {'top': text.top, 'tech': text.tech, 'feeds': text.feeds}
+        """Each story — or weekly topic — of `image_sections` to its tile, by (section, index). A failure of the stage
+        as a whole (the cache's disk, say) is a note: the issue goes out without images."""
+        written = {'top': text.top, 'tech': text.tech, 'feeds': text.feeds, 'topics': text.topics}
         keys = [(name, index) for name in self._config.image_sections for index in range(len(written[name]))]
         result.image_slots = len(keys)
         try:
@@ -755,6 +757,8 @@ def format_census(result: BriefingRunResult) -> str:
     if result.weekly is not None:
         week = result.weekly
         line = f'weekly: {week.topics} topics ({week.stories} stories, {week.late} late)'
+        if week.summaries:
+            line += f' · summaries {week.summaries}, {week.summary_words} words'
         if week.also:
             line += f' · also {week.also} ({week.also_late} late)'
         line += f' · dialogue {week.lines} lines, {week.words} words'
@@ -842,9 +846,10 @@ def build_briefing_job(manager: AppConfigManager, database_url: str, briefing_id
                             co_name=(briefing.persona.co.name or co_mascot.name) if co_mascot is not None else '')
     store = PgVectorStore(config.vector_store, database_url, dimensions=config.embedding.dimensions,
                           embedding_model=config.embedding.model)
-    # Images only with markup: the resolver makes requests to Wikimedia, which a briefing without it never does.
+    # Images only where an issue shows them (a daily with markup, a weekly edition with pictures per topic): the
+    # resolver makes requests to Wikimedia, which a briefing without them never does.
     images = (StoryImages(ImageCache(Path(briefing.image_cache_dir)), contact=briefing.image_contact,
-                          deadline_seconds=briefing.image_deadline_seconds) if briefing.markup else None)
+                          deadline_seconds=briefing.image_deadline_seconds) if briefing.shows_images else None)
     return BriefingJob(briefing, database_url=database_url, store=store, mail_store=MailStore(database_url),
                        feed_source_ids=feed_ids, writer=writer,
                        sender=MailSender(account) if account is not None else None, images=images,

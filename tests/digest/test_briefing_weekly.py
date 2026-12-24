@@ -11,7 +11,7 @@ from PIL import Image
 
 from finiexragengine.core.digest.briefing_job import BriefingJob, format_census
 from finiexragengine.core.digest.briefing_renderer import render_issue
-from finiexragengine.core.digest.briefing_writer import BriefingWriter, complete_weekly, weekly_input
+from finiexragengine.core.digest.briefing_writer import BriefingWriter, complete_weekly, weekly_input, weekly_shape
 from finiexragengine.core.digest.mascot import Mascot
 from finiexragengine.core.digest.mail_sender import SendResult
 from finiexragengine.core.llm.prompt_builder import PromptBuilder
@@ -21,7 +21,13 @@ from finiexragengine.types.digest_types import (
     BriefingItem,
     BriefingSelection,
     EditorialLine,
+    ImageCensus,
+    ImageSubject,
     InlineImage,
+    LedWeeklyAnswer,
+    LedWeeklyTopic,
+    StoryImage,
+    StoryTile,
     WeeklyAnswer,
     WeeklyTopic,
     WeeklyWindow,
@@ -147,6 +153,41 @@ def test_the_weekly_instruction_carries_both_cards_the_stories_and_asks_for_topi
     assert isinstance(written.answer, WeeklyAnswer) and written.answer.topics[1].stories == [2]
 
 
+
+def _led_answer() -> LedWeeklyAnswer:
+    """`_answer` as v3 writes it: the first topic with a summary too long by a sentence and two subjects, the second
+    with no summary and no subject."""
+    base = _answer()
+    summaries = ['The bank held its rate. ' + ' '.join(['word'] * 80) + '.', '']
+    subjects = [[ImageSubject(kind='company', name='Example Bank'), ImageSubject(kind='symbol', name='Canada')], []]
+    topics = [LedWeeklyTopic(**topic.model_dump(), summary=summary, images=images)
+              for topic, summary, images in zip(base.topics, summaries, subjects)]
+    return LedWeeklyAnswer(**{**base.model_dump(), 'topics': [topic.model_dump() for topic in topics]})
+
+
+def test_v3_asks_each_topic_for_a_summary_and_its_subjects_and_a_picture_per_topic_needs_it(tmp_path):
+    """From `briefing_weekly` v3 (2026-12-24) a topic opens with what the report was, and names who or what it is
+    about; an earlier version keeps the shape it was written for, and pictures per topic are the weekly's alone."""
+    with pytest.raises(ValueError, match='a picture per topic needs briefing_weekly v3'):
+        _config(tmp_path, image_sections=['topics'])
+    with pytest.raises(ValueError, match='image_sections "topics" is the weekly edition'):
+        BriefingConfig(briefing_id='day', image_sections=['topics'])
+    led = _config(tmp_path, prompt_version=3, image_sections=['topics'])
+    assert led.shows_images and not _config(tmp_path).shows_images
+    assert weekly_shape(_config(tmp_path)) is WeeklyAnswer and weekly_shape(led) is LedWeeklyAnswer
+    provider = _Provider(_led_answer().model_dump())
+    writer = BriefingWriter(provider, PromptBuilder(_PROMPTS), led, None, co_card=tmp_path / 'CO.md', co_name='Ana')
+    written = writer.write_weekly(_selection(), 'Saturday, 5 December 2026',
+                                  WeeklyWindow(topics=2, late_since=_FRIDAY_SLOT, topic='Sleep'))
+    prompt, schema = provider.prompts[0], json.dumps(provider.schemas[0])
+    assert 'summary: what the report was' in prompt and 'the lines never repeat its facts' in prompt
+    assert '"summary"' in schema and '"images"' in schema
+    assert isinstance(written.answer, LedWeeklyAnswer) and written.answer.topics[0].images[1].name == 'Canada'
+    provider = _Provider(_answer().model_dump())
+    BriefingWriter(provider, PromptBuilder(_PROMPTS), _config(tmp_path), None, co_card=tmp_path / 'CO.md',
+                   co_name='Ana').write_weekly(_selection(), 'Saturday', WeeklyWindow(topics=2))
+    assert '"summary"' not in json.dumps(provider.schemas[0])
+
 # ── the code decides ─────────────────────────────────────────────────────────
 
 def test_the_code_keeps_each_story_in_one_topic_drops_empty_topics_and_cuts_past_the_most(tmp_path):
@@ -216,11 +257,11 @@ class _Sender:
 
 class _WeeklyJob(BriefingJob):
     def __init__(self, config: BriefingConfig, writer: _Writer, daily: Optional[BriefingConfig] = None,
-                 sender: Optional[_Sender] = None) -> None:
+                 sender: Optional[_Sender] = None, images: Optional[object] = None) -> None:
         directory = Path(config.persona.assets)
         super().__init__(config, database_url='unused', store=None, mail_store=None, feed_source_ids=[],
                          writer=writer, sender=sender, mascot=Mascot(directory), co_mascot=Mascot(directory, 'ana'),
-                         daily=daily)
+                         daily=daily, images=images)
 
     def select(self, now: datetime, timer: Optional[StageTimer] = None) -> BriefingSelection:
         return _selection()
@@ -300,6 +341,51 @@ def test_both_heads_wear_saturday_and_the_two_stand_above_the_segment_its_topic_
         update={'personal_topics': [config.weekly.personal_topics[0].model_copy(update={'picture': ''})]})})
     result = _WeeklyJob(plain, _Writer(_answer())).run(_SATURDAY, send=False)
     assert 'off the record: Sleep, 2 lines (pair.whisper)' in format_census(result)
+
+
+class _Images:
+    """A resolver that knows one subject."""
+
+    def __init__(self, tile: Path) -> None:
+        self.tile, self.asked = tile, []
+        self.census = ImageCensus()
+
+    def resolve(self, stories):
+        self.asked = [list(subjects) for subjects in stories]
+        self.census = ImageCensus(lookups=sum(len(s) for s in stories), cache_hits=1, fetched=0)
+        image = StoryImage(kind='company', subject='Example Bank', item='Q1', commons='Example logo.svg',
+                           licence='Public domain', artist='', tile=self.tile, raw=self.tile)
+        return [StoryTile(path=self.tile, width=96, height=52, alt='Example Bank', images=(image,))
+                if any(subject.name == 'Example Bank' for subject in subjects) else None for subjects in stories]
+
+
+def test_a_led_topic_opens_with_its_summary_beside_its_picture_and_the_census_counts_both(tmp_path):
+    """The summary within 80 words, whole sentences (else its first story's facts), the picture looked up per topic
+    and shown beside its headline, nothing where none was found; both renderings, the prose count and the census."""
+    _cast(tmp_path / 'set')
+    tile = tmp_path / 'tile_Q1_abcd1234.png'
+    tile.write_bytes(b'png-bytes')
+    config = _config(tmp_path, prompt_version=3, image_sections=['topics'])
+    text, _dropped = complete_weekly(_selection(), _led_answer(), config)
+    assert [topic.summary for topic in text.topics] == ['The bank held its rate.', 'Merger facts.']
+    assert text.topics[0].images[0] == ImageSubject(kind='company', name='Example Bank') and text.topics[1].images == []
+    images, sender = _Images(tile), _Sender()
+    result = _WeeklyJob(config, _Writer(_led_answer()), sender=sender, images=images).run(
+        _SATURDAY, send=True, recipients=['reader@example.test'])
+    assert images.asked == [[ImageSubject(kind='company', name='Example Bank'),
+                             ImageSubject(kind='symbol', name='Canada')], []]
+    line = format_census(result)
+    assert 'weekly: 2 topics (3 stories, 0 late) · summaries 2, 7 words · also 1 (0 late)' in line
+    assert 'images 1/2 (cache 1/2, fetched 0)' in line
+    assert 'tile_Q1_abcd1234@briefing' in [image.cid for image in sender.related]
+    page = Path(result.preview).read_text(encoding='utf-8')
+    assert (page.index('alt="Example Bank"') < page.index('Banks wait, and a summit ends</p>')
+            < page.index('The bank held its rate.') < page.index('The bank held.</p>'))
+    assert page.count('alt="Example Bank"') == 1                        # the second topic shows none
+    issue = render_issue(_selection(), text, config, _SATURDAY)
+    assert '- Banks wait, and a summit ends\n  The bank held its rate.\n  lead: The bank held.' in issue.text  # no cast
+    assert issue.words == render_issue(_selection(), text.model_copy(update={'topics': [
+        topic.model_copy(update={'summary': ''}) for topic in text.topics]}), config, _SATURDAY).words + 7
 
 def test_a_topic_the_list_no_longer_holds_starts_it_again_and_an_empty_list_has_no_segment(tmp_path):
     _cast(tmp_path / 'set')

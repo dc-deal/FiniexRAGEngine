@@ -100,7 +100,8 @@ def prose_words(text: BriefingText) -> int:
     top and are not the model's to shorten."""
     parts: List[str] = [text.intro, text.outro, *text.more, *text.tech_more, *text.week_ahead, *text.today]
     parts += [line.text for line in text.editorial]
-    parts += [topic.title for topic in text.topics] + [line.text for topic in text.topics for line in topic.lines]
+    parts += [f'{topic.title} {topic.summary}' for topic in text.topics]
+    parts += [line.text for topic in text.topics for line in topic.lines]
     parts += [line.text for line in text.off_record]
     if text.field_report is not None:
         parts.append(text.field_report.text)
@@ -371,18 +372,21 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
                 + said(text.editorial) + signatures(mascot))
 
     def week() -> str:
-        """The weekly edition's topics: each its headline, the dialogue, and under it the stories it covers in the
-        order they arrived — each its own headline before its source line, so a reader knows which link is which
-        story — a hairline between two topics."""
+        """The weekly edition's topics: each its picture beside the headline (where one was found), the summary of
+        what the report was, the dialogue, and under it the stories it covers in the order they arrived — each its
+        own headline before its source line, so a reader knows which link is which story — a hairline between two
+        topics."""
         divider = f'<div class="fx-divider" style="border-top:1px solid {c["divider"]};margin:0 0 16px"></div>'
         return section(labels['week']) + divider.join(
-            f'<p {css("text", "font-weight:600;font-size:17px;margin:0 0 6px")}>{escape(unmarked(topic.title))}</p>'
+            tile(images.get(('topics', index)))
+            + f'<p {css("text", "font-weight:600;font-size:17px;margin:0 0 6px")}>{escape(unmarked(topic.title))}</p>'
+            + (f'<p {css("text", "margin:0 0 10px")}>{escape(unmarked(topic.summary))}</p>' if topic.summary else '')
             + said(topic.lines)
             + f'<div style="margin:2px 0 18px">' + ''.join(
                 f'<p {css("meta", "margin:0 0 3px;font-size:12px")}><span style="font-weight:600">'
                 f'{escape(unmarked(story.headline))}</span> · {meta(story)}</p>'
                 for story in arrived(topic)) + '</div>'
-            for topic in text.topics)
+            for index, topic in enumerate(text.topics))
 
     def is_new(story: BriefingItem) -> bool:
         """A weekly story that came after the daily's last issue — new to the reader."""
@@ -522,7 +526,7 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
         # The weekly edition: its topics with their dialogue and source lines, the closing segment, both names.
         plain += ['', labels['week'].upper()]
         for topic in text.topics:
-            plain += [f'- {unmarked(topic.title)}']
+            plain += [f'- {unmarked(topic.title)}'] + ([f'  {unmarked(topic.summary)}'] if topic.summary else [])
             plain += [f'  {who(line.speaker) or line.speaker}: {unmarked(line.text)}' for line in topic.lines]
             plain += [plain_meta(story, headline=unmarked(story.headline)) for story in arrived(topic)]
         if text.also:
