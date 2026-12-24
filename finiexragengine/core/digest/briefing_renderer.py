@@ -47,6 +47,7 @@ from finiexragengine.types.digest_types import (
     InlineImage,
     MascotPicture,
     MascotShown,
+    ResearchNote,
     StoryImage,
     StoryTile,
     WrittenItem,
@@ -381,7 +382,7 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
             tile(images.get(('topics', index)))
             + f'<p {css("text", "font-weight:600;font-size:17px;margin:0 0 6px")}>{escape(unmarked(topic.title))}</p>'
             + (f'<p {css("text", "margin:0 0 10px")}>{escape(unmarked(topic.summary))}</p>' if topic.summary else '')
-            + said(topic.lines)
+            + said(topic.lines) + web_note(topic.research)
             + f'<div style="margin:2px 0 18px">' + ''.join(
                 f'<p {css("meta", "margin:0 0 3px;font-size:12px")}><span style="font-weight:600">'
                 f'{escape(unmarked(story.headline))}</span> · {meta(story)}</p>'
@@ -392,6 +393,20 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
                 f'{escape(local_time(later.published_at, config))}</p>'
                 for later in topic.since_then) + '</div>'
             for index, topic in enumerate(text.topics))
+
+    def web_note(note: Optional[ResearchNote]) -> str:
+        """The second correspondent's web note under a topic's dialogue, set apart by a rule at its side: her label,
+        the cited sentences, then the sources by site, linked."""
+        if note is None:
+            return ''
+        name = mascot.co_name if mascot is not None and mascot.co_name else ''
+        label = labels['research'].replace('{name}', name).strip()
+        sources = ' · '.join(link(source.url, source.site) for source in note.sources)
+        return (f'<div class="fx-rule" style="margin:2px 0 12px;padding:2px 0 2px 12px;'
+                f'border-left:3px solid {c["accent"]}">'
+                f'<p {css("meta", "margin:0 0 4px;font-size:12px;font-weight:600")}>{escape(label)}</p>'
+                f'<p {css("text", "margin:0 0 4px")}>{escape(" ".join(note.sentences))}</p>'
+                f'<p {css("meta", "margin:0;font-size:12px")}>{sources}</p></div>')
 
     def is_new(story: BriefingItem) -> bool:
         """A weekly story that came after the daily's last issue — new to the reader."""
@@ -533,6 +548,10 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
         for topic in text.topics:
             plain += [f'- {unmarked(topic.title)}'] + ([f'  {unmarked(topic.summary)}'] if topic.summary else [])
             plain += [f'  {who(line.speaker) or line.speaker}: {unmarked(line.text)}' for line in topic.lines]
+            if topic.research is not None:
+                name = mascot.co_name if mascot is not None and mascot.co_name else ''
+                plain += [f'  {labels["research"].replace("{name}", name).strip()}: {" ".join(topic.research.sentences)}',
+                          '  ' + ' · '.join(source.url for source in topic.research.sources)]
             plain += [plain_meta(story, headline=unmarked(story.headline)) for story in arrived(topic)]
             plain += ['  ' + ' · '.join(part for part in (labels['since_then'], unmarked(later.title), later.site,
                                                           local_time(later.published_at, config), later.url) if part)

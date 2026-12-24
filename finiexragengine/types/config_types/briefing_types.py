@@ -58,6 +58,7 @@ DEFAULT_LABELS: Dict[str, str] = {
     'off_record': 'Off the record',
     'new': 'new',                                       # a weekly story that came after the daily's last issue
     'since_then': 'Since then',                         # a later feed article a weekly topic told
+    'research': '{name} checked the web',               # the second correspondent's web note under a weekly topic
 }
 
 
@@ -148,6 +149,24 @@ class BriefingSinceThenConfig(BaseModel):
     after_hours: int = Field(default=12, ge=0, le=72)
 
 
+class BriefingResearchConfig(BaseModel):
+    """The web research in the weekly edition: for each topic the second correspondent looks up what became of it
+    and how people reacted, in one call with the provider's web search, after the topics are written. A paid call
+    per topic (the searches are billed per call, their results as input tokens), so it is off until a deployment
+    switches it on. Her note stands apart from the dialogue, whose facts come only from the engine's own data, and
+    keeps only the sentences a returned citation carries."""
+    enabled: bool = False
+    model: str = ''                             # '' = the briefing's own model
+    prompt_name: str = 'briefing_research'
+    prompt_version: int = Field(default=1, ge=1)
+    # Asked of the provider per call; not a hard cap (three searches were measured under a cap of two), so the
+    # census counts what ran.
+    max_searches: int = Field(default=2, ge=1, le=5)
+    context_size: Literal['low', 'medium', 'high'] = 'low'
+    max_sentences: int = Field(default=3, ge=1, le=5)        # the note keeps at most this many cited sentences
+    blocked_domains: List[str] = Field(default_factory=list)  # never searched ([] = no filter)
+
+
 class BriefingWeeklyConfig(BaseModel):
     """The weekly edition (`format: weekly`): the week's most covered stories talked through by the persona and the
     second correspondent, a topic at a time, then a short personal segment "off the record". The window is the
@@ -158,6 +177,7 @@ class BriefingWeeklyConfig(BaseModel):
     # The closing segment's topics, taken in turn — the next after the one the last edition used ([] = no segment).
     personal_topics: List[BriefingPersonalTopic] = Field(default_factory=list)
     since_then: BriefingSinceThenConfig = Field(default_factory=BriefingSinceThenConfig)
+    research: BriefingResearchConfig = Field(default_factory=BriefingResearchConfig)
 
 
 class BriefingConfig(BaseModel):

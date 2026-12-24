@@ -4,7 +4,7 @@
 CostRecorder (ISSUE_23), so every LLM eval reports its spend.
 """
 from dataclasses import dataclass, field
-from typing import Any, Dict, Generic, Literal, Optional, Tuple, TypeVar, get_args
+from typing import Any, Dict, Generic, List, Literal, Optional, Tuple, TypeVar, get_args
 
 T = TypeVar('T')
 
@@ -31,6 +31,28 @@ class LlmUsage:
     @property
     def total_tokens(self) -> int:
         return self.prompt_tokens + self.completion_tokens
+
+
+@dataclass(frozen=True)
+class ResearchCitation:
+    """One source a researched answer cites: its address and title, and the span of the answer's text that carries
+    the citation (`[start, end)`, as the provider marks it)."""
+    url: str
+    title: str
+    start: int
+    end: int
+
+
+@dataclass
+class ResearchAnswer:
+    """A researched answer: the text the model wrote from its web searches, the sources it cited, how many searches
+    it ran (each one billed), its token usage, the served model and what it cost (tokens plus the searches)."""
+    text: str
+    citations: List[ResearchCitation] = field(default_factory=list)
+    searches: int = 0
+    usage: LlmUsage = field(default_factory=LlmUsage)
+    model: str = ''
+    usd: float = 0.0
 
 
 @dataclass

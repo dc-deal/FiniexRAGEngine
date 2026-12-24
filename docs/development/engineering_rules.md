@@ -55,7 +55,8 @@ This repository is public, and from 2026-10-11 it carries **the engine, not our 
   `github_issues/release_notes/<tag>.md` — check there for orientation on what a past
   version delivered.
 - **Every release re-checks the token prices.** The USD on every report, every `cost_log` row and
-  every envelope is derived from a hand-maintained table (`pricing.models`) — the vendor publishes
+  every envelope is derived from a hand-maintained table (`pricing.models`, and the per-call fees beside the
+  tokens in `pricing.tools`) — the vendor publishes
   no pricing API, so nothing detects a change on its own. So a release holds the table against the
   vendor's published rates and stamps `pricing.checked` with that date; the cost report renders the
   date and its age on every run. **An unchanged table still gets a fresh date** — "verified today,

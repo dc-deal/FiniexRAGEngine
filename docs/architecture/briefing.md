@@ -352,6 +352,26 @@ census. The told articles stand under the topic's source lines, `Since then · <
 they are not counted as prose. The census adds `since then: 9 found for 6 of 14 stories · 3 told in 2 topics`, and
 the kept record holds the told articles per topic.
 
+**Her web note.** What became of a story outside the feeds — what officials, experts and the public said — is a
+question for the web. With `weekly.research.enabled` the second correspondent looks it up once the topics are
+written: one call per topic to a research provider (`AbstractResearchProvider`; the OpenAI one uses the Responses
+API and its `web_search` tool), in her voice, with her card, the topic's title, its summary and when it was reported
+(the public instruction `prompts/briefing_research/`, v1): one to `max_sentences` (3) short sentences about what
+happened or was said after the report, each resting on a source it cites — or NOTHING. The answer brings facts from
+outside the engine, so it never enters the dialogue, whose facts come only from the engine's own data; it stands
+under the dialogue, set apart by a rule in the accent colour, her label (`{name} checked the web`), the sentences,
+and the sources by site, linked. The code keeps only what a citation carries: the link marks the provider writes into
+the text are taken out, each citation is attached to the sentence it stands in or follows, a sentence without one is
+dropped and counted, at most `max_sentences` are kept, an address loses its tracking parameters and only https counts.
+A failed call costs its topic the note, never the edition; the note is not counted as prose. **It is paid per
+search**: the tool bills each call (`pricing.tools.web_search_per_1k_calls`, $10 per thousand on the vendor's page,
+read 2026-12-24) and the search results the model reads come back as input tokens at the model's rate — measured
+at 17–19k input tokens, three searches and about 13 s for one topic. `max_searches` (2) is asked of the provider but
+was measured not to hold (three searches under a cap of two), so the census counts the searches that ran: `web: 5
+topics · 4 found · 14 searches · 2 sentences dropped (no citation) · $0.3300`, the issue's cost includes it, the cost
+log holds one row per answer with the fee in its USD, and the kept record holds each note. `model` ('' = the
+briefing's), `context_size` and `blocked_domains` are the deployment's to set; it is off by default.
+
 **Off the record.** `weekly.personal_topics` is a list of everyday topics (`topic`, an optional `hint` and
 `picture`), told as the
 life of two machines — sleep as a maintenance window, a holiday as a day the scheduler skips. The code chooses
@@ -371,7 +391,7 @@ before the same source line a daily story has — so a reader knows which link i
 follows with its lines, and both signatures close the edition. The plain-text twin carries the same order. The
 census line adds `weekly: 5 topics (7 stories, 2 late) · summaries 5, 190 words · also 5 (2 late) · dialogue 13
 lines, 370 words · off the record: <topic>, 4 lines (pair.<id>)` (and `images 4/5 (…)` with pictures per topic, and
-`since then: …` when it is looked for),
+`since then: …` and `web: …` when they run),
 and names what the code dropped; the kept record holds the listed stories as
 `weekly.also`. A public example beside the daily one:
 `configs/briefings/example_weekly.json`, written by Dot and Dash.

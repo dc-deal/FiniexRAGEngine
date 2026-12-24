@@ -62,6 +62,7 @@ from finiexragengine.core.digest.mail_sender import MailDelivery, MailSender, re
 from finiexragengine.core.digest.mascot import INTRO_MOMENTS, WEEKEND, Mascot, cast_problems
 from finiexragengine.core.digest.since_then import since_then_candidates
 from finiexragengine.core.digest.story_images import StoryImages, person_in_headline
+from finiexragengine.core.digest.weekly_research import WeeklyResearch
 from finiexragengine.core.digest.story_matcher import (
     StoryMatcher,
     envelope_rows,
@@ -69,6 +70,7 @@ from finiexragengine.core.digest.story_matcher import (
     mail_message_id,
     split_sources,
 )
+from finiexragengine.core.llm.openai_research_provider import OpenAIResearchProvider
 from finiexragengine.core.llm.prompt_builder import PromptBuilder
 from finiexragengine.core.llm.provider_factory import build_provider
 from finiexragengine.core.mail.mail_store import MailStore
@@ -144,7 +146,8 @@ class BriefingJob:
                  mail_store: MailStore, feed_source_ids: Sequence[str], writer: BriefingWriter,
                  sender: Optional[MailDelivery], envelope_reader: EnvelopeReader = envelope_rows,
                  images: Optional[StoryImages] = None, mascot: Optional[Mascot] = None,
-                 co_mascot: Optional[Mascot] = None, daily: Optional[BriefingConfig] = None) -> None:
+                 co_mascot: Optional[Mascot] = None, daily: Optional[BriefingConfig] = None,
+                 research: Optional[WeeklyResearch] = None) -> None:
         self._config = config
         self._database_url = database_url
         self._store = store
@@ -157,6 +160,7 @@ class BriefingJob:
         self._mascot = mascot                   # the persona's pictures, with `persona` on
         self._co_mascot = co_mascot             # the second correspondent's, with `persona.co` on
         self._daily = daily                     # the daily a weekly edition follows (`weekly.daily_briefing`)
+        self._research = research               # the weekly edition's web note, with `weekly.research` on
         self._directory = Path(config.output_dir) / config.briefing_id
         self._state = BriefingState(self._directory)
 
@@ -555,11 +559,23 @@ class BriefingJob:
             text, result.fallbacks = complete_text(selection, None, config)
             text, _dropped = self._settle(text, window)
             issue = render_issue(selection, text, config, now)
+        researched = False
+        if result.weekly is not None and self._research is not None and text.topics:
+            # The second correspondent's web note per topic: after the words are settled, outside the word count.
+            today = f'{issue_date(config, now)} {local.year}'
+            text, run = timer.time('research', lambda: self._research.run(text, selection, today))
+            census = result.weekly
+            census.research_looked, census.research_topics, census.research_found = True, run.topics, run.found
+            census.research_searches, census.research_dropped = run.searches, run.dropped
+            census.research_failed, census.research_usd = run.failed, run.usd
+            result.usd = round(result.usd + run.usd, 6)
+            result.notes.extend(run.notes)
+            researched = run.found > 0
         found: Dict[Tuple[str, int], StoryTile] = {}
         mascot = self._mascot_shown(text, result)
         if result.weekly is not None:
             self._count_week(text, selection, week, result.weekly)
-        if config.shows_images or mascot is not None:
+        if config.shows_images or mascot is not None or researched:
             # Images for the chosen text only — the word count never depended on them — then the issue once more,
             # with its bold phrases, tiles and the mascot's pictures.
             if config.shows_images and self._images is not None:
@@ -717,7 +733,9 @@ class BriefingJob:
                                             **({'since_then': [{'title': later.title, 'url': later.url,
                                                                 'published_at': later.published_at.isoformat()}
                                                                for later in topic.since_then]}
-                                               if topic.since_then else {})}
+                                               if topic.since_then else {}),
+                                            **({'research': topic.research.model_dump()}
+                                               if topic.research is not None else {})}
                                            for topic in text.topics],
                                 'also': text.also,
                                 'personal_topic': weekly.personal_topic if text.off_record else '',
@@ -782,6 +800,11 @@ def format_census(result: BriefingRunResult) -> str:
         if week.since_looked:
             line += (f' · since then: {week.since_found} found for {week.since_stories} of {week.since_of} stories'
                      f' · {week.since_told} told in {week.since_topics} topics')
+        if week.research_looked:
+            line += (f' · web: {week.research_topics} topics · {week.research_found} found · '
+                     f'{week.research_searches} searches · {week.research_dropped} sentences dropped (no citation)'
+                     + (f' · {week.research_failed} failed' if week.research_failed else '')
+                     + f' · ${week.research_usd:.4f}')
         line += f' · dialogue {week.lines} lines, {week.words} words'
         line += (f' · off the record: {week.personal_topic}, {week.off_record_lines} lines '
                  f'({week.pair_picture or "no picture"})' if week.off_record_lines else ' · off the record —')
@@ -871,7 +894,23 @@ def build_briefing_job(manager: AppConfigManager, database_url: str, briefing_id
     # resolver makes requests to Wikimedia, which a briefing without them never does.
     images = (StoryImages(ImageCache(Path(briefing.image_cache_dir)), contact=briefing.image_contact,
                           deadline_seconds=briefing.image_deadline_seconds) if briefing.shows_images else None)
+    research = None
+    if briefing.format == 'weekly' and briefing.weekly.research.enabled:
+        # The web note: its own model (the briefing's by default), its own instruction, billed per search.
+        setting = briefing.weekly.research
+        model = setting.model or briefing.model
+        if allowed and model not in allowed:
+            raise ConfigurationError(f"briefing '{briefing_id}': research model '{model}' is not in "
+                                     f'llm.allowed_models {allowed}')
+        provider_of_research = OpenAIResearchProvider(
+            config.llm, model, max_searches=setting.max_searches, context_size=setting.context_size,
+            per_1k_calls=config.pricing.tools.web_search_per_1k_calls, price=config.pricing.models.get(model),
+            blocked_domains=setting.blocked_domains, cost_recorder=CostRecorder(database_url, config.pricing),
+            section='briefing_research', pipeline_id=briefing_id, budget_guard=budget_guard)
+        research = WeeklyResearch(provider_of_research, PromptBuilder(manager.get_prompt_dirs()), briefing,
+                                  co_card, (briefing.persona.co.name or co_mascot.name) if co_mascot is not None
+                                  else '')
     return BriefingJob(briefing, database_url=database_url, store=store, mail_store=MailStore(database_url),
                        feed_source_ids=feed_ids, writer=writer,
                        sender=MailSender(account) if account is not None else None, images=images,
-                       mascot=mascot, co_mascot=co_mascot, daily=daily)
+                       mascot=mascot, co_mascot=co_mascot, daily=daily, research=research)

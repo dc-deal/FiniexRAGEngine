@@ -424,6 +424,25 @@ class FollowedWeeklyAnswer(LedWeeklyAnswer):
     topics: List[FollowedWeeklyTopic]  # type: ignore[assignment]
 
 
+class ResearchSource(BaseModel):
+    """A web source the second correspondent's note cites: its address (tracking parameters removed), its site and
+    the title the provider gave."""
+    model_config = ConfigDict(extra='forbid')
+
+    url: str
+    site: str
+    title: str = ''
+
+
+class ResearchNote(BaseModel):
+    """What the second correspondent found on the web about a weekly topic: only the sentences a returned citation
+    carries, and the sources they cite."""
+    model_config = ConfigDict(extra='forbid')
+
+    sentences: List[str]
+    sources: List[ResearchSource]
+
+
 class SinceThenLink(BaseModel):
     """A later feed article a topic told, as the renderer shows it: its headline, its site, when it was published,
     and its address ('' when its source is never linked)."""
@@ -447,6 +466,7 @@ class WrittenTopic(BaseModel):
     summary: str = ''
     images: List[ImageSubject] = []
     since_then: List[SinceThenLink] = []          # what became of it, from the feeds (v5; [] = none told)
+    research: Optional[ResearchNote] = None       # what the web said since (None = not looked up, or nothing)
 
 
 @dataclass(frozen=True)
@@ -631,6 +651,15 @@ class WeeklyCensus:
     since_of: int = 0
     since_told: int = 0
     since_topics: int = 0
+    # The web research: whether it ran, the topics asked, those with a note, the searches billed, the sentences
+    # dropped for want of a citation, the calls that failed and what it all cost.
+    research_looked: bool = False
+    research_topics: int = 0
+    research_found: int = 0
+    research_searches: int = 0
+    research_dropped: int = 0
+    research_failed: int = 0
+    research_usd: float = 0.0
     personal_topic: str = ''
     off_record_lines: int = 0
     pair_picture: str = ''              # the picture of the two above the segment ('' = none)

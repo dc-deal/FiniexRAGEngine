@@ -13,6 +13,7 @@ from finiexragengine.core.digest.briefing_job import BriefingJob, format_census
 from finiexragengine.core.digest.briefing_renderer import render_issue
 from finiexragengine.core.digest.briefing_writer import BriefingWriter, complete_weekly, weekly_input, weekly_shape
 from finiexragengine.core.digest.mascot import Mascot
+from finiexragengine.core.digest.weekly_research import WeeklyResearch
 from finiexragengine.core.digest.mail_sender import SendResult
 from finiexragengine.core.llm.prompt_builder import PromptBuilder
 from finiexragengine.core.observability.stage_timer import StageTimer
@@ -37,7 +38,8 @@ from finiexragengine.types.digest_types import (
     WrittenBriefing,
 )
 from finiexragengine.types.article_types import Article, ScoredArticle
-from finiexragengine.types.llm_types import LlmCompletion, LlmUsage
+from finiexragengine.exceptions.ragengine_errors import LLMTimeoutError
+from finiexragengine.types.llm_types import LlmCompletion, LlmUsage, ResearchAnswer, ResearchCitation
 
 UTC = timezone.utc
 _PROMPTS = Path(__file__).resolve().parents[2] / 'prompts'
@@ -262,11 +264,11 @@ class _Sender:
 class _WeeklyJob(BriefingJob):
     def __init__(self, config: BriefingConfig, writer: _Writer, daily: Optional[BriefingConfig] = None,
                  sender: Optional[_Sender] = None, images: Optional[object] = None,
-                 store: Optional[object] = None) -> None:
+                 store: Optional[object] = None, research: Optional[WeeklyResearch] = None) -> None:
         directory = Path(config.persona.assets)
         super().__init__(config, database_url='unused', store=store, mail_store=None, feed_source_ids=['wire'],
                          writer=writer, sender=sender, mascot=Mascot(directory), co_mascot=Mascot(directory, 'ana'),
-                         daily=daily, images=images)
+                         daily=daily, images=images, research=research)
 
     def select(self, now: datetime, timer: Optional[StageTimer] = None) -> BriefingSelection:
         return _selection()
@@ -498,6 +500,57 @@ def test_an_edition_looks_up_what_came_after_its_stories_and_counts_what_it_told
     quiet = _WeeklyJob(_config(tmp_path, prompt_version=5), _Writer(_followed_answer([], [])), store=_Later()).run(
         _SATURDAY + timedelta(days=7), send=False)
     assert 'since then' not in format_census(quiet)
+
+
+# ── the web note ─────────────────────────────────────────────────────────────
+
+class _Researcher:
+    """A research provider: one cited answer with an uncited sentence, then a timeout."""
+
+    def __init__(self) -> None:
+        self.prompts: List[str] = []
+
+    def research(self, prompt: str) -> ResearchAnswer:
+        self.prompts.append(prompt)
+        if len(self.prompts) > 1:
+            raise LLMTimeoutError('slow')
+        mark = '([e.test](https://e.test/a?utm_source=openai))'
+        text = f'By Friday, an economist called the pause brave. {mark} I liked that.'
+        start = text.index(mark)
+        return ResearchAnswer(text=text, searches=3, usd=0.04, citations=[
+            ResearchCitation(url='https://e.test/a?utm_source=openai', title='E', start=start, end=start + len(mark))])
+
+
+def test_her_web_note_stands_between_the_dialogue_and_the_sources_and_the_census_counts_its_cost(tmp_path):
+    _cast(tmp_path / 'set')
+    config = _config(tmp_path, prompt_version=5, weekly={'topics': 2, 'daily_briefing': 'day',
+                                                          'personal_topics': [{'topic': 'Sleep'}],
+                                                          'research': {'enabled': True}})
+    assert not _config(tmp_path).weekly.research.enabled                       # off until switched on
+    researcher = _Researcher()
+    research = WeeklyResearch(researcher, PromptBuilder(_PROMPTS), config, tmp_path / 'CO.md', 'Ana')
+    result = _WeeklyJob(config, _Writer(_answer()), research=research).run(_SATURDAY, send=False)
+    assert len(researcher.prompts) == 2 and 'Topic: Banks wait, and a summit ends' in researcher.prompts[0]
+    line = format_census(result)
+    assert ('web: 2 topics · 1 found · 3 searches · 1 sentences dropped (no citation) · 1 failed · $0.0400'
+            in line)
+    assert '$0.0900' in line                                                    # the writing call and the note
+    assert 'research failed for "A merger late on Friday": LLMTimeoutError: slow' in line
+    page = Path(result.preview).read_text(encoding='utf-8')
+    assert (page.index('And the summit closed.</p>') < page.index('Ana checked the web')
+            < page.index('By Friday, an economist called the pause brave.</p>') < page.index('Rates headline</span>'))
+    assert '<a href="https://e.test/a"' in page and 'I liked that' not in page and 'utm_source' not in page
+    assert page.count('checked the web') == 1
+    text, _dropped = complete_weekly(_selection(), _answer(), config)
+    noted, _run = WeeklyResearch(_Researcher(), PromptBuilder(_PROMPTS), config, tmp_path / 'CO.md', 'Ana').run(
+        text, _selection(), 'Saturday')
+    issue = render_issue(_selection(), noted, config, _SATURDAY)
+    assert '  lead: The bank held.\n  co: And the summit closed.\n  checked the web: By Friday' in issue.text  # no cast
+    assert '  https://e.test/a\n  Rates headline' in issue.text
+    assert issue.words == render_issue(_selection(), text, config, _SATURDAY).words     # not counted as prose
+    record = json.loads(Path(result.preview).with_suffix('.json').read_text(encoding='utf-8'))
+    assert record['weekly']['topics'][0]['research']['sources'][0]['url'] == 'https://e.test/a'
+    assert 'research' not in record['weekly']['topics'][1]
 
 
 def test_a_topic_the_list_no_longer_holds_starts_it_again_and_an_empty_list_has_no_segment(tmp_path):

@@ -103,6 +103,9 @@
         "output_per_1k": 0.01
       }
     },
+    "tools": {
+      "web_search_per_1k_calls": 10.0
+    },
     "probe": {
       "enabled": false,
       "source_url": "https://developers.openai.com/api/docs/pricing",

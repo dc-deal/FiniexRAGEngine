@@ -228,6 +228,13 @@ class PricingProbeConfig(BaseModel):
     epsilon_pct: float = 1.0
 
 
+class ToolPrices(BaseModel):
+    """Fees a call costs beside its tokens. The web search tool bills per call, and the search results the model
+    reads are billed as input tokens at the model's own rate on top (the vendor's pricing page, read 2026-12-24:
+    $10.00 per 1k calls)."""
+    web_search_per_1k_calls: float = Field(default=10.0, ge=0.0)
+
+
 class PricingConfig(BaseModel):
     """Per-model token prices — the reproducible basis for deriving USD from usage."""
     currency: str = 'USD'
@@ -245,6 +252,7 @@ class PricingConfig(BaseModel):
     checked: Optional[date] = date(2026, 12, 12)
     models: Dict[str, ModelPrice] = Field(
         default_factory=lambda: dict(_DEFAULT_MODEL_PRICES))
+    tools: ToolPrices = Field(default_factory=ToolPrices)
     # The guard that checks the table above (ISSUE_67). It never writes into it — `price_cli
     # --apply` does, with a human confirming.
     probe: PricingProbeConfig = Field(default_factory=PricingProbeConfig)

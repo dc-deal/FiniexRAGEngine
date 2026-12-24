@@ -94,7 +94,8 @@ Copy [`configs/briefings/example.json`](../../configs/briefings/example.json) in
   `weekly` sets the most topics, the daily it follows (a story that came after that daily's last issue is new to
   its readers) and the list of everyday topics, one a week in turn. `weekly.since_then` (v5) lets the second
   correspondent tell what became of a topic, from the feed articles that came after its stories — found without a
-  call, the told ones linked under the topic. `configs/briefings/example_weekly.json` is a
+  call, the told ones linked under the topic. `weekly.research` lets her look each topic up on the web as well —
+  a paid call per topic, a few cited sentences under the dialogue — and is off until you switch it on. `configs/briefings/example_weekly.json` is a
   whole example with Dot and Dash; switch it on like the daily, with `user_configs/briefings/example_weekly.json`.
 - `skip_dates`: days without an issue, such as public holidays (`["2026-12-25", "2027-01-01"]`). The issue after
   one covers it too.
