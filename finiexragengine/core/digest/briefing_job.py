@@ -909,7 +909,8 @@ def build_briefing_job(manager: AppConfigManager, database_url: str, briefing_id
             section='briefing_research', pipeline_id=briefing_id, budget_guard=budget_guard)
         research = WeeklyResearch(provider_of_research, PromptBuilder(manager.get_prompt_dirs()), briefing,
                                   co_card, (briefing.persona.co.name or co_mascot.name) if co_mascot is not None
-                                  else '')
+                                  else '',
+                                  lead_name=(briefing.persona.name or mascot.name) if mascot is not None else '')
     return BriefingJob(briefing, database_url=database_url, store=store, mail_store=MailStore(database_url),
                        feed_source_ids=feed_ids, writer=writer,
                        sender=MailSender(account) if account is not None else None, images=images,

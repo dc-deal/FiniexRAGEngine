@@ -356,8 +356,13 @@ the kept record holds the told articles per topic.
 question for the web. With `weekly.research.enabled` the second correspondent looks it up once the topics are
 written: one call per topic to a research provider (`AbstractResearchProvider`; the OpenAI one uses the Responses
 API and its `web_search` tool), in her voice, with her card, the topic's title, its summary and when it was reported
-(the public instruction `prompts/briefing_research/`, v1): one to `max_sentences` (3) short sentences about what
-happened or was said after the report, each resting on a source it cites — or NOTHING. The answer brings facts from
+(the public instruction `prompts/briefing_research/`, v2): one to `max_sentences` (3) short sentences about what
+happened or was said after the report, each resting on a source it cites — or NOTHING. From v2 the instruction is
+also given the topic's dialogue, one line per turn by the speakers' names, so the note adds to what the reader has
+just read instead of repeating it — in the first server run a note retold a line the dialogue had taken from a later
+feed article — and it names only people and bodies in a public role: a private person or an account is described
+("one commenter on X"), never named or given by handle, and one private voice alone is no reaction (v1 named both in
+its first run; it renders as it was, without the dialogue). The answer brings facts from
 outside the engine, so it never enters the dialogue, whose facts come only from the engine's own data; it stands
 under the dialogue, set apart by a rule in the accent colour, her label (`{name} checked the web`), the sentences,
 and the sources by site, linked. The code keeps only what a citation carries: the link marks the provider writes into

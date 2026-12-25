@@ -3,7 +3,9 @@
 After the topics are written, each one goes to a research provider (`AbstractResearchProvider`): the model searches
 the web for what happened or was said after the report and answers in a few sentences in her voice, citing its
 sources. The answer brings facts from outside the engine, so it never enters the dialogue, whose facts come only
-from the engine's own data; it stands apart under the dialogue, and the code keeps only what a citation carries:
+from the engine's own data; it stands apart under the dialogue. The instruction is given the topic's dialogue as
+the reader has just read it (from `briefing_research` v2 on; an earlier version ignores it), so the note adds to it
+instead of repeating it. The code keeps only what a citation carries:
 
 - the citation marks the provider writes into the text (`([site](address))`) are taken out, and each citation is
   attached to the sentence it stands in or right after;
@@ -158,25 +160,31 @@ class WeeklyResearch:
     citations carry."""
 
     def __init__(self, provider: AbstractResearchProvider, prompts: PromptBuilder, config: BriefingConfig,
-                 co_card: Optional[Path], co_name: str) -> None:
+                 co_card: Optional[Path], co_name: str, lead_name: str = '') -> None:
         self._provider = provider
         self._prompts = prompts
         self._config = config
         self._research = config.weekly.research
         self._co_name = co_name
+        self._lead_name = lead_name
         # Resolved once: a missing template or card fails at assembly, not on the morning of an edition.
         prompts.metadata(self._research.prompt_name, str(self._research.prompt_version))
         self._co_card = Path(co_card).read_text(encoding='utf-8') if co_card is not None else ''
 
     def prompt(self, topic: WrittenTopic, selection: BriefingSelection, today: str) -> str:
-        """The instruction for one topic: her card, the topic's title and summary, when it was reported, today."""
+        """The instruction for one topic: her card, the topic's title and summary, when it was reported, the
+        topic's dialogue (one line per turn, by name), today."""
         items = selection.numbered()
         reported = ', '.join(local_time(items[index].sent_at, self._config)
                              for index in topic.stories if items[index].sent_at is not None)
         summary = topic.summary or items[topic.stories[0]].facts
+        # The dialogue as the reader has just read it, so the note can leave out what was already said in it.
+        told = '\n'.join(f'{self._co_name if line.speaker == "co" else (self._lead_name or "Lead")}: {line.text}'
+                         for line in topic.lines)
         return self._prompts.render(self._research.prompt_name, str(self._research.prompt_version),
                                     co=self._co_card, co_name=self._co_name, title=topic.title, summary=summary,
-                                    reported=reported, today=today, max_sentences=self._research.max_sentences)
+                                    reported=reported, told=told, today=today,
+                                    max_sentences=self._research.max_sentences)
 
     def run(self, text: BriefingText, selection: BriefingSelection, today: str) -> Tuple[BriefingText, ResearchRun]:
         """The text with each topic's note where one was found, and what the research did."""

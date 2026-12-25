@@ -90,7 +90,7 @@ def test_one_call_per_topic_in_her_voice_and_a_failed_call_costs_only_its_note(t
     story = BriefingItem(headline='Bank holds', facts='The bank held its rate.', source_name='Paper',
                          sent_at=_SATURDAY - timedelta(days=4))
     selection = BriefingSelection(since=_SATURDAY - timedelta(days=7), until=_SATURDAY, stories=1, top=[story])
-    line = [EditorialLine(speaker='lead', text='It held.')]
+    line = [EditorialLine(speaker='lead', text='It held.'), EditorialLine(speaker='co', text='And the yen barely moved.')]
     text = BriefingText(intro='Good morning.', top=[], more=[], tech=[], tech_more=[], week_ahead=[], today=[],
                         outcomes=[], topics=[WrittenTopic(title='The bank holds', stories=[0], lines=line,
                                                           summary='On Tuesday the bank held its rate.'),
@@ -98,9 +98,13 @@ def test_one_call_per_topic_in_her_voice_and_a_failed_call_costs_only_its_note(t
     cited = _answer('By Friday, one economist called the pause brave. ([e.test](https://e.test/a))',
                     ('https://e.test/a', '([e.test](https://e.test/a))'), searches=3)
     provider = _Provider(cited, LLMTimeoutError('slow'))
-    research = WeeklyResearch(provider, PromptBuilder(_PROMPTS), config, tmp_path / 'CO.md', 'Ana')
+    research = WeeklyResearch(provider, PromptBuilder(_PROMPTS), config, tmp_path / 'CO.md', 'Ana', lead_name='Kit')
     written, run = research.run(text, selection, 'Saturday, 5 December 2026')
     prompt = provider.prompts[0]
+    # v2 (the default) reads the topic's dialogue by name, so the note leaves out what the reader has just read.
+    assert 'has just read this dialogue about it' in prompt
+    assert 'Kit: It held.\nAna: And the yen barely moved.' in prompt
+    assert 'Never name a private person' in prompt
     assert 'You are Ana' in prompt and 'She checks what people said.' in prompt
     assert 'Topic: The bank holds' in prompt and '(Tue 08:00): On Tuesday the bank held its rate.' in prompt
     assert 'Today is Saturday, 5 December 2026' in prompt and 'Write 1 to 2 short sentences' in prompt
@@ -109,3 +113,16 @@ def test_one_call_per_topic_in_her_voice_and_a_failed_call_costs_only_its_note(t
     assert written.topics[1].research is None
     assert (run.topics, run.found, run.searches, run.failed, run.dropped) == (2, 1, 3, 1, 0)
     assert run.usd == 0.04 and run.notes == ['research failed for "Second topic": LLMTimeoutError: slow']
+
+
+def test_the_first_version_still_renders_as_it_was_and_reads_no_dialogue(tmp_path):
+    config = _config(tmp_path)
+    config = config.model_copy(update={'weekly': config.weekly.model_copy(update={
+        'research': config.weekly.research.model_copy(update={'prompt_version': 1})})})
+    story = BriefingItem(headline='Bank holds', facts='The bank held its rate.', source_name='Paper',
+                         sent_at=_SATURDAY - timedelta(days=4))
+    selection = BriefingSelection(since=_SATURDAY - timedelta(days=7), until=_SATURDAY, stories=1, top=[story])
+    topic = WrittenTopic(title='The bank holds', stories=[0], lines=[EditorialLine(speaker='lead', text='It held.')])
+    prompt = WeeklyResearch(_Provider(), PromptBuilder(_PROMPTS), config, tmp_path / 'CO.md', 'Ana',
+                            lead_name='Kit').prompt(topic, selection, 'Saturday')
+    assert 'Topic: The bank holds' in prompt and 'It held.' not in prompt and 'private person' not in prompt

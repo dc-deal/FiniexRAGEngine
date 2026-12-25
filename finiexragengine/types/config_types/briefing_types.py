@@ -158,7 +158,8 @@ class BriefingResearchConfig(BaseModel):
     enabled: bool = False
     model: str = ''                             # '' = the briefing's own model
     prompt_name: str = 'briefing_research'
-    prompt_version: int = Field(default=1, ge=1)
+    # v2: names only people in a public role and is given the topic's dialogue, so the note does not repeat it.
+    prompt_version: int = Field(default=2, ge=1)
     # Asked of the provider per call; not a hard cap (three searches were measured under a cap of two), so the
     # census counts what ran.
     max_searches: int = Field(default=2, ge=1, le=5)
