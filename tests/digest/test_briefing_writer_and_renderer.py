@@ -471,6 +471,29 @@ def test_a_list_in_the_intro_is_a_list_and_the_models_markdown_never_shows_as_as
     assert '- Washington: a hearing.' in issue.text and '- Rates held' in issue.text
 
 
+def test_the_intro_and_her_report_keep_one_marked_phrase_each_in_bold_with_markup_on(tmp_path):
+    """30 December: the stories carried a bold key phrase and the intro and her report none. With markup on, each
+    paragraph and list line of the intro and of her report keeps its first marked phrase of 2 to 8 words in bold;
+    a second mark, a mark too short or too long and every mark with markup off are dropped, never shown."""
+    config = _co_config(tmp_path, markup=True)
+    strong = '<strong style="font-weight:700">'
+    intro = ('Good morning, **a quiet** start and **another mark**.\n\n- SpaceX wants **Starlink on the Moon** '
+             'soon.\n- Bets came **early**.\n- **Washington:** a hearing.')
+    report = 'My view: the bank wants **time to watch wages**, not **a pause**.'
+    text = _co_text(config, intro=intro, field_report=_co_text(config).field_report.model_copy(update={'text': report}))
+    html = render_issue(_selection(), text, config, _NOW, mascot=_co_shown()).html
+    assert f'Good morning, {strong}a quiet</strong> start and another mark.</p>' in html
+    assert f'<li style="margin:0 0 4px">SpaceX wants {strong}Starlink on the Moon</strong> soon.</li>' in html
+    assert '<li style="margin:0 0 4px">Bets came early.</li>' in html                         # one word: no bold
+    assert f'<li style="margin:0 0 4px">{strong}Washington:</strong> a hearing.</li>' in html  # the label, as before
+    assert f'My view: the bank wants {strong}time to watch wages</strong>, not a pause.</p>' in html
+    assert '**' not in html
+    plain = render_issue(_selection(), text, config, _NOW, mascot=_co_shown()).text
+    assert '**' not in plain and '- SpaceX wants Starlink on the Moon soon.' in plain
+    off = render_issue(_selection(), text, config.model_copy(update={'markup': False}), _NOW, mascot=_co_shown()).html
+    assert 'wants Starlink on the Moon soon.' in off and 'wants time to watch wages, not a pause.' in off
+
+
 def test_a_text_is_cut_at_a_sentence_end_never_mid_word():
     """The model copies what it is given: an outcome line once ended in '… Senator John Kenn'."""
     text = 'Senators rebuked the chief. Both parties joined in. Republican Senator John Kennedy said more.'

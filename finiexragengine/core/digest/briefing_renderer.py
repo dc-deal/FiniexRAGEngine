@@ -210,21 +210,38 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
             parts.append(link(episode.trigger_url, site(episode.trigger_url)))
         return ' · '.join(parts)
 
-    def body_of(written: str, role: str = 'text', style: str = 'margin:0 0 8px', bold: str = '') -> str:
+    def phrase_of(part: str) -> str:
+        """A block with the first phrase the model marked `**like this**` in bold when it is 2 to 8 words — the one
+        thing a skimming reader should catch in a line of the intro's list or in her report, as `bold` is for a
+        story. Every other emphasis is dropped, never shown as asterisks."""
+        found = _EMPHASIS.search(part)
+        phrase = (found.group(1) or found.group(2)) if found is not None else ''
+        if not phrase or not _BOLD_WORDS[0] <= len(phrase.split()) <= _BOLD_WORDS[1]:
+            return escape(unmarked(part))
+        return (escape(unmarked(part[:found.start()])) + f'<strong style="font-weight:700">{escape(phrase)}</strong>'
+                + escape(unmarked(part[found.end():])))
+
+    def body_of(written: str, role: str = 'text', style: str = 'margin:0 0 8px', bold: str = '',
+                phrases: bool = False) -> str:
         """A written text as paragraphs; a run of lines starting '- ' is a list, like the issue's other lists, and
-        a list line's leading `**label**` stays bold — a skimming aid the model meant. Any other Markdown
+        a list line's leading `**label**` stays bold — a skimming aid the model meant. With `phrases` (and markup on),
+        each paragraph and list line keeps its first marked phrase in bold (`phrase_of`). Any other Markdown
         emphasis is dropped, never shown as asterisks."""
         nonlocal bolded
+        marks = phrases and config.markup
         blocks: List[Tuple[str, str]] = []                 # ('p' | 'li', escaped html)
         for part in raw_paragraphs(written):
             if part.startswith('- ') and part[2:].strip():
                 entry = part[2:].strip()
                 lead = _LEAD.match(entry)
+                if lead is None and marks:
+                    blocks.append(('li', phrase_of(entry)))
+                    continue
                 head = (f'<strong style="font-weight:700">{escape(unmarked(lead.group(1)))}</strong> '
                         if lead else '')
                 blocks.append(('li', head + escape(unmarked(entry[lead.end():] if lead else entry))))
             else:
-                blocks.append(('p', escape(unmarked(part))))
+                blocks.append(('p', phrase_of(part) if marks else escape(unmarked(part))))
         parts = [html_part for _kind, html_part in blocks]
         if bold and config.markup:
             parts, found = bold_once(parts, bold)
@@ -348,7 +365,8 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
         return (body_of(text.handover, 'intro', 'margin:0 0 14px')
                 + table(f'<td width="3" style="width:3px;background:{bar}">&nbsp;</td>'
                         f'<td style="padding:2px 0 2px 14px"><p {css("accent", label_style)}>'
-                        f'{escape(text.report_label)}</p>{body_of(report.text, "intro", "margin:0 0 4px")}</td>',
+                        f'{escape(text.report_label)}</p>'
+                        f'{body_of(report.text, "intro", "margin:0 0 4px", phrases=True)}</td>',
                         'margin:0 0 6px', wide=True))
 
     def arrived(topic: WrittenTopic) -> List[BriefingItem]:
@@ -506,7 +524,7 @@ def render_issue(selection: BriefingSelection, text: BriefingText, config: Brief
             f'<h1 {css("text", "font-size:22px;font-weight:600;margin:0 0 6px")}>{escape(subject)}</h1>'
             f'<div class="fx-rule" style="border-top:2px solid {c["accent"]};margin:0 0 14px"></div>'
             + byline(mascot)
-            + body_of(text.intro, 'intro', 'margin:0 0 10px')
+            + body_of(text.intro, 'intro', 'margin:0 0 10px', phrases=True)
             + (week() + also() + off_record() if text.topics else
                field_report()
                + top

@@ -111,6 +111,10 @@ more fields for every written story of top, tech and feeds:
 - `bold`: one phrase copied exactly from the story's text, 2 to 8 words. The renderer marks its first exact
   occurrence, escaped like the text. A phrase not found marks nothing. A title, a source line and the plain-text
   part are never bolded.
+- In the intro and in the second correspondent's field report, which carry no `bold` field, the instruction may mark
+  one phrase per paragraph or list line in the text itself (`**like this**`): the renderer keeps the first marked
+  phrase of 2 to 8 words in bold and drops every other mark, so no asterisk shows. With `markup` off the marks are
+  dropped, and the plain-text part never shows them.
 - `images`: who or what the story is about, every kind that fits, each named the way the English Wikipedia titles
   it. The kinds, in their rank: a `person`, only when the story is about what that person did or what happened to
   them (never a spokesperson who is merely quoted); a `product` with a name of its own (a model, a device line, a
@@ -301,7 +305,9 @@ outro; the report kept to its story's facts and the story texts stayed in the ne
 A briefing with `"format": "weekly"` is a different edition, not a longer issue: the week's top news talked through
 by both correspondents, a topic at a time, and a short exchange "off the record" at the end. Weekend editions that
 look back on the week, and programmes in which two hosts talk the news through, are the formats it follows. It
-needs `persona.co` and an instruction family of its own (the public `prompts/briefing_weekly/`, v5); the daily
+needs `persona.co` and an instruction family of its own (the public `prompts/briefing_weekly/`, v6: v5 with a
+name or term a general reader may not know explained inside the sentence, and no line built around keeping two
+things apart); the daily
 family is refused for it, and the weekly family for a daily issue. Bold phrases stay off; its pictures are a section
 of their own (below).
 
