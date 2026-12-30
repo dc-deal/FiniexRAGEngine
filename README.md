@@ -4,7 +4,7 @@
 
 **A configurable RAG engine that turns unstructured sources into typed trading signals.**
 
-> **Status:** Alpha · `v0.3.5-alpha` · a **live-capable, cost-safe signal producer** —
+> **Status:** Alpha · `v0.3.6-alpha` · a **live-capable, cost-safe signal producer** —
 > background ingest/eval workers on independent cadences over one shared corpus
 > (`--workers`), a hard budget circuit-breaker, an output-consistency guard, and a weekly
 > Telegram report make an *unattended* run safe. `GET /latest` serves the persisted outcome
@@ -14,7 +14,9 @@
 > and a daily briefing that matches the newsletters' stories to the feeds and to the
 > engine's own reactions. v0.3.5 finishes the briefing (light and dark, bold key phrases,
 > rule-bound images, one copy per recipient) and moves every default off the `gpt-5` models
-> OpenAI shut down on 2026-12-11, to their named `gpt-6` successors.
+> OpenAI shut down on 2026-12-11, to their named `gpt-6` successors. v0.3.6 gives the briefing
+> its writers: a mascot correspondent, a second one beside it with field reports and an editorial
+> of two, and a Saturday edition in which both talk the week's top news through.
 
 FiniexRAGEngine fetches unstructured external content (news feeds, blogs, and later
 event/socket streams), retrieves the relevant subset via a vector store, and asks a large
@@ -426,6 +428,15 @@ today, most load-bearing first:
   Wikimedia Commons, cached and baked so a client's dark mode cannot darken it. OpenAI shut the `gpt-5` models
   down on 2026-12-11: every default now names its `gpt-6` successor, and extracts that gave up during an outage can
   be reopened.
+- **Two correspondents and a weekly edition (#145, v0.3.6)**: the briefing can be written by a mascot — a byline
+  with a round portrait for the day's mood, a signature, days off, and no story a recent issue already showed — and
+  by a second correspondent beside it: a short field report on some days, an editorial of two every day, a name on
+  every story, and pictures chosen by code for the place and the scene. On Saturdays an edition of its own looks
+  back on the week: each topic opens with its report and its picture, both talk it through, what became of it is
+  told from later feed articles, and the second correspondent adds a short web note in which every sentence stands
+  on a returned citation, its searches priced per call. The mascot set lives in a repository of its own, is counted
+  at boot against the hashes it was cut with and is served at `/v1/mascot`; kept issues are readable remotely
+  behind a grant.
 - **Foundation — corpus & embeddings (#2, #3, #4, #14, #19)**: RSS ingest into an idempotent,
   shared **pgvector** corpus (store everything, filter at retrieval); OpenAI embeddings
   (`text-embedding-3-small`, 1536 dims) with a query-vector cache; versioned **schema
