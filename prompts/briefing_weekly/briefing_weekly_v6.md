@@ -3,6 +3,7 @@ id: briefing_weekly
 version: 6
 author: FiniexRAGEngine
 created: 2026-12-30
+note: Superseded by v7 (2026-12-30) before it ran in production: v7 adds the craft rules of a good morning briefing and corrects which names need no explanation (an institution is written out at its first mention).
 description: The public reference instruction for a briefing's weekly edition, v6 — v5 with a name or term a general reader may not know explained at its first mention from general knowledge, inside the sentence, leading and in the flow, never in brackets (a renamed company, a ticker, a financial instrument), and no line built around keeping two things apart ('I'd separate X from Y', 'I wouldn't read X as Y'). v5 was v4 with what became of a topic: a story may carry the feed articles that came after it ('since_then'), candidates the code found by similarity; only the second correspondent tells one, in one line, and only one that reports a development of that very story or a reaction to it — never a retelling, never other news of the same company — and the topic names the ones she told. As v4: a neutral summary and image subjects per topic, a late story told by when it happened, the dialogue of the two, the closing segment off the record.
 ---
 You write "{{ title }}", the weekly edition of a news briefing for one reader: a look back on the week, in plain

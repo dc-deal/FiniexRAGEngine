@@ -305,9 +305,11 @@ outro; the report kept to its story's facts and the story texts stayed in the ne
 A briefing with `"format": "weekly"` is a different edition, not a longer issue: the week's top news talked through
 by both correspondents, a topic at a time, and a short exchange "off the record" at the end. Weekend editions that
 look back on the week, and programmes in which two hosts talk the news through, are the formats it follows. It
-needs `persona.co` and an instruction family of its own (the public `prompts/briefing_weekly/`, v6: v5 with a
-name or term a general reader may not know explained inside the sentence, and no line built around keeping two
-things apart); the daily
+needs `persona.co` and an instruction family of its own (the public `prompts/briefing_weekly/`, v7: v6 with the
+craft of a good morning briefing made explicit: a topic's last line a turn built from its own words, a label before
+every name a general reader may not place and an institution written out at its first mention, a figure beside the
+figure that measures it when the material gives one, grant-then-turn in the dialogue, no semicolons; v6 added the
+explanation inside the sentence and banned the line built around keeping two things apart); the daily
 family is refused for it, and the weekly family for a daily issue. Bold phrases stay off; its pictures are a section
 of their own (below).
 
