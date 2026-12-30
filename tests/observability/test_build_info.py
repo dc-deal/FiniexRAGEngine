@@ -57,20 +57,26 @@ def test_a_failing_git_call_is_not_fatal_either(monkeypatch: pytest.MonkeyPatch)
     assert (info.commit, info.committed_at, info.dirty) == (None, None, None)
 
 
-def test_every_git_call_takes_no_optional_lock(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_every_git_call_takes_no_optional_lock(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """`git status` refreshes the index under `.git/index.lock`; one killed by the timeout leaves the lock behind,
     and every later commit or checkout — a deploy's too — is refused. The sample is read-only: no call may lock."""
     commands = []
 
     class _Done:
-        returncode = 0
-        stdout = ''
-        stderr = ''
+        def __init__(self, stdout: str) -> None:
+            self.returncode = 0
+            self.stdout = stdout
+            self.stderr = ''
 
     def _run(command: list, **kwargs: object) -> _Done:
         commands.append(command)
-        return _Done()
+        # A commit for `rev-parse`, so the sample goes on to `status` — the call that takes the lock.
+        return _Done('abc1234' if 'rev-parse' in command else '')
     monkeypatch.setattr(build_info.subprocess, 'run', _run)
+    # The nested repositories are absent on a CI runner and present on a dev or production machine: point both
+    # at nothing, so the engine's own `status` is what the test sees on every machine.
+    monkeypatch.setattr(build_info, '_PRIVATE_ROOT', tmp_path / 'no_private_layer')
+    monkeypatch.setattr(build_info, '_MASCOT_ROOT', tmp_path / 'no_mascot_set')
 
     build_info.sample_build_info('9.9.9')
 
