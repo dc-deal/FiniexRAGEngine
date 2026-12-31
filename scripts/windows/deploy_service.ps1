@@ -5,10 +5,12 @@
 .DESCRIPTION
     The sequence of engineering_rules.md ("Versioning & releases"), with a check after every step:
 
-      1. check out the branch from origin; pull the private layer when it is there (fast-forward only);
+      1. check out the branch from origin; pull the private layer and the mascot set when they are there
+         (fast-forward only);
       2. read the service's environment from NSSM into this process (DATABASE_URL, OPENAI_API_KEY, ...);
       3. load the whole configuration with the engine itself - app config, pipelines, source sets,
-         briefings - while the running engine is untouched, so a broken overlay stops the deploy here;
+         briefings, and the character card and pictures of every briefing with a persona - while the
+         running engine is untouched, so a broken overlay or a missing mascot set stops the deploy here;
       4. wait for the minute after a ten-minute tick (:x1, never :01 - the hourly tick), so the restart
          never lands on a pass;
       5. stop the service, install the requirements, migrate, start;
@@ -95,6 +97,14 @@ if (Test-Path (Join-Path $Root 'configs_private\.git')) {
 } else {
     Write-Host 'private  (no private layer on this machine)'
 }
+# The mascot set: its own repository, cloned into assets\mascot once (running_as_a_service.md).
+if (Test-Path (Join-Path $Root 'assets\mascot\.git')) {
+    git -C assets\mascot --no-pager pull -q --ff-only
+    Assert-Exit 'git pull (assets\mascot)'
+    Write-Host ('mascot   ' + (git -C assets\mascot --no-pager log -1 --format='%h  %s'))
+} else {
+    Write-Host 'mascot   (no mascot set on this machine)'
+}
 
 # --- 2 ---------------------------------------------------------------------------------------------
 Write-Step '2  the service environment (this process only)'
@@ -119,6 +129,7 @@ $check = Join-Path $env:TEMP 'finiex_config_check.py'
 @'
 from finiexragengine.configuration.app_config_manager import AppConfigManager
 from finiexragengine.core.digest.mail_sender import resolve_account
+from finiexragengine.core.digest.mascot import cast_problems
 
 manager = AppConfigManager()
 config = manager.get_config()
@@ -128,10 +139,20 @@ briefings = manager.build_briefing_registry().list_briefings()
 account = resolve_account(config.outbound_mail, config.mail.mailboxes)
 print('config OK | %d pipelines | %d source sets | outbound mail %s'
       % (len(pipelines), len(source_sets), 'configured' if account else 'off'))
+missing = []
 for item in briefings:
     print('  briefing %s: %s | %d recipient(s) | %s %02d:%02d %s'
           % (item.briefing_id, 'ON' if item.enabled else 'off', len(item.recipients),
              ','.join(item.weekdays), item.hour, item.minute, item.timezone))
+    # A persona's cards and pictures come from the mascot set - the second correspondent's too: without them the
+    # briefing would not be scheduled. The same check the assembly runs.
+    if item.enabled:
+        missing += ['briefing %s: %s' % (item.briefing_id, problem) for problem in cast_problems(item.persona)]
+if missing:
+    print('the mascot set is missing or incomplete - clone or pull it into assets\\mascot (running_as_a_service.md):')
+    for line in missing:
+        print('  ' + line)
+    raise SystemExit(1)
 '@ | Set-Content -Path $check -Encoding ascii
 $env:PYTHONPATH = $Root
 & $Python $check
@@ -190,5 +211,6 @@ if ($build -is [string] -or -not $build) {
     Write-Host ('answers after ' + $down + ' s down | health ' + $status + ' | build: ' + $build)
 } else {
     Write-Host ('answers after ' + $down + ' s down | health ' + $status + ' | build ' + $build.commit +
-                ' / private ' + $build.private_commit + ' | dirty ' + $build.dirty) -ForegroundColor Green
+                ' / private ' + $build.private_commit + ' / mascot ' + $build.mascot_commit + ' | dirty ' +
+                $build.dirty) -ForegroundColor Green
 }

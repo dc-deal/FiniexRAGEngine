@@ -57,6 +57,34 @@ def test_a_failing_git_call_is_not_fatal_either(monkeypatch: pytest.MonkeyPatch)
     assert (info.commit, info.committed_at, info.dirty) == (None, None, None)
 
 
+def test_every_git_call_takes_no_optional_lock(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """`git status` refreshes the index under `.git/index.lock`; one killed by the timeout leaves the lock behind,
+    and every later commit or checkout — a deploy's too — is refused. The sample is read-only: no call may lock."""
+    commands = []
+
+    class _Done:
+        def __init__(self, stdout: str) -> None:
+            self.returncode = 0
+            self.stdout = stdout
+            self.stderr = ''
+
+    def _run(command: list, **kwargs: object) -> _Done:
+        commands.append(command)
+        # A commit for `rev-parse`, so the sample goes on to `status` — the call that takes the lock.
+        return _Done('abc1234' if 'rev-parse' in command else '')
+    monkeypatch.setattr(build_info.subprocess, 'run', _run)
+    # The nested repositories are absent on a CI runner and present on a dev or production machine: point both
+    # at nothing, so the engine's own `status` is what the test sees on every machine.
+    monkeypatch.setattr(build_info, '_PRIVATE_ROOT', tmp_path / 'no_private_layer')
+    monkeypatch.setattr(build_info, '_MASCOT_ROOT', tmp_path / 'no_mascot_set')
+
+    build_info.sample_build_info('9.9.9')
+
+    git_calls = [command for command in commands if command[0] == 'git']
+    assert any('status' in command for command in git_calls)
+    assert all(command[3] == '--no-optional-locks' for command in git_calls)
+
+
 def test_the_start_time_is_the_sample_time() -> None:
     before = datetime.now(timezone.utc)
     info = build_info.sample_build_info('9.9.9')
@@ -181,4 +209,19 @@ def test_a_private_repository_reports_its_own_commit(
     commit, dirty = build_info._private_layer()
     assert (commit, dirty) == (private, False)
     assert commit != public
+
+
+def test_the_mascot_set_reports_its_own_commit_and_none_where_it_is_not_cloned(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The set is a repository of its own inside the tree (2026-12-20); a plain folder there answers nothing, never
+    # the public commit around it.
+    public = _commit_repo(tmp_path / 'public', 'public')
+    plain = tmp_path / 'public' / 'assets' / 'mascot'
+    plain.mkdir(parents=True)
+    monkeypatch.setattr(build_info, '_MASCOT_ROOT', plain)
+    assert build_info._mascot_set() == (None, None)
+    mascot = _commit_repo(tmp_path / 'other' / 'assets' / 'mascot', 'pictures')
+    monkeypatch.setattr(build_info, '_MASCOT_ROOT', tmp_path / 'other' / 'assets' / 'mascot')
+    assert build_info._mascot_set() == (mascot, False)
+    assert mascot != public
 

@@ -40,9 +40,10 @@ _OUTLINE = (217, 217, 217, 255)           # a faint outline, so a white card sho
 _DIAGONAL = (200, 200, 200, 255)          # the split tile's slash
 FILE_DAYS = 90
 NONE_DAYS = 30
-# The rule an answer was found under. 2 (2026-12-05): a product needs a maker in Wikidata — a product answered
-# before is asked again, since it was never checked for one.
-_RULE = 2
+# The rule an answer was found under; an answer found under an older rule is asked again. 2 (2026-12-05): a product
+# needs a maker in Wikidata. 3 (2026-12-12): a company and a symbol need their category, and the Wikipedia title wins
+# over a namesake — a town's flag once stood for a coin. A person's rule did not change, so a portrait is kept.
+_RULE = 3
 
 
 def _card(width: int, height: int) -> Image.Image:
@@ -142,7 +143,7 @@ class ImageCache:
         entry = self._index.get(subject_key(kind, name))
         if entry is None:
             return False, None
-        if kind == 'product' and entry.get('rule', 1) < _RULE:
+        if kind != 'person' and entry.get('rule', 1) < _RULE:
             return False, None
         age = self._today() - date.fromisoformat(entry['checked'])
         if 'item' not in entry:

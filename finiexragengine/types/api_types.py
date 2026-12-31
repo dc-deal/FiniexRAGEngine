@@ -268,6 +268,11 @@ class BuildInfo(BaseModel):
     # public as the main commit. `None` when the layer is not checked out as a repository here.
     private_commit: Optional[str] = None
     private_dirty: Optional[bool] = None
+    # The mascot set (`assets/mascot/`, its own repository since 2026-12-20): which commit of the pictures, the index
+    # and the character cards this process serves and draws from. `None` when the set is not cloned here — then
+    # `/v1/mascot` answers 404 and a briefing with a persona is not scheduled.
+    mascot_commit: Optional[str] = None
+    mascot_dirty: Optional[bool] = None
     # The shared auth package (`finiex_auth`) and whether it is an EDITABLE install — the dev state
     # in which a change is live with no pin, no bump and no commit. `None` when not installed.
     auth_package_version: Optional[str] = None
@@ -396,6 +401,21 @@ class ArchiveDayEntry(BaseModel):
     # Whether the daily handover (`export_cli --incremental`, the weekly auto-export) has taken this
     # day — READ from `archive_export_log`, which the archive routes never write.
     exported: bool
+
+
+class BriefingIssueEntry(BaseModel):
+    """One kept file of a briefing's issue: its page (`html`) or the selection it was written from (`json`)."""
+    name: str
+    issue_date: str                  # YYYY-MM-DD, the briefing's own zone
+    slot: str                        # HH:MM — a scheduled issue at its slot, a test send at another time
+    kind: str                        # 'html' or 'json'
+    bytes: int
+
+
+class BriefingIssueList(BaseModel):
+    """`GET /v1/briefings/{briefing_id}/issues` — the kept issues, newest first."""
+    briefing_id: str
+    issues: List[BriefingIssueEntry] = Field(default_factory=list)
 
 
 class ArchiveDays(BaseModel):

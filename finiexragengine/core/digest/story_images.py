@@ -9,7 +9,15 @@ picture of its own and never shows a news photo: an image says who or what the s
 none.
 
 - **Name → Wikidata item.** First by the English Wikipedia title (it follows redirects and understands a
-  disambiguated title such as "Ripple (company)"), then by an exact label or alias in Wikidata's search.
+  disambiguated title such as "Ripple (company)"). **The title wins:** when its item is of the right kind, its file or
+  nothing — never a namesake's (the US agency has no logo; a Czech agency of the same English name has one). Only
+  when the title gives no item of the right kind (a disambiguation page, a place, a person) is Wikidata's search
+  asked for an exact label or alias.
+- **A category per kind**, checked on the item's classes (P31) and, where they are not listed, one level above
+  them (P279): a company must be an organization (a business, a bank, a central bank, an agency …); a symbol a
+  cryptocurrency, a blockchain, a currency or a country. A disambiguation page is never anything. So "Solana" finds
+  the blockchain, not the town in the Philippines whose flag once stood there, and "Maple" finds no company in the
+  computer-algebra software of that name.
 - **Item → Commons file, by kind.** A person must be an instance of human (Q5) and gives its image (P18) — and is
   asked for only when the story's headline names them (`person_in_headline`), so a spokesperson merely quoted never
   is. A product, a company or a symbol must not be human: a product or a company gives its logo (P154) — never a
@@ -46,6 +54,39 @@ _HUMAN = 'Q5'
 KIND_RANK: Dict[str, int] = {'person': 0, 'product': 1, 'company': 2, 'symbol': 3}
 _SHOWN = 2                    # a story shows at most two subjects: a split tile
 _MAKERS = ('P178', 'P176', 'P127')          # developer, manufacturer, owned by — what makes an item a product
+_DISAMBIGUATION = 'Q4167410'
+# The classes each kind must belong to — directly, or through one parent class (P279). Checked against the
+# entities' labels on 2026-12-12.
+_CATEGORIES: Dict[str, frozenset] = {
+    'company': frozenset({
+        'Q43229',      # organization
+        'Q4830453',    # business
+        'Q783794',     # company
+        'Q6881511',    # enterprise
+        'Q891723',     # public company
+        'Q167037',     # corporation
+        'Q778575',     # conglomerate
+        'Q658255',     # subsidiary company
+        'Q1589009',    # privately held company
+        'Q18388277',   # technology company
+        'Q22687',      # bank
+        'Q66344',      # central bank
+        'Q327333',     # government agency
+        'Q47913',      # intelligence agency
+        'Q163740',     # nonprofit organization
+        'Q157031',     # foundation
+        'Q11691',      # stock exchange
+        'Q484652',     # international organization
+    }),
+    'symbol': frozenset({
+        'Q13479982',   # cryptocurrency
+        'Q20514253',   # blockchain
+        'Q8142',       # currency
+        'Q10836209',   # digital currency
+        'Q6256',       # country
+        'Q3624078',    # sovereign state
+    }),
+}
 _PARTICLES = {'de', 'da', 'di', 'du', 'la', 'le', 'van', 'von', 'der', 'den', 'al', 'el', 'bin', 'jr', 'sr'}
 
 
@@ -81,6 +122,7 @@ class StoryImages:
         self._ends_at = 0.0
         self._out_of_time = False
         self._census = ImageCensus()
+        self._parent_classes: Dict[str, frozenset] = {}
 
     def resolve(self, stories: Sequence[Sequence[ImageSubject]]) -> List[Optional[StoryTile]]:
         """One tile or None per story, in the stories' order: the first two subjects with a free file, in the rule's
@@ -146,17 +188,20 @@ class StoryImages:
     # ── the rule ─────────────────────────────────────────────────────────────
 
     def _find(self, subject: ImageSubject) -> Optional[CommonsFile]:
-        """The first item for the name whose kind check passes and which has a free file — or None. The Wikipedia
-        title is tried first; Wikidata's search only when that gave nothing, which saves a request a subject."""
-        tried: List[str] = []
-        for candidates in (self._title_items, self._label_items):
-            for item in candidates(subject.name):
-                if item in tried:
-                    continue
-                tried.append(item)
-                commons = self._file_for(subject.kind, item)
-                if commons:
-                    return self._thumbnail(item, commons)
+        """The free file of the item the name means, or None. The Wikipedia title wins: an item of the right kind
+        there gives its file or nothing. Wikidata's search is asked only when the title gave no such item, and its
+        first exact match of the right kind with a file is taken."""
+        titles = self._title_items(subject.name)
+        for item in titles:
+            if self._fits(subject.kind, item):
+                commons = self._file_of(subject.kind, item)
+                return self._thumbnail(item, commons) if commons else None
+        for item in self._label_items(subject.name):
+            if item in titles or not self._fits(subject.kind, item):
+                continue
+            commons = self._file_of(subject.kind, item)
+            if commons:
+                return self._thumbnail(item, commons)
         return None
 
     def _title_items(self, name: str) -> List[str]:
@@ -175,15 +220,36 @@ class StoryImages:
                 and (hit.get('label', '').casefold() == wanted
                      or hit.get('match', {}).get('text', '').casefold() == wanted)]
 
-    def _file_for(self, kind: str, item: str) -> Optional[str]:
-        human = any(value.get('id') == _HUMAN for value in self._values(item, 'P31'))
+    def _fits(self, kind: str, item: str) -> bool:
+        """Whether the item is of the kind: a person human; a product, a company or a symbol not human and never a
+        disambiguation page; a product with a maker; a company or a symbol in its category, directly or through one
+        parent class."""
+        classes = {value.get('id') for value in self._values(item, 'P31') if isinstance(value, dict)}
+        if _DISAMBIGUATION in classes:
+            return False
         if kind == 'person':
-            return next(iter(self._values(item, 'P18')), None) if human else None
-        if human:
-            return None
-        if kind == 'product' and not any(self._values(item, prop) for prop in _MAKERS):
-            return None                 # no maker in Wikidata: not a product we can vouch for
-        # A product or a company by its logo only — never a product photo; a symbol by its logo, else its flag.
+            return _HUMAN in classes
+        if _HUMAN in classes:
+            return False
+        if kind == 'product':
+            return any(self._values(item, prop) for prop in _MAKERS)
+        category = _CATEGORIES.get(kind, frozenset())
+        if classes & category:
+            return True
+        return any(self._parents(cls) & category for cls in classes)
+
+    def _parents(self, cls: str) -> frozenset:
+        """A class's direct parent classes (P279), asked once a process: the same few classes recur every day."""
+        if cls not in self._parent_classes:
+            self._parent_classes[cls] = frozenset(value.get('id') for value in self._values(cls, 'P279')
+                                                  if isinstance(value, dict))
+        return self._parent_classes[cls]
+
+    def _file_of(self, kind: str, item: str) -> Optional[str]:
+        """A person's image; a product's or a company's logo only — never a product photo; a symbol's logo, else
+        its flag."""
+        if kind == 'person':
+            return next(iter(self._values(item, 'P18')), None)
         for prop in ('P154', 'P41') if kind == 'symbol' else ('P154',):
             files = self._values(item, prop)
             if files:

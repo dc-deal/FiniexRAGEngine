@@ -1,0 +1,350 @@
+{
+ "persona": {
+  "id": "dot",
+  "name": "Dot",
+  "card": "CARD_DOT.md"
+ },
+ "characters": {
+  "dot": {
+   "name": "Dot",
+   "card": "CARD_DOT.md",
+   "palette": [
+    "#1d2a3a",
+    "#2f6fd6"
+   ]
+  },
+  "dash": {
+   "name": "Dash",
+   "card": "CARD_DASH.md",
+   "palette": [
+    "#1d2a3a",
+    "#e8743b"
+   ]
+  }
+ },
+ "rights": {
+  "notice": "An example set, drawn by scripts/mascot/example_set.py — MIT, like the engine."
+ },
+ "vocabulary": {
+  "category": {
+   "emote": "bust, transparent, one emotion"
+  },
+  "emotion": [
+   "joy",
+   "playful",
+   "confident",
+   "grateful",
+   "amused",
+   "calm",
+   "pensive",
+   "determined",
+   "unsure",
+   "serious"
+  ],
+  "tone": {
+   "positive": [
+    "joy",
+    "playful",
+    "confident",
+    "grateful",
+    "amused"
+   ],
+   "neutral": [
+    "calm",
+    "pensive",
+    "determined"
+   ],
+   "concerned": [
+    "unsure",
+    "serious"
+   ]
+  }
+ },
+ "assets": [
+  {
+   "id": "emotes.joy",
+   "file": "emotes/joy.png",
+   "size": [
+    240,
+    260
+   ],
+   "bytes": 10819,
+   "category": "emote",
+   "character": "dot",
+   "emotion": "joy",
+   "tone": "positive",
+   "moment": "default",
+   "reads_on": [
+    "light",
+    "dark"
+   ],
+   "sha256": "340cfa7366c0d680c0f3bb1d31b65785fcbcb34a5fc0d1417ea415c9f6b63a41"
+  },
+  {
+   "id": "emotes.playful",
+   "file": "emotes/playful.png",
+   "size": [
+    240,
+    260
+   ],
+   "bytes": 10993,
+   "category": "emote",
+   "character": "dot",
+   "emotion": "playful",
+   "tone": "positive",
+   "moment": "default",
+   "reads_on": [
+    "light",
+    "dark"
+   ],
+   "sha256": "9b3f0df17a4e1eb069e7532cf0695efb874c8ba0d8f6c3e7b1080cda0c0c7d00"
+  },
+  {
+   "id": "emotes.confident",
+   "file": "emotes/confident.png",
+   "size": [
+    240,
+    260
+   ],
+   "bytes": 10442,
+   "category": "emote",
+   "character": "dot",
+   "emotion": "confident",
+   "tone": "positive",
+   "moment": "default",
+   "reads_on": [
+    "light",
+    "dark"
+   ],
+   "sha256": "445a6cce7343a2098f54449973fb285c200161dfa20787d49f2efe728f068d32"
+  },
+  {
+   "id": "emotes.grateful",
+   "file": "emotes/grateful.png",
+   "size": [
+    240,
+    260
+   ],
+   "bytes": 10963,
+   "category": "emote",
+   "character": "dot",
+   "emotion": "grateful",
+   "tone": "positive",
+   "moment": "default",
+   "reads_on": [
+    "light",
+    "dark"
+   ],
+   "sha256": "9d3ecee441be9a8348776809ffc7b44b0f5451bbdbb4452feedd3f1863f76563"
+  },
+  {
+   "id": "emotes.amused",
+   "file": "emotes/amused.png",
+   "size": [
+    240,
+    260
+   ],
+   "bytes": 10457,
+   "category": "emote",
+   "character": "dot",
+   "emotion": "amused",
+   "tone": "positive",
+   "moment": "default",
+   "reads_on": [
+    "light",
+    "dark"
+   ],
+   "sha256": "db553a3fe1a9b6dc9a6ebf1efb7ed451a5a40c6265a514e3ebec1c66d45b5f6b"
+  },
+  {
+   "id": "emotes.calm",
+   "file": "emotes/calm.png",
+   "size": [
+    240,
+    260
+   ],
+   "bytes": 9580,
+   "category": "emote",
+   "character": "dot",
+   "emotion": "calm",
+   "tone": "neutral",
+   "moment": "morning",
+   "reads_on": [
+    "light",
+    "dark"
+   ],
+   "sha256": "fb16ef99b12b9b55237394693ea50cec2edd8ff99bd66c4c0fc4113fcbccbeb7"
+  },
+  {
+   "id": "emotes.pensive",
+   "file": "emotes/pensive.png",
+   "size": [
+    240,
+    260
+   ],
+   "bytes": 10167,
+   "category": "emote",
+   "character": "dot",
+   "emotion": "pensive",
+   "tone": "neutral",
+   "moment": "default",
+   "reads_on": [
+    "light",
+    "dark"
+   ],
+   "sha256": "891be323daa75c7e2d234fa8444de2bdea173209616df349ad9884d3f2bcc0b5"
+  },
+  {
+   "id": "emotes.determined",
+   "file": "emotes/determined.png",
+   "size": [
+    240,
+    260
+   ],
+   "bytes": 11520,
+   "category": "emote",
+   "character": "dot",
+   "emotion": "determined",
+   "tone": "neutral",
+   "moment": "default",
+   "reads_on": [
+    "light",
+    "dark"
+   ],
+   "sha256": "4531352f2a5320d788548512ef80c27da080ca92304aea94c424a831e59120ed"
+  },
+  {
+   "id": "emotes.unsure",
+   "file": "emotes/unsure.png",
+   "size": [
+    240,
+    260
+   ],
+   "bytes": 11439,
+   "category": "emote",
+   "character": "dot",
+   "emotion": "unsure",
+   "tone": "concerned",
+   "moment": "default",
+   "reads_on": [
+    "light",
+    "dark"
+   ],
+   "sha256": "e9cf77e26d670f127b2e3e1c3f442b54e99d5e6ee9bccc95d257da7347342edb"
+  },
+  {
+   "id": "emotes.serious",
+   "file": "emotes/serious.png",
+   "size": [
+    240,
+    260
+   ],
+   "bytes": 10111,
+   "category": "emote",
+   "character": "dot",
+   "emotion": "serious",
+   "tone": "concerned",
+   "moment": "default",
+   "reads_on": [
+    "light",
+    "dark"
+   ],
+   "sha256": "a25adfe10df1eb2476b56c065a959076651b9903521e91fc283ce355677dbfe5"
+  },
+  {
+   "id": "emotes.wink",
+   "file": "emotes/wink.png",
+   "size": [
+    240,
+    260
+   ],
+   "bytes": 10993,
+   "category": "emote",
+   "character": "dot",
+   "emotion": "playful",
+   "tone": "positive",
+   "moment": "sign-off",
+   "reads_on": [
+    "light",
+    "dark"
+   ],
+   "sha256": "9b3f0df17a4e1eb069e7532cf0695efb874c8ba0d8f6c3e7b1080cda0c0c7d00"
+  },
+  {
+   "id": "emotes.server-rack",
+   "file": "emotes/server-rack.png",
+   "size": [
+    240,
+    260
+   ],
+   "bytes": 11168,
+   "category": "emote",
+   "character": "dot",
+   "emotion": "confident",
+   "tone": "positive",
+   "moment": "data-centre",
+   "reads_on": [
+    "light",
+    "dark"
+   ],
+   "sha256": "6b06a043385983240cc8a81747d881ded3a9ecbbf03833f06cb8cf73ce2bca00"
+  },
+  {
+   "id": "emotes.dash.microphone",
+   "file": "emotes/dash/microphone.png",
+   "size": [
+    240,
+    260
+   ],
+   "bytes": 12057,
+   "category": "emote",
+   "character": "dash",
+   "emotion": "confident",
+   "tone": "positive",
+   "moment": "on-location",
+   "reads_on": [
+    "light",
+    "dark"
+   ],
+   "sha256": "8830ce167f5cf9ac7e26685af936cc594719f0404a1522b59d3be9ea5c4c3519"
+  },
+  {
+   "id": "emotes.dash.notebook",
+   "file": "emotes/dash/notebook.png",
+   "size": [
+    240,
+    260
+   ],
+   "bytes": 10272,
+   "category": "emote",
+   "character": "dash",
+   "emotion": "calm",
+   "tone": "neutral",
+   "moment": "on-location",
+   "reads_on": [
+    "light",
+    "dark"
+   ],
+   "sha256": "98209f79854ef327c8b1544ef86e3a484a62d34c0a1392567db4e9cc781dfe3f"
+  },
+  {
+   "id": "emotes.dash.wink",
+   "file": "emotes/dash/wink.png",
+   "size": [
+    240,
+    260
+   ],
+   "bytes": 10884,
+   "category": "emote",
+   "character": "dash",
+   "emotion": "playful",
+   "tone": "positive",
+   "moment": "sign-off",
+   "reads_on": [
+    "light",
+    "dark"
+   ],
+   "sha256": "c30a4160b028262680df61332c21e42da4e47b946214785678f2bdb4e1dc588a"
+  }
+ ]
+}

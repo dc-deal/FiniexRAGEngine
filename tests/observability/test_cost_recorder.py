@@ -248,3 +248,14 @@ def test_a_scope_opened_on_the_loop_collects_what_the_pass_thread_records(record
     with psycopg.connect(clean_db) as conn, conn.cursor() as cur:
         cur.execute('SELECT trigger_reason FROM cost_log')
         assert cur.fetchone() == ('scheduled',)
+
+
+def test_a_fee_beside_the_tokens_rides_the_same_row(recorder, clean_db):
+    """A web search bills per call on top of its tokens: one answer, one row, its USD holding both."""
+    usd = recorder.record('briefing_research', 'gpt-4o-mini', 1000, 500, extra_usd=0.03)
+    assert usd == pytest.approx(0.03045)
+    with psycopg.connect(clean_db) as conn, conn.cursor() as cur:
+        cur.execute(f'SELECT usd_cost, total_tokens FROM {_TABLE}')
+        assert cur.fetchone() == (pytest.approx(0.03045), 1500)
+    # A failed attempt's spend stays unknown, fee or not.
+    assert recorder.record('briefing_research', 'gpt-4o-mini', None, None, extra_usd=0.01) == 0.0

@@ -10,18 +10,22 @@ from pathlib import Path
 
 import pytest
 
-from finiexragengine.core.digest.briefing_renderer import issue_date, prose_words, render_issue
+from finiexragengine.core.digest.briefing_renderer import credit_name, issue_date, prose_words, render_issue
 from finiexragengine.core.digest.briefing_writer import (
     BriefingWriteError,
     BriefingWriter,
+    answer_shape,
     clip_sentences,
     complete_text,
 )
 from finiexragengine.core.llm.prompt_builder import PromptBuilder
 from finiexragengine.exceptions.ragengine_errors import LLMError
 from finiexragengine.types.config_types.app_config_types import ModelPrice
-from finiexragengine.types.config_types.briefing_types import BriefingConfig
+from finiexragengine.types.config_types.briefing_types import BriefingConfig, BriefingPersonaConfig
 from finiexragengine.types.digest_types import (
+    CoBriefingAnswer,
+    CoMarkedBriefingAnswer,
+    CoWindow,
     BriefingEpisode,
     BriefingItem,
     BriefingSelection,
@@ -29,7 +33,12 @@ from finiexragengine.types.digest_types import (
     BriefingText,
     FollowUp,
     ImageSubject,
+    InlineImage,
     MarkedBriefingAnswer,
+    MascotPicture,
+    MascotShown,
+    PersonaBriefingAnswer,
+    PersonaMarkedBriefingAnswer,
     StoryImage,
     StoryTile,
     WeekAheadItem,
@@ -199,6 +208,22 @@ def test_a_day_without_an_unconfirmed_alarm_has_no_feeds_section():
     assert text.feeds == [] and 'From the feeds' not in issue.html
 
 
+def test_an_alarm_whose_article_had_no_summary_keeps_its_title_and_loses_the_filler_text():
+    """14 December: an alarm with nothing but a headline came back as '… carries the report.' The model had nothing
+    to tell; the title and its image subjects stay, the text goes."""
+    selection = _selection()
+    selection.unconfirmed = [selection.unconfirmed[0].__class__(**{**selection.unconfirmed[0].__dict__,
+                                                                   'trigger_summary': ''})]
+    answer = _marked_answer()
+    answer['feeds'] = [{'index': 0, 'title': 'Coin slides', 'text': 'A report carries the report.',
+                        'bold': 'carries the report', 'images': [{'kind': 'symbol', 'name': 'Coin'}]}]
+    text, fallbacks = complete_text(selection, MarkedBriefingAnswer(**answer), _marked_config())
+    assert (text.feeds[0].title, text.feeds[0].text, text.feeds[0].bold) == ('Coin slides', '', '')
+    assert text.feeds[0].images == [ImageSubject(kind='symbol', name='Coin')] and fallbacks == 0
+    issue = render_issue(selection, text, _marked_config(), _NOW)
+    assert 'carries the report' not in issue.html and 'Coin slides' in issue.html
+
+
 def test_the_theme_follows_the_client_by_default_and_can_be_fixed_dark_or_light():
     """`auto` declares both schemes and recolours under `prefers-color-scheme: dark`, and again under Outlook.com's
     forced-dark markers; `dark` writes the dark palette into the mail, which every client shows; `light` stays light."""
@@ -214,6 +239,7 @@ def test_the_theme_follows_the_client_by_default_and_can_be_fixed_dark_or_light(
     assert '<meta name="color-scheme" content="dark">' in dark and '@media' not in dark
     assert 'color:#e8e8e8;background:#1c1c1c' in dark and 'class="fx-missed" style="color:#ff8f8f"' in dark
     assert 'border-top:1px solid #3a3a3a' in dark and '.fx-divider{border-color:#3a3a3a !important}' in auto
+    assert '.fx-hairline{border-color:#858585 !important}' in auto            # the persona's byline
     assert '#1f1f1f' not in dark                              # no light colour left inline
 
     light_config = _config()
@@ -321,6 +347,153 @@ def test_markup_with_an_instruction_that_does_not_explain_it_is_refused():
     assert BriefingConfig(briefing_id='x', markup=True, prompt_name='own_family', prompt_version=2).markup
 
 
+# ── the persona ──────────────────────────────────────────────────────────────
+
+def _persona_config(tmp_path: Path, **overrides: object) -> BriefingConfig:
+    card = tmp_path / 'CARD.md'
+    card.write_text('# Kit — character card\n\nA dry, exact machine that likes people.', encoding='utf-8')
+    values = dict(briefing_id='test', title='Test Briefing', timezone='Europe/Berlin', prompt_version=10,
+                  persona=BriefingPersonaConfig(enabled=True, name='Kit', card=str(card)))
+    values.update(overrides)
+    return BriefingConfig(**values)
+
+
+def _persona_answer() -> dict:
+    return {**_answer(), 'mood': 'calm', 'outro': 'And finally: the horse won.\n\nThe robot asked for a rematch.'}
+
+
+def test_the_answer_shape_follows_the_switches_so_an_instruction_meets_only_the_fields_it_explains(tmp_path):
+    assert answer_shape(_config()) is BriefingAnswer
+    assert answer_shape(_marked_config()) is MarkedBriefingAnswer
+    assert answer_shape(_persona_config(tmp_path)) is PersonaBriefingAnswer
+    assert answer_shape(_persona_config(tmp_path, markup=True)) is PersonaMarkedBriefingAnswer
+
+
+def test_written_as_a_persona_the_instruction_carries_the_card_and_the_answer_its_mood_and_outro(tmp_path):
+    provider = _Provider(_persona_answer())
+    written = BriefingWriter(provider, PromptBuilder(_PROMPTS), _persona_config(tmp_path), None).write(_selection(), 'd')
+    prompt, schema = provider.prompts[0], json.dumps(provider.schemas[0])
+    assert 'A dry, exact machine that likes people.' in prompt and 'described by this character card' in prompt
+    assert '70 to 110 words' in prompt and 'each line starting\n  "- "' in prompt
+    assert '"mood"' in schema and '"outro"' in schema and '"serious"' in schema
+    assert isinstance(written.answer, PersonaBriefingAnswer) and written.answer.mood == 'calm'
+    # v10 without a card reads as v9: no card, no mood, the short lead.
+    plain = _Provider(_answer())
+    config = _config()
+    config.prompt_version = 10
+    BriefingWriter(plain, PromptBuilder(_PROMPTS), config, None).write(_selection(), 'd')
+    assert 'character card' not in plain.prompts[0] and 'mood' not in plain.prompts[0]
+    assert 'a short lead of 2 to 4 sentences' in plain.prompts[0] and '"mood"' not in json.dumps(plain.schemas[0])
+    # An emotion outside the closed list does not match the schema.
+    wrong = _Provider({**_persona_answer(), 'mood': 'furious'})
+    with pytest.raises(BriefingWriteError, match='schema'):
+        BriefingWriter(wrong, PromptBuilder(_PROMPTS), _persona_config(tmp_path), None).write(_selection(), 'd')
+
+
+def test_a_persona_needs_an_instruction_that_explains_it():
+    with pytest.raises(ValueError, match='persona needs briefing v10'):
+        BriefingConfig(briefing_id='x', prompt_version=9, persona=BriefingPersonaConfig(enabled=True))
+    assert BriefingConfig(briefing_id='x', prompt_name='own_family', prompt_version=6,
+                          persona=BriefingPersonaConfig(enabled=True)).persona.enabled
+
+
+def _picture(asset_id: str, emotion: str, diameter: int = 76) -> MascotPicture:
+    cid = f'mascot-{asset_id.replace(".", "-")}-{diameter}@briefing'
+    return MascotPicture(image=InlineImage(cid=cid, data=asset_id.encode()), width=diameter, height=diameter,
+                         alt=f'Kit, {emotion}', asset_id=asset_id)
+
+
+def test_the_persona_opens_with_a_byline_and_signs_the_outro_in_both_renderings(tmp_path):
+    """The byline as a newspaper prints its author's (operator, 2026-12-19): name, role, and the round portrait
+    centred on a hairline, the intro below it at full width; the signature closes the outro."""
+    config = _persona_config(tmp_path)
+    selection = _selection()
+    text = complete_text(selection, PersonaBriefingAnswer(**_persona_answer()), config)[0]
+    assert (text.mood, text.outro.split('\n')[0]) == ('calm', 'And finally: the horse won.')
+    coffee, wink = _picture('emotes.coffee', 'calm'), _picture('emotes.wink', 'playful', 40)
+    shown = MascotShown(intro=coffee, outro=wink, name='Kit', role='Market robot')
+    issue = render_issue(selection, text, config, _NOW, mascot=shown)
+    html = issue.html
+    intro_img = '<img src="cid:mascot-emotes-coffee-76@briefing" width="76" height="76" alt="Kit, calm"'
+    byline = html.index('>Kit</p>')
+    assert html.index('Test Briefing') < byline < html.index('>Market robot</p>') < html.index(intro_img)
+    # The portrait sits between two hairlines; the intro follows the byline's table, in no cell of its own.
+    row = html[html.index('<tr>', byline):html.index('</tr>', byline)]
+    assert row.count('class="fx-hairline"') == 2 and row.index(intro_img) > row.index('fx-hairline')
+    assert html.index('</table></div>', byline) < html.index('A calm day.') < html.index('Rates held')
+    assert '<td valign="top">' not in html                                   # the old picture-beside-text cell
+    # The outro closes the stories — after the feeds, before the legend — and its signature follows it.
+    signature = html.index('cid:mascot-emotes-wink-40@briefing')
+    assert html.index('Coin slides') < html.index('And finally: the horse won.') < signature
+    assert signature < html.rindex('>Kit</p>') < html.rindex('>Market robot</p>')
+    assert html.rindex('>Market robot</p>') < html.index('Engine: flagged = cited inside an engine alarm')
+    plain = issue.text.split('\n')
+    assert plain[:3] == ['Test Briefing · Tuesday, 1 December', '', 'Kit, Market robot']
+    assert 'The robot asked for a rematch.' in issue.text and plain.count('— Kit, Market robot') == 1
+    assert [image.cid for image in issue.images] == ['mascot-emotes-coffee-76@briefing',
+                                                     'mascot-emotes-wink-40@briefing']
+    # The outro is prose: it counts toward the limit.
+    assert issue.words == prose_words(text) and prose_words(text) - prose_words(
+        text.model_copy(update={'outro': ''})) == 11
+    # The same picture twice travels once.
+    once = render_issue(selection, text, config, _NOW, mascot=MascotShown(intro=coffee, outro=coffee, name='Kit'))
+    assert [image.cid for image in once.images] == ['mascot-emotes-coffee-76@briefing']
+    # No role: the name alone, in the byline and the signature. No outro: the byline, but no signature.
+    quiet = render_issue(selection, text.model_copy(update={'outro': ''}), config, _NOW,
+                         mascot=MascotShown(intro=coffee, outro=wink, name='Kit'))
+    assert quiet.html.count('>Kit</p>') == 1 and 'cid:mascot-emotes-wink' not in quiet.html
+    assert quiet.text.split('\n')[2] == 'Kit' and '— Kit' not in quiet.text
+    # Without the mascot the outro still closes the issue, unsigned, and no byline opens it.
+    bare = render_issue(selection, text, config, _NOW)
+    assert 'And finally: the horse won.' in bare.html and 'cid:' not in bare.html and '>Kit</p>' not in bare.html
+    assert 'class="fx-hairline"' not in bare.html and bare.text.split('\n')[2] == 'A calm day.'
+
+
+def test_a_list_in_the_intro_is_a_list_and_the_models_markdown_never_shows_as_asterisks(tmp_path):
+    """19 December, the first issue written as a persona: the top three came back as '- **Washington:** …' lines,
+    printed with their asterisks and dashes. A run of '- ' lines is a list like the issue's others, a list line's
+    leading label stays bold, and any other Markdown emphasis is dropped, in both renderings."""
+    config = _persona_config(tmp_path)
+    selection = _selection()
+    answer = _persona_answer()
+    answer['intro'] = ('Good morning, a **curious** contrast.\n\n- **Washington:** a hearing.\n- **Chips:** shares '
+                       'fell.\n\nMore on Monday.')
+    answer['top'][0]['title'] = '**Rates** held'
+    text = complete_text(selection, PersonaBriefingAnswer(**answer), config)[0]
+    issue = render_issue(selection, text, config, _NOW)
+    assert '**' not in issue.html and '**' not in issue.text
+    assert '<ul class="fx-intro" style="margin:0 0 10px;padding-left:18px;color:#444444">' in issue.html  # recoloured
+    assert ('<li style="margin:0 0 4px"><strong style="font-weight:700">Washington:</strong> a hearing.</li>'
+            '<li style="margin:0 0 4px"><strong style="font-weight:700">Chips:</strong> shares fell.</li></ul>'
+            in issue.html)
+    assert 'a curious contrast.</p>' in issue.html and '>Rates held</p>' in issue.html
+    assert issue.html.index('</ul>') < issue.html.index('More on Monday.')
+    assert '- Washington: a hearing.' in issue.text and '- Rates held' in issue.text
+
+
+def test_the_intro_and_her_report_keep_one_marked_phrase_each_in_bold_with_markup_on(tmp_path):
+    """30 December: the stories carried a bold key phrase and the intro and her report none. With markup on, each
+    paragraph and list line of the intro and of her report keeps its first marked phrase of 2 to 8 words in bold;
+    a second mark, a mark too short or too long and every mark with markup off are dropped, never shown."""
+    config = _co_config(tmp_path, markup=True)
+    strong = '<strong style="font-weight:700">'
+    intro = ('Good morning, **a quiet** start and **another mark**.\n\n- SpaceX wants **Starlink on the Moon** '
+             'soon.\n- Bets came **early**.\n- **Washington:** a hearing.')
+    report = 'My view: the bank wants **time to watch wages**, not **a pause**.'
+    text = _co_text(config, intro=intro, field_report=_co_text(config).field_report.model_copy(update={'text': report}))
+    html = render_issue(_selection(), text, config, _NOW, mascot=_co_shown()).html
+    assert f'Good morning, {strong}a quiet</strong> start and another mark.</p>' in html
+    assert f'<li style="margin:0 0 4px">SpaceX wants {strong}Starlink on the Moon</strong> soon.</li>' in html
+    assert '<li style="margin:0 0 4px">Bets came early.</li>' in html                         # one word: no bold
+    assert f'<li style="margin:0 0 4px">{strong}Washington:</strong> a hearing.</li>' in html  # the label, as before
+    assert f'My view: the bank wants {strong}time to watch wages</strong>, not a pause.</p>' in html
+    assert '**' not in html
+    plain = render_issue(_selection(), text, config, _NOW, mascot=_co_shown()).text
+    assert '**' not in plain and '- SpaceX wants Starlink on the Moon soon.' in plain
+    off = render_issue(_selection(), text, config.model_copy(update={'markup': False}), _NOW, mascot=_co_shown()).html
+    assert 'wants Starlink on the Moon soon.' in off and 'wants time to watch wages, not a pause.' in off
+
+
 def test_a_text_is_cut_at_a_sentence_end_never_mid_word():
     """The model copies what it is given: an outcome line once ended in '… Senator John Kenn'."""
     text = 'Senators rebuked the chief. Both parties joined in. Republican Senator John Kennedy said more.'
@@ -329,3 +502,181 @@ def test_a_text_is_cut_at_a_sentence_end_never_mid_word():
     assert clip_sentences('One very long first sentence without any end in sight here', 30) == 'One very long first sentence …'
     assert clip_sentences('  spaced\n out  ', 50) == 'spaced out' and clip_sentences('', 10) == ''
 
+
+
+# ── the second correspondent ─────────────────────────────────────────────────
+
+def _co_config(tmp_path: Path, **overrides: object) -> BriefingConfig:
+    card, co_card = tmp_path / 'CARD.md', tmp_path / 'CO.md'
+    card.write_text('# Kit — character card\n\nA dry, exact machine that likes people.', encoding='utf-8')
+    co_card.write_text('# Ana — character card\n\nShe patches in to where a story happens.', encoding='utf-8')
+    persona = BriefingPersonaConfig(enabled=True, name='Kit', role='Market robot', card=str(card),
+                                    co={'enabled': True, 'character': 'ana', 'name': 'Ana', 'role': 'Field robot',
+                                        'card': str(co_card)})
+    values = dict(briefing_id='test', title='Test Briefing', timezone='Europe/Berlin', prompt_version=11,
+                  persona=persona)
+    values.update(overrides)
+    return BriefingConfig(**values)
+
+
+def _co_answer() -> dict:
+    answer = _answer()
+    for section, marks in (('top', ['co', 'lead']), ('tech', ['lead']), ('feeds', ['lead'])):
+        answer[section] = [{**entry, 'by': by} for entry, by in zip(answer[section], marks)]
+    return {**answer, 'mood': 'calm',
+            'field_report': {'section': 'top', 'index': 0, 'place': 'Capital City', 'mood': 'pensive',
+                             'text': 'My view: the bank wants time.'},
+            'editorial': [{'speaker': 'lead', 'text': 'Rates held, again.'},
+                          {'speaker': 'co', 'text': 'Patience is a policy too.'}],
+            'scene': ''}
+
+
+def test_a_second_correspondent_needs_a_persona_a_character_an_instruction_and_plain_templates(tmp_path):
+    co = {'enabled': True, 'character': 'ana'}
+    with pytest.raises(ValueError, match='persona.co needs persona'):
+        BriefingConfig(briefing_id='x', prompt_version=11, persona=BriefingPersonaConfig(co=co))
+    with pytest.raises(ValueError, match='persona.co needs briefing v11'):
+        BriefingConfig(briefing_id='x', prompt_version=10, persona=BriefingPersonaConfig(enabled=True, co=co))
+    with pytest.raises(ValueError, match='needs a character'):
+        BriefingPersonaConfig(enabled=True, co={'enabled': True})
+    with pytest.raises(ValueError, match=r'may name only \{name\} and \{place\}'):
+        BriefingPersonaConfig(co={'handover': 'over to {name} in {city}'})
+    assert BriefingConfig(briefing_id='x', prompt_name='own_family', prompt_version=3,
+                          persona=BriefingPersonaConfig(enabled=True, co=co)).persona.co.enabled
+    # Off by default, as in the public example configuration.
+    assert not BriefingConfig(briefing_id='x').persona.co.enabled
+
+
+def test_with_a_second_correspondent_the_instruction_carries_both_cards_and_the_window(tmp_path):
+    config = _co_config(tmp_path, markup=True)
+    assert answer_shape(config) is CoMarkedBriefingAnswer
+    assert answer_shape(config.model_copy(update={'markup': False})) is CoBriefingAnswer
+    marked = _co_answer()
+    for section in ('top', 'tech', 'feeds'):
+        marked[section] = [{**entry, 'bold': '', 'images': []} for entry in marked[section]]
+    provider = _Provider(marked)
+    writer = BriefingWriter(provider, PromptBuilder(_PROMPTS), config, None, co_card=tmp_path / 'CO.md', co_name='Ana')
+    written = writer.write(_selection(), 'd', CoWindow(report=True, scenes={'scene-a': 'a story about racks'}))
+    prompt, schema = provider.prompts[0], json.dumps(provider.schemas[0])
+    assert 'A dry, exact machine' in prompt and 'She patches in to where a story happens.' in prompt
+    assert 'a second correspondent, Ana (Field robot)' in prompt and '"field_report_open": true' in prompt
+    assert '"scenes": [{"scene": "scene-a", "when": "a story about racks"}]' in prompt
+    assert 'never write a handover' in prompt and 'outro' not in prompt
+    for field in ('"field_report"', '"editorial"', '"scene"', '"by"'):
+        assert field in schema, field
+    assert '"outro"' not in schema
+    assert isinstance(written.answer, CoMarkedBriefingAnswer) and written.answer.field_report.place == 'Capital City'
+    # No window named: nothing opens.
+    writer.write(_selection(), 'd')
+    assert '"field_report_open": false' in provider.prompts[1] and '"scenes": []' in provider.prompts[1]
+    # The lines both wrote lately travel with the window — and only when there are some.
+    assert '"recent_lines"' not in provider.prompts[0] + provider.prompts[1]
+    writer.write(_selection(), 'd', CoWindow(report=False, scenes={}, recent=[
+        {'kind': 'editorial', 'speaker': 'co', 'text': 'Patience is policy.'}]))
+    assert '"recent_lines": [{"kind": "editorial", "speaker": "co", "text": "Patience is policy."}]' in provider.prompts[2]
+    # v11 without a second correspondent reads exactly as v10.
+    v10, v11 = _Provider(_persona_answer()), _Provider(_persona_answer())
+    BriefingWriter(v10, PromptBuilder(_PROMPTS), _persona_config(tmp_path), None).write(_selection(), 'd')
+    BriefingWriter(v11, PromptBuilder(_PROMPTS), _persona_config(tmp_path, prompt_version=11), None).write(
+        _selection(), 'd')
+    assert v10.prompts == v11.prompts
+
+
+
+
+def test_v13_reads_the_recent_lines_keeps_the_report_off_its_label_and_saves_serious_for_bad_news(tmp_path):
+    provider = _Provider(_co_answer())
+    config = _co_config(tmp_path, prompt_version=13)
+    BriefingWriter(provider, PromptBuilder(_PROMPTS), config, None, co_card=tmp_path / 'CO.md', co_name='Ana').write(
+        _selection(), 'd', CoWindow(report=True, scenes={}, recent=[
+            {'kind': 'editorial', 'speaker': 'co', 'text': 'Patience is policy.'}]))
+    prompt = provider.prompts[0]
+    assert '"recent_lines" in the data, when present, are what you both wrote in the last issues' in prompt
+    assert '"Ana · patched in from" and the place right above it' in prompt
+    assert '"serious" only when the day\'s leading story is bad news for people' in prompt
+    assert 'Never write about the sources or about what the data does not say' in prompt
+    # Without a second correspondent nothing of hers is read.
+    plain = _Provider(_persona_answer())
+    BriefingWriter(plain, PromptBuilder(_PROMPTS), _persona_config(tmp_path, prompt_version=13), None).write(
+        _selection(), 'd')
+    assert 'recent_lines' not in plain.prompts[0] and 'patched in' not in plain.prompts[0]
+
+def test_a_credit_names_a_file_titled_in_another_script_by_the_subject_it_shows():
+    image = StoryImage(kind='company', subject='Example Bank', item='Q1', commons='例銀行ロゴ.svg',
+                       licence='Public domain', artist='', tile=Path('tile.png'), raw=Path('raw.png'))
+    assert credit_name(image) == 'Example Bank'
+    # A title in Latin script stays as filed, accents, digits and punctuation included.
+    for title in ('Example logo 2024.svg', 'Société Exemple – logo (2025).png'):
+        assert credit_name(StoryImage(**{**image.__dict__, 'commons': title})) == title.rsplit('.', 1)[0]
+    # Without a subject to fall back on, the title stands.
+    assert credit_name(StoryImage(**{**image.__dict__, 'subject': ''})) == '例銀行ロゴ'
+
+def _co_shown(report: bool = True) -> MascotShown:
+    return MascotShown(intro=_picture('emotes.coffee', 'calm'), outro=_picture('emotes.wink', 'playful', 40),
+                       name='Kit', role='Market robot', co_name='Ana', co_role='Field robot',
+                       co_report=_picture('emotes.ana.city', 'pensive') if report else None,
+                       co_outro=_picture('emotes.ana.wink', 'playful', 40), co_colour='#ff00aa')
+
+
+def _co_text(config: BriefingConfig, **update: object) -> BriefingText:
+    text = complete_text(_selection(), CoBriefingAnswer(**_co_answer()), config)[0]
+    return text.model_copy(update={'handover': '… and now over to Ana, who has just patched in from Capital City.',
+                                   'report_label': 'Ana · patched in from Capital City', **update})
+
+
+def test_a_field_report_day_shows_two_heads_the_handover_the_report_the_marks_and_the_editorial(tmp_path):
+    config = _co_config(tmp_path)
+    selection = _selection()
+    text = _co_text(config)
+    assert [w.by for w in text.top] == ['co', 'lead'] and text.editorial[1].speaker == 'co'
+    issue = render_issue(selection, text, config, _NOW, mascot=_co_shown())
+    html = issue.html
+    # Both heads in one row between two hairlines, the persona first, each its name and role above its portrait.
+    row = html[html.index('<tr>', html.index('fx-rule')):html.index('</tr>', html.index('fx-rule'))]
+    assert row.count('class="fx-hairline"') == 2
+    assert (row.index('>Kit</p>') < row.index('>Market robot</p>') < row.index('cid:mascot-emotes-coffee-76')
+            < row.index('>Ana</p>') < row.index('>Field robot</p>') < row.index('cid:mascot-emotes-ana-city-76'))
+    # The intro, then the handover, then the report with her bar and its label, then the stories.
+    handover = html.index('… and now over to Ana, who has just patched in from Capital City.')
+    assert html.index('A calm day.') < handover < html.index('background:#ff00aa') < html.index(
+        'Ana · patched in from Capital City') < html.index('My view: the bank wants time.') < html.index('Rates held')
+    # Every written story's source line starts with its correspondent's name; a one-line item carries none.
+    assert '<span style="font-weight:600">Ana</span> · Paper' in html
+    assert '<span style="font-weight:600">Kit</span> · Wire' in html
+    assert '<span style="font-weight:600">Kit</span> · AI Letter' in html
+    assert '<span style="font-weight:600">Kit</span> · Engine: flagged' in html
+    assert html.count('<span style="font-weight:600">') == 4
+    # The editorial after the feeds, each line led by its speaker; both signatures under it, the persona first.
+    editorial = html.index('Rates held, again.')
+    assert html.index('Coin slides') < editorial < html.index('Patience is a policy too.')
+    assert html.index('>Kit:</strong>') < editorial and html.index('>Ana:</strong>') > editorial
+    assert editorial < html.index('cid:mascot-emotes-wink-40') < html.index('cid:mascot-emotes-ana-wink-40')
+    assert html.index('cid:mascot-emotes-ana-wink-40') < html.index('Engine: flagged = cited inside')
+    # The plain-text twin carries the same, line for line.
+    plain = issue.text.split('\n')
+    assert plain[2] == 'Kit, Market robot · Ana, Field robot'
+    assert '… and now over to Ana, who has just patched in from Capital City.' in plain
+    assert '— Ana · patched in from Capital City: My view: the bank wants time.' in plain
+    assert '  Ana · Paper · ' in issue.text and 'Kit: Rates held, again.' in plain and 'Ana: Patience is a policy too.' in plain
+    assert plain.count('— Kit, Market robot · Ana, Field robot') == 1
+    assert [image.cid for image in issue.images] == ['mascot-emotes-coffee-76@briefing', 'mascot-emotes-wink-40@briefing',
+                                                     'mascot-emotes-ana-city-76@briefing',
+                                                     'mascot-emotes-ana-wink-40@briefing']
+    # The report and the editorial are prose; the handover is the code's and is not.
+    bare = text.model_copy(update={'field_report': None, 'editorial': []})
+    assert prose_words(text) - prose_words(bare) == 6 + 3 + 5
+
+
+def test_a_day_without_a_report_keeps_one_head_the_marks_and_the_editorial_and_marks_can_be_off(tmp_path):
+    config = _co_config(tmp_path)
+    text = _co_text(config, field_report=None, handover='', report_label='')
+    html = render_issue(_selection(), text, config, _NOW, mascot=_co_shown(report=False)).html
+    assert html.count('>Ana</p>') == 1 and 'patched in' not in html and 'background:#ff00aa' not in html
+    row = html[html.index('<tr>', html.index('fx-rule')):html.index('</tr>', html.index('fx-rule'))]
+    assert 'Ana' not in row and row.count('cid:') == 1
+    assert '<span style="font-weight:600">Ana</span> · Paper' in html and 'Patience is a policy too.' in html
+    assert 'cid:mascot-emotes-ana-wink-40' in html                     # the editorial is signed by both, every day
+    unmarked_text = text.model_copy(update={section: [w.model_copy(update={'by': ''}) for w in getattr(text, section)]
+                                            for section in ('top', 'tech', 'feeds')})
+    quiet = render_issue(_selection(), unmarked_text, config, _NOW, mascot=_co_shown(report=False))
+    assert '<span style="font-weight:600">' not in quiet.html and '  Ana · Paper' not in quiet.text

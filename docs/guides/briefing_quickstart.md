@@ -70,6 +70,37 @@ Copy [`configs/briefings/example.json`](../../configs/briefings/example.json) in
   cached under `data/briefings/image_cache/`. It makes requests to Wikimedia, so it is off by default;
   `image_contact` in your machine's half puts a contact into the User-Agent, which Wikimedia asks automated
   clients for.
+- `persona` with `prompt_version` 10: the park's mascot writes the issue — its character card from
+  `assets/mascot/PERSONA.md` (the mascot set, a repository of its own cloned there) in the instruction, a byline under the title with its name, an optional role and a
+  round portrait for the issue's mood, a short lead with the day's top three as a list, and now and then a dry
+  closing line it signs (`"persona": {"enabled": true, "name": "Pip", "role": "AI correspondent"}`). Off by
+  default. Without the park's set, point it at the example set in the repository — Dot and Dash, drawn by program:
+  `"card": "assets/example_mascot/CARD_DOT.md", "assets": "assets/example_mascot"` inside `persona`; its
+  [README](../../assets/example_mascot/README.md) has the whole block and the format for a set of your own.
+- `persona.co` with `prompt_version` 11: a second character of the set beside the first — on some days a short field
+  report on one story where the place matters, handed over at the end of the intro; every day an editorial of two
+  at the end, signed by both; her or his name at the start of each story's source line
+  (`"co": {"enabled": true, "character": "pipette", "role": "AI foreign correspondent", "field_reports_per_week": 3}`
+  inside `persona`). Her card comes from the set's index. Off by default; `--co-report` on a test send shows a
+  report whatever the week's count; `"field_reports_apart": true` never puts two in issues running. With the example
+  set the second character is `dash`. From v12 her lines in the editorial never repeat her field report; from v13
+  neither of them reuses an opening from the last issues, and the mood is "serious" only on a day of bad news for
+  people.
+- `format: "weekly"`: a Saturday edition instead of a daily issue — the week's top news talked through by both
+  correspondents, a topic at a time — each opened by a short summary of the report, with a picture of what it is
+  about where `image_sections` is `["topics"]` — the week's other stories listed under the topics, and a short
+  exchange "off the record" on an everyday topic told as machine life. It needs `persona.co` and the weekly
+  instruction (`"prompt_name": "briefing_weekly"`, `"prompt_version": 5`);
+  `weekly` sets the most topics, the daily it follows (a story that came after that daily's last issue is new to
+  its readers) and the list of everyday topics, one a week in turn. `weekly.since_then` (v5) lets the second
+  correspondent tell what became of a topic, from the feed articles that came after its stories — found without a
+  call, the told ones linked under the topic. `weekly.research` lets her look each topic up on the web as well —
+  a paid call per topic, a few cited sentences under the dialogue — and is off until you switch it on. `configs/briefings/example_weekly.json` is a
+  whole example with Dot and Dash; switch it on like the daily, with `user_configs/briefings/example_weekly.json`.
+- `skip_dates`: days without an issue, such as public holidays (`["2026-12-25", "2027-01-01"]`). The issue after
+  one covers it too.
+- `repeat_days` (default 3) and `follow_up_threshold` (default 0.5): a story shown in the last days is not shown
+  again; a week-ahead item counts a story at or above the threshold as its follow-up.
 - `labels`, and your own instruction family: for an issue in another language. The public instruction
   (`prompts/briefing/`) writes English and describes its manner in words. A family of your own may add style
   samples to write by. Those are someone else's text, so keep them in your private layer.
@@ -92,7 +123,8 @@ python -m finiexragengine.cli.briefing_cli --briefing <your id>                 
 python -m finiexragengine.cli.briefing_cli --briefing <your id> --send --to you@example.com
 ```
 
-The preview lands under `data/briefings/<your id>/` as HTML, with the selection beside it as JSON. Each run
+The preview lands under `data/briefings/<your id>/` as HTML, with the selection beside it as JSON. On a server,
+`GET /v1/briefings/<your id>/issues` lists them for a token granted `briefings:<your id>`. Each run
 makes one writing call, about 1.5 cents with gpt-6.1-terra. A test send to `--to` is not counted as the day's issue.
 
 ## 8 · Switch it on

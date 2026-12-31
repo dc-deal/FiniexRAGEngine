@@ -4,7 +4,7 @@
 
 **A configurable RAG engine that turns unstructured sources into typed trading signals.**
 
-> **Status:** Alpha · `v0.3.5-alpha` · a **live-capable, cost-safe signal producer** —
+> **Status:** Alpha · `v0.3.6-alpha` · a **live-capable, cost-safe signal producer** —
 > background ingest/eval workers on independent cadences over one shared corpus
 > (`--workers`), a hard budget circuit-breaker, an output-consistency guard, and a weekly
 > Telegram report make an *unattended* run safe. `GET /latest` serves the persisted outcome
@@ -14,7 +14,9 @@
 > and a daily briefing that matches the newsletters' stories to the feeds and to the
 > engine's own reactions. v0.3.5 finishes the briefing (light and dark, bold key phrases,
 > rule-bound images, one copy per recipient) and moves every default off the `gpt-5` models
-> OpenAI shut down on 2026-12-11, to their named `gpt-6` successors.
+> OpenAI shut down on 2026-12-11, to their named `gpt-6` successors. v0.3.6 gives the briefing
+> its writers: a mascot correspondent, a second one beside it with field reports and an editorial
+> of two, and a Saturday edition in which both talk the week's top news through.
 
 FiniexRAGEngine fetches unstructured external content (news feeds, blogs, and later
 event/socket streams), retrieves the relevant subset via a vector store, and asks a large
@@ -160,8 +162,26 @@ morning. Each newsletter story is matched to the feeds the engine ingests and to
 says what happened and also whether the engine had the story first and whether a stream flagged it. The alarms
 no newsletter carried get a section of their own. Optionally each story gets one bold key phrase and a small image
 by fixed rules — a portrait, a product's or the company's logo, or a symbol from Wikimedia Commons, two of them as
-a split tile, never a decorative picture — in light and dark. It works with the two public pipelines, costs about a cent per
-issue, and is set up in eight steps: **[the briefing quickstart](docs/guides/briefing_quickstart.md)**.
+a split tile, never a decorative picture — in light and dark. It can be written by a mascot: a byline with its
+round portrait for the day's mood, a short lead and, beside it, a second correspondent — a short field report on
+some days, an editorial of two and a name on every story. Ours are Pip and Pipette, the park's mascots (pictures and
+character cards in a repository of their own, cloned into `assets/mascot/`, open at `/v1/mascot` for every
+surface); a clone of this repository has Dot and Dash, a small example set drawn by program
+(`assets/example_mascot/`, MIT), and a set of your own uses the same format. On Saturdays an edition of its own
+looks back on the week: its top news talked through by both correspondents, a topic at a time, and a short
+exchange off the record at the end. An issue leaves out what a recent one already showed, and public holidays are
+days off. It works with the two public pipelines, costs about a cent per issue, and is set up in eight steps: **[the briefing quickstart](docs/guides/briefing_quickstart.md)**.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/briefing_example_dark.png">
+    <img src="docs/assets/briefing_example_light.png" width="600"
+         alt="An example issue of the Finiex Briefing with invented stories: Pip and Pipette in the byline, Pipette's field report from New York, three top stories each marked with its correspondent, and the editorial of two signed by both">
+  </picture>
+</p>
+<p align="center"><sub>An issue with invented stories, drawn with the engine's own renderer
+(<code>python -m scripts.docs.readme_briefing</code>). The pictures of Pip and Pipette are not under the MIT
+License — see <a href="TRADEMARKS.md">TRADEMARKS.md</a>.</sub></p>
 
 ---
 
@@ -408,6 +428,15 @@ today, most load-bearing first:
   Wikimedia Commons, cached and baked so a client's dark mode cannot darken it. OpenAI shut the `gpt-5` models
   down on 2026-12-11: every default now names its `gpt-6` successor, and extracts that gave up during an outage can
   be reopened.
+- **Two correspondents and a weekly edition (#145, v0.3.6)**: the briefing can be written by a mascot — a byline
+  with a round portrait for the day's mood, a signature, days off, and no story a recent issue already showed — and
+  by a second correspondent beside it: a short field report on some days, an editorial of two every day, a name on
+  every story, and pictures chosen by code for the place and the scene. On Saturdays an edition of its own looks
+  back on the week: each topic opens with its report and its picture, both talk it through, what became of it is
+  told from later feed articles, and the second correspondent adds a short web note in which every sentence stands
+  on a returned citation, its searches priced per call. The mascot set lives in a repository of its own, is counted
+  at boot against the hashes it was cut with and is served at `/v1/mascot`; kept issues are readable remotely
+  behind a grant.
 - **Foundation — corpus & embeddings (#2, #3, #4, #14, #19)**: RSS ingest into an idempotent,
   shared **pgvector** corpus (store everything, filter at retrieval); OpenAI embeddings
   (`text-embedding-3-small`, 1536 dims) with a query-vector cache; versioned **schema
@@ -431,4 +460,6 @@ every change is reviewed and committed manually.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE). The code only: the Finiex™ names and marks — FiniexRAGEngine, Finiex Briefing, the
+wordmark and the signet — and the mascots Pip and Pipette are not covered; see [TRADEMARKS.md](TRADEMARKS.md). The
+mascots live in a repository of their own and are served at `/v1/mascot` with their terms (`LICENSE.md`).

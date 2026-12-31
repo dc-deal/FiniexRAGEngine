@@ -98,9 +98,11 @@ def build_message(sender: str, recipients: Sequence[str], subject: str, text: st
     if html is not None:
         message.add_alternative(html, subtype='html')
         html_part = message.get_payload()[1]
+        # Inline and without a file name: a part with a name, or marked `attachment`, is listed as an attachment
+        # (Thunderbird did, 2026-12-16), though the HTML shows it in place.
         for image in related:
             html_part.add_related(image.data, maintype='image', subtype=image.subtype, cid=f'<{image.cid}>',
-                                  filename=f'{image.cid.split("@")[0]}.{image.subtype}')
+                                  disposition='inline')
     return message
 
 

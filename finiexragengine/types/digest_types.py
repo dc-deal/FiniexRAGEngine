@@ -10,7 +10,7 @@ them.
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, List, Literal, Optional, Tuple
+from typing import Dict, List, Literal, Optional, Tuple, Union
 
 from pydantic import BaseModel, ConfigDict
 
@@ -131,6 +131,9 @@ class BriefingItem:
     # The summaries of the closest matched feed articles: more of the story for the writer, never a new fact
     # beyond what these sources say.
     context: List[str] = field(default_factory=list)
+    article_id: str = ''             # the story's own article (its first telling): what later issues remember
+    # The feed articles matched to it (every telling's): what it already shows, never a later development.
+    matched_ids: List[str] = field(default_factory=list)
 
 
 @dataclass
@@ -158,6 +161,7 @@ class BriefingSections:
     tech_more: List[BriefingItem] = field(default_factory=list)
     beat_top: int = 0
     beat_caught: int = 0
+    repeats: int = 0                 # stories left out because a recent issue showed them
 
 
 @dataclass
@@ -178,6 +182,12 @@ class BriefingSelection:
     unconfirmed: List[BriefingEpisode] = field(default_factory=list)
     beat_top: int = 0
     beat_caught: int = 0
+    repeats: int = 0                 # stories left out because a recent issue showed them
+
+    def numbered(self) -> List[BriefingItem]:
+        """The top stories, then the tech ones, as one numbered list — how the weekly edition's writer reads them
+        and how its topics refer to them."""
+        return [*self.top, *self.tech]
 
 
 class ImageSubject(BaseModel):
@@ -199,6 +209,7 @@ class WrittenItem(BaseModel):
     text: str
     bold: str = ''                                  # the key phrase, copied from `text` ('' = none)
     images: List[ImageSubject] = []                 # image subjects in the rule's order ([] = none)
+    by: str = ''                                    # who covers it: 'lead', 'co' ('' = no mark)
 
 
 class IndexedItem(BaseModel):
@@ -249,6 +260,23 @@ class BriefingText(BaseModel):
     feeds: List[WrittenItem] = []
     today: List[str]
     outcomes: List[WrittenOutcome]
+    mood: str = ''                                  # the persona's emotion for the issue ('' = no persona)
+    outro: str = ''                                 # the persona's closing lines ('' = none)
+    # With a second correspondent: her field report (None = none today), the handover and the report's label as
+    # code filled them, the editorial of two, and the persona's scene ('' = at its desk).
+    field_report: Optional['FieldReport'] = None
+    handover: str = ''
+    report_label: str = ''
+    editorial: List['EditorialLine'] = []
+    scene: str = ''
+    # The weekly edition: its topics as the code settled them, and the closing segment with the topic code chose.
+    topics: List['WrittenTopic'] = []
+    off_record: List['EditorialLine'] = []
+    off_record_topic: str = ''
+    # The week's stories no topic took (indices into `BriefingSelection.numbered()`, in the order they arrived),
+    # listed under the topics, and the moment after which a story is new to the reader (None = none marked).
+    also: List[int] = []
+    late_since: Optional[datetime] = None
 
 
 class BriefingAnswer(BaseModel):
@@ -274,6 +302,171 @@ class MarkedBriefingAnswer(BriefingAnswer):
     top: List[MarkedItem]
     tech: List[MarkedItem]
     feeds: List[MarkedItem]
+
+
+# The mascot's emotions — the closed list its pictures are filed under (`assets/mascot/index.json`).
+MascotEmotion = Literal['joy', 'playful', 'confident', 'grateful', 'amused', 'calm', 'pensive', 'determined',
+                        'unsure', 'serious']
+
+
+class PersonaBriefingAnswer(BriefingAnswer):
+    """The answer written as a persona: one emotion for the issue, and closing lines when a story invites them."""
+    mood: MascotEmotion
+    outro: str
+
+
+class PersonaMarkedBriefingAnswer(MarkedBriefingAnswer):
+    """The persona's answer with markup on the written stories."""
+    mood: MascotEmotion
+    outro: str
+
+
+# Who covers a story, who speaks a line of the editorial: the persona ('lead') or the second correspondent ('co').
+CoSpeaker = Literal['lead', 'co']
+ReportSection = Literal['top', 'tech', 'feeds']
+
+
+class CoItem(IndexedItem):
+    """A written story with the correspondent who covers it — a mark, never a voice in its text."""
+    by: CoSpeaker
+
+
+class CoMarkedItem(MarkedItem):
+    """A written story with its markup and the correspondent who covers it."""
+    by: CoSpeaker
+
+
+class FieldReport(BaseModel):
+    """The second correspondent's field report on one story: the story by its section and index, the place she
+    patches in to, her emotion for it and one to three sentences of her view, from that story's facts only."""
+    model_config = ConfigDict(extra='forbid')
+
+    section: ReportSection
+    index: int
+    place: str
+    mood: MascotEmotion
+    text: str
+
+
+class EditorialLine(BaseModel):
+    """One line of the editorial of two at the end of the issue."""
+    model_config = ConfigDict(extra='forbid')
+
+    speaker: CoSpeaker
+    text: str
+
+
+class CoBriefingAnswer(BriefingAnswer):
+    """The persona's answer with a second correspondent: a mark per written story, her field report when the data
+    opens one and a story has a place that matters, the editorial of two (it replaces the outro), and the persona's
+    scene from the data's open scenes ('' = none)."""
+    top: List[CoItem]
+    tech: List[CoItem]
+    feeds: List[CoItem]
+    mood: MascotEmotion
+    field_report: Optional[FieldReport]
+    editorial: List[EditorialLine]
+    scene: str
+
+
+class CoMarkedBriefingAnswer(MarkedBriefingAnswer):
+    """The answer with a second correspondent and markup on the written stories."""
+    top: List[CoMarkedItem]
+    tech: List[CoMarkedItem]
+    feeds: List[CoMarkedItem]
+    mood: MascotEmotion
+    field_report: Optional[FieldReport]
+    editorial: List[EditorialLine]
+    scene: str
+
+
+class WeeklyTopic(BaseModel):
+    """One topic of the weekly edition as the model returns it: a headline, the stories it covers (by their index
+    in the data's one numbered list) and the dialogue about them."""
+    model_config = ConfigDict(extra='forbid')
+
+    title: str
+    stories: List[int]
+    lines: List[EditorialLine]
+
+
+class LedWeeklyTopic(WeeklyTopic):
+    """A topic from a weekly instruction that leads it (from `briefing_weekly` v3): a neutral summary of what the
+    report was, spoken by no one, and who or what the topic is about for its picture."""
+    summary: str
+    images: List[ImageSubject] = []                 # image subjects in the rule's order ([] = none)
+
+
+class WeeklyAnswer(BaseModel):
+    """The weekly edition's answer: the persona's opening, the edition's emotion, the topics talked through, and
+    the closing segment off the record ([] when the data names no personal topic)."""
+    model_config = ConfigDict(extra='forbid')
+
+    intro: str
+    mood: MascotEmotion
+    topics: List[WeeklyTopic]
+    off_record: List[EditorialLine]
+
+
+class LedWeeklyAnswer(WeeklyAnswer):
+    """The weekly answer whose topics carry a summary and image subjects (from `briefing_weekly` v3)."""
+    topics: List[LedWeeklyTopic]  # type: ignore[assignment]
+
+
+class FollowedWeeklyTopic(LedWeeklyTopic):
+    """A led topic that also names what the second correspondent told of what became of it (from `briefing_weekly`
+    v5): the numbers of the later feed articles she used, from its stories' `since_then` ([] = none)."""
+    since_then: List[int] = []
+
+
+class FollowedWeeklyAnswer(LedWeeklyAnswer):
+    """The weekly answer whose topics name the later articles they told (from `briefing_weekly` v5)."""
+    topics: List[FollowedWeeklyTopic]  # type: ignore[assignment]
+
+
+class ResearchSource(BaseModel):
+    """A web source the second correspondent's note cites: its address (tracking parameters removed), its site and
+    the title the provider gave."""
+    model_config = ConfigDict(extra='forbid')
+
+    url: str
+    site: str
+    title: str = ''
+
+
+class ResearchNote(BaseModel):
+    """What the second correspondent found on the web about a weekly topic: only the sentences a returned citation
+    carries, and the sources they cite."""
+    model_config = ConfigDict(extra='forbid')
+
+    sentences: List[str]
+    sources: List[ResearchSource]
+
+
+class SinceThenLink(BaseModel):
+    """A later feed article a topic told, as the renderer shows it: its headline, its site, when it was published,
+    and its address ('' when its source is never linked)."""
+    model_config = ConfigDict(extra='forbid')
+
+    title: str
+    site: str
+    published_at: datetime
+    url: str = ''
+
+
+class WrittenTopic(BaseModel):
+    """A topic as the renderer reads it: the stories are valid indices into `BriefingSelection.numbered()`, each
+    story in one topic only, and the dialogue has no empty line; from v3 the summary that opens it (within the code's
+    limit) and the subjects its picture is looked up by."""
+    model_config = ConfigDict(extra='forbid')
+
+    title: str
+    stories: List[int]
+    lines: List[EditorialLine]
+    summary: str = ''
+    images: List[ImageSubject] = []
+    since_then: List[SinceThenLink] = []          # what became of it, from the feeds (v5; [] = none told)
+    research: Optional[ResearchNote] = None       # what the web said since (None = not looked up, or nothing)
 
 
 @dataclass(frozen=True)
@@ -338,6 +531,53 @@ class InlineImage:
     subtype: str = 'png'
 
 
+@dataclass(frozen=True)
+class MascotPicture:
+    """One of the mascot's pictures as the issue shows it — a round portrait, or the sticker of two — inline
+    (`cid:`), at its shown size."""
+    image: InlineImage
+    width: int
+    height: int
+    alt: str
+    asset_id: str
+
+
+@dataclass(frozen=True)
+class MascotShown:
+    """The mascot in one issue: its byline above the intro (name, role, the portrait for the issue's emotion, or
+    its scene) and its signature under the outro or the editorial (the sign-off portrait, name, role). With a second
+    correspondent: her portrait beside it on a field-report day, her signature beside its own under the editorial,
+    and her colour for the report's bar. In the weekly edition: the picture of the two above the closing segment."""
+    intro: Optional[MascotPicture] = None
+    outro: Optional[MascotPicture] = None
+    name: str = ''
+    role: str = ''
+    co_name: str = ''
+    co_role: str = ''
+    co_report: Optional[MascotPicture] = None
+    co_outro: Optional[MascotPicture] = None
+    co_colour: str = ''
+    pair: Optional[MascotPicture] = None
+
+
+@dataclass
+class CoCensus:
+    """What the second correspondent did in one run: the report (its place, picture, how many this week with it,
+    the cap, whether the CLI forced it open), the editorial, the persona's scene, the marks, and what was dropped."""
+    report_place: str = ''
+    report_picture: str = ''
+    reports_week: int = 0            # this week's field reports, this one included
+    reports_cap: int = 0
+    forced: bool = False
+    apart: bool = False              # closed because the last issue of the week had one (`field_reports_apart`)
+    editorial_lines: int = 0
+    editorial_words: int = 0
+    scene: str = ''
+    scene_picture: str = ''
+    marks: Dict[str, int] = field(default_factory=dict)     # by name: stories marked
+    dropped: List[str] = field(default_factory=list)        # 'report (closed)', 'scene (no fitting picture)', …
+
+
 @dataclass
 class ImageCensus:
     """One run of the image stage: subjects looked up, answered from the cache, fetched, and what went wrong."""
@@ -350,9 +590,86 @@ class ImageCensus:
 
 
 @dataclass(frozen=True)
+class CoWindow:
+    """What the second correspondent may do in one issue, counted by code before the call: whether her field report
+    is open, and the persona's open scenes with when each fits ({} = closed). The instruction reads both — and the
+    lines both of them wrote in the last issues (`recent`: kind 'editorial' or 'report', speaker, text), so a turn of
+    phrase does not become a formula."""
+    report: bool
+    scenes: Dict[str, str]
+    recent: List[Dict[str, str]] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class WeeklyWindow:
+    """What the weekly edition's writer reads besides the stories, settled by code before the call: the most
+    topics, the moment after which a story is new to the reader (the daily's last issue; None = none marked) and
+    the closing segment's topic and hint ('' = no segment)."""
+    topics: int
+    late_since: Optional[datetime] = None
+    topic: str = ''
+    hint: str = ''
+    # The feed articles that came after the week's stories, numbered across the edition ([] = none looked for).
+    since_then: List['SinceThenCandidate'] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class SinceThenCandidate:
+    """A feed article that came after one of the week's stories and is near it — a development of the story, a
+    reaction to it, a retelling or merely news of the same company: the writer tells which, the code only finds it.
+    `n` numbers it across the edition, `story` is the story's index in `BriefingSelection.numbered()`."""
+    n: int
+    story: int
+    article_id: str
+    title: str
+    source_id: str
+    url: str
+    published_at: datetime
+    similarity: float
+    summary: str = ''                # the article's own summary, for the writer
+
+
+@dataclass
+class WeeklyCensus:
+    """What one weekly edition held: its topics and their stories (the late ones among them), the stories listed
+    under them (and their late ones), the dialogue's length, the closing segment and its picture, and what the code
+    dropped."""
+    topics: int = 0
+    stories: int = 0
+    late: int = 0
+    also: int = 0
+    also_late: int = 0
+    lines: int = 0
+    words: int = 0
+    summaries: int = 0                  # the topics opened by a summary (from v3)
+    summary_words: int = 0
+    # 'Since then' (v5): whether it was looked for, the later articles found, for how many of how many stories,
+    # and those the topics told (in how many topics).
+    since_looked: bool = False
+    since_found: int = 0
+    since_stories: int = 0
+    since_of: int = 0
+    since_told: int = 0
+    since_topics: int = 0
+    # The web research: whether it ran, the topics asked, those with a note, the searches billed, the sentences
+    # dropped for want of a citation, the calls that failed and what it all cost.
+    research_looked: bool = False
+    research_topics: int = 0
+    research_found: int = 0
+    research_searches: int = 0
+    research_dropped: int = 0
+    research_failed: int = 0
+    research_usd: float = 0.0
+    personal_topic: str = ''
+    off_record_lines: int = 0
+    pair_picture: str = ''              # the picture of the two above the segment ('' = none)
+    dropped: List[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
 class WrittenBriefing:
     """One writing call: its validated answer and what it cost."""
-    answer: BriefingAnswer
+    answer: Union[BriefingAnswer, WeeklyAnswer]
     prompt_tokens: int
     completion_tokens: int
     usd: Optional[float]
@@ -382,6 +699,8 @@ class BriefingRunResult:
     tech_more: int = 0
     week_ahead: int = 0
     week_ahead_fresh: bool = False
+    followed_up: int = 0             # week-ahead items with at least one follow-up
+    repeats: int = 0                 # stories left out: shown in an issue of the last `repeat_days` days
     episodes: int = 0
     unconfirmed: int = 0
     beat_top: int = 0                # top stories on the engine's beat
@@ -393,6 +712,11 @@ class BriefingRunResult:
     images: int = 0                  # of those in `image_sections`, the ones with an image
     image_slots: int = 0             # the stories in `image_sections`
     image_census: Optional[ImageCensus] = None
+    mood: str = ''                   # the persona's emotion, and the picture it showed
+    mood_picture: str = ''
+    outro_words: int = 0
+    co: Optional[CoCensus] = None    # the second correspondent, when one is configured
+    weekly: Optional[WeeklyCensus] = None   # the weekly edition's topics and segment
     sent: int = 0
     refused: List[str] = field(default_factory=list)
     error: Optional[str] = None

@@ -124,7 +124,8 @@ class CostRecorder:
                completion_tokens: Optional[int] = 0, pipeline_id: Optional[str] = None,
                duration_ms: Optional[float] = None,
                model_snapshot: Optional[str] = None,
-               attempt: Optional[int] = None, outcome: AttemptOutcome = 'ok') -> float:
+               attempt: Optional[int] = None, outcome: AttemptOutcome = 'ok',
+               extra_usd: float = 0.0) -> float:
         """Write one cost_log row (tokens + USD + latency + served model); returns the USD.
 
         `model` is the configured name (the pricing-table key); `model_snapshot` is what
@@ -132,9 +133,11 @@ class CostRecorder:
         `attempt` (1-based) and `outcome` say which try of a call this row is (ISSUE_128);
         `prompt_tokens=None` records a failed attempt whose spend is unknown — NULL tokens and
         NULL USD, returned as 0.0 because nothing is known to have been spent.
+        `extra_usd` is a fee the call costs beside its tokens — a web search's per-call price — added to the row's
+        USD, so one answer stays one row.
         """
         known = prompt_tokens is not None
-        usd = (derive_usd(self._pricing, model, prompt_tokens, completion_tokens or 0)
+        usd = (derive_usd(self._pricing, model, prompt_tokens, completion_tokens or 0) + extra_usd
                if known else None)
         total = prompt_tokens + (completion_tokens or 0) if known else None
         try:

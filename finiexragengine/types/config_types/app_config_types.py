@@ -18,9 +18,10 @@ from finiexragengine.utils.quiet_minutes import quiet_minute_of_day
 # than turn into a silent denial nobody can see (engineering_rules.md, closed vocabularies).
 # `packages` and `receipts` are the signal packages' consumer surfaces, named as the collector's tick
 # packages name them so one client reads both services; `package_schedule` is the operator's.
+# `briefings` reads a briefing's kept issues (`briefings:<briefing_id>`), for remote maintenance.
 GRANT_SURFACES: Tuple[str, ...] = ('reports', 'pipelines', 'logs', 'configs',
                                   'diagnose', 'dashboard', 'mail',
-                                  'packages', 'receipts', 'package_schedule')
+                                  'packages', 'receipts', 'package_schedule', 'briefings')
 
 
 class ConsumerToken(ConsumerTokenBase):
@@ -227,6 +228,13 @@ class PricingProbeConfig(BaseModel):
     epsilon_pct: float = 1.0
 
 
+class ToolPrices(BaseModel):
+    """Fees a call costs beside its tokens. The web search tool bills per call, and the search results the model
+    reads are billed as input tokens at the model's own rate on top (the vendor's pricing page, read 2026-12-24:
+    $10.00 per 1k calls)."""
+    web_search_per_1k_calls: float = Field(default=10.0, ge=0.0)
+
+
 class PricingConfig(BaseModel):
     """Per-model token prices — the reproducible basis for deriving USD from usage."""
     currency: str = 'USD'
@@ -241,9 +249,10 @@ class PricingConfig(BaseModel):
     # Verdicts are deliberately NOT derived from this (no STALE threshold): picking a staleness
     # number here would be inventing a policy, and ISSUE_67's pricing probe is the mechanism that
     # is supposed to *check* rather than to *remind*. This field is provenance, nothing more.
-    checked: Optional[date] = date(2026, 12, 12)
+    checked: Optional[date] = date(2026, 12, 30)
     models: Dict[str, ModelPrice] = Field(
         default_factory=lambda: dict(_DEFAULT_MODEL_PRICES))
+    tools: ToolPrices = Field(default_factory=ToolPrices)
     # The guard that checks the table above (ISSUE_67). It never writes into it — `price_cli
     # --apply` does, with a human confirming.
     probe: PricingProbeConfig = Field(default_factory=PricingProbeConfig)
@@ -626,7 +635,7 @@ class OutboundMailConfig(BaseModel):
 
 
 class AppConfig(BaseModel):
-    version: str = '0.3.5'
+    version: str = '0.3.6'
     schema_version: str = '1.0'
     # Human names for the journals this engine may write into, keyed by `journal_id` — the
     # 12-char fingerprint of the database's own `system_identifier` (ISSUE_9). Reported on

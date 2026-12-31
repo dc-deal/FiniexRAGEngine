@@ -15,6 +15,7 @@ from finiex_auth.rate_limiter import RateLimiter, build_rate_limit_dependency
 from finiex_auth.token_registry import TokenRegistry
 
 from finiexragengine.api.endpoints.archive_router import build_archive_router
+from finiexragengine.api.endpoints.briefing_router import build_briefing_router
 from finiexragengine.api.endpoints.build_router import build_build_router
 from finiexragengine.api.endpoints.envelopes_router import build_envelopes_router
 from finiexragengine.api.endpoints.health_router import (
@@ -31,6 +32,7 @@ from finiexragengine.api.endpoints.config_router import build_config_router
 from finiexragengine.api.endpoints.dashboard_router import build_dashboard_router
 from finiexragengine.api.endpoints.diagnose_router import build_diagnose_router
 from finiexragengine.api.endpoints.mail_router import build_mail_router
+from finiexragengine.api.endpoints.mascot_router import build_mascot_router
 from finiexragengine.api.endpoints.package_router import build_package_routers, public_package_names
 from finiexragengine.configuration.abstract_config_view import AbstractConfigView
 from finiexragengine.configuration.app_config_manager import AppConfigManager
@@ -666,8 +668,11 @@ def create_app(attach_runners: Optional[bool] = None,
                  if registry.is_private(pipeline.get_config().pipeline_id)]))
         package_public.append(open_packages)
         package_protected.append(gated_packages)
+    # The park's mascot (2026-12-19): its index and pictures, open — how the service presents itself, read from
+    # `assets/mascot/`, the set's own repository cloned into the tree (2026-12-20) and pulled with every deploy.
+    mascot = build_mascot_router(Path(__file__).resolve().parents[2] / 'assets' / 'mascot')
     app.include_router(_build_public_router(
-        api_config, [router for router, is_public in exempt if is_public] + package_public))
+        api_config, [router for router, is_public in exempt if is_public] + package_public + [mascot]))
     # Diagnostic reports (ISSUE_104) — protected like everything else, and only where there is a
     # store to read: without a database the catalog has nothing to answer from, and a route that
     # can only 503 is worse than one that is honestly absent.
@@ -698,6 +703,10 @@ def create_app(attach_runners: Optional[bool] = None,
         protected_extra.append(build_mail_router(
             tokens, sorted(config_manager.get_config().mail.mailboxes), MailStore(database_url),
             supervisor.mail_statuses if supervisor is not None else (lambda: [])))
+    # A briefing's kept issues (2026-12-19), behind `briefings:<id>` — what a file copy from the server answered.
+    briefings = {briefing.briefing_id: Path(briefing.output_dir) / briefing.briefing_id
+                 for briefing in config_manager.build_briefing_registry().list_briefings()}
+    protected_extra.append(build_briefing_router(briefings, build_grant_dependency(tokens)))
     app.include_router(_build_protected_router(
         registry, api_config, tokens, outcome_store=outcome_store,
         extra_routers=protected_extra,
