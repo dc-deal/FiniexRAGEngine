@@ -28,9 +28,12 @@ RUN apt-get update && apt-get install -y \
 
 WORKDIR /app
 
-# Python dependencies
+# Python dependencies: the engine's, and the development tools' own (the mascot's sheet cutter needs numpy and
+# scipy). A tool's file stays beside the tool, so the server, which installs only requirements.txt, keeps its
+# runtime packages; without the second file a rebuild would turn the cutter's tests into a silent skip.
 COPY requirements.txt .
-RUN pip install -r requirements.txt
+COPY scripts/mascot/requirements.txt scripts/mascot/requirements.txt
+RUN pip install -r requirements.txt -r scripts/mascot/requirements.txt
 
 # Interactive login shell by default (dev container keeps it alive via compose)
 CMD ["/bin/bash", "-l"]
