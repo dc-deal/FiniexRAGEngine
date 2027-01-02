@@ -38,6 +38,9 @@ JOBS_*.md
 INTERNAL_*.md
 ISSUE_*.md
 HANDOFF_*.md
+# The exchange folder between the operator and the assistant: nothing in it is kept. What is worth keeping
+# moves to its home, and the folder is emptied when a piece of work closes.
+tmp/
 # Cross-repo handover notes (e.g. to the Testing IDE) — operator transfer artifact
 IMPORT_NOTES_*.md
 # Private strategy research — the framework is public, what it is used to research is not.
